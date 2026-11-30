@@ -43,7 +43,7 @@ tests:
     timeout: 90s
     steps:
       - run:
-          - cmd: /practical check-rustical-image registry.gitlab.com/xarif/docker/rustical:v0.0.0-not-the-tag@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          - cmd: /practical check-rustical-image registry.gitlab.com/xarif/images/rustical:v0.0.0-not-the-tag@sha256:0000000000000000000000000000000000000000000000000000000000000000
             expect_failure: true
         output:
           allow:

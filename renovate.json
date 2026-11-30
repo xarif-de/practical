@@ -5,14 +5,14 @@
   ],
   "packageRules": [
     {
-      "description": "RustiCal moves as ONE: the five rustical_* crates (one workspace tag; build.rs refuses mixed tags) and the RustiCal image whose binary the Dockerfile copies (build.rs and the image test require the same release). Both come from the xarif fork (github.com/xarif-de/rustical, image registry.gitlab.com/xarif/docker/rustical) with tags v<upstream>-xarif.<n>: npm-semver would read the suffix as a prerelease and never propose it, hence the regex versioning (build = the fork release). Our own tags need no waiting period (minimumReleaseAge null; the fork already waits 24 h after upstream), and the group waits until all six parts see the new tag (minimumGroupSize: the image appears minutes after the git tag). Matched by dependency name: for a git dependency the package name is the repository URL.",
+      "description": "RustiCal moves as ONE: the five rustical_* crates (one workspace tag; build.rs refuses mixed tags) and the RustiCal image whose binary the Dockerfile copies (build.rs and the image test require the same release). Both come from the xarif fork (github.com/xarif-de/rustical, image registry.gitlab.com/xarif/images/rustical) with tags v<upstream>-xarif.<n>: npm-semver would read the suffix as a prerelease and never propose it, hence the regex versioning (build = the fork release). Our own tags need no waiting period (minimumReleaseAge null; the fork already waits 24 h after upstream), and the group waits until all six parts see the new tag (minimumGroupSize: the image appears minutes after the git tag). Matched by dependency name: for a git dependency the package name is the repository URL.",
       "matchDepNames": [
         "rustical_store",
         "rustical_store_sqlite",
         "rustical_ical",
         "rustical_oidc",
         "rustical_dav_push",
-        "registry.gitlab.com/xarif/docker/rustical"
+        "registry.gitlab.com/xarif/images/rustical"
       ],
       "groupName": "rustical",
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-xarif\\.(?<build>\\d+)$",

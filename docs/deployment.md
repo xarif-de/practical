@@ -21,7 +21,7 @@ sign-on, NetworkPolicy, backups, probes and resource limits, see
 
 ## Image and versions
 
-The image is `registry.gitlab.com/xarif/docker/practical`, built for linux/amd64. It has these tags:
+The image is `registry.gitlab.com/xarif/images/practical`, built for linux/amd64. It has these tags:
 
 | Tag | What it is |
 | --- | --- |

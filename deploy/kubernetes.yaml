@@ -35,7 +35,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: rustical # the CalDAV/CardDAV server (RustiCal's own binary, unmodified)
-          image: registry.gitlab.com/xarif/docker/practical:v0
+          image: registry.gitlab.com/xarif/images/practical:v0
           command: ["/usr/local/bin/rustical", "serve"]
           ports:
             - name: dav
@@ -45,7 +45,7 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /var/lib/rustical }
         - name: practical # the web UI, on the same database file
-          image: registry.gitlab.com/xarif/docker/practical:v0
+          image: registry.gitlab.com/xarif/images/practical:v0
           env:
             - { name: PRACTICAL__PUBLIC_URL, value: "https://plan.example.com" }
             - { name: PRACTICAL__PUBLIC_DAV_URL, value: "https://dav.example.com" }

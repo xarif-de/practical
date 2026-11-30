@@ -100,7 +100,7 @@ One command starts RustiCal and PractiCal in one throwaway container, with a use
 ```bash
 docker run --rm -it -p 4001:4001 --platform linux/amd64 \
   -e RUSTICAL_DATA_STORE__SQLITE__DB_URL=/tmp/db.sqlite3 -e PRACTICAL__DB_PATH=/tmp/db.sqlite3 \
-  -e PRACTICAL__ALLOW_PASSWORD_LOGIN=true --entrypoint sh registry.gitlab.com/xarif/docker/practical:v0 \
+  -e PRACTICAL__ALLOW_PASSWORD_LOGIN=true --entrypoint sh registry.gitlab.com/xarif/images/practical:v0 \
   -c 'rustical principals create demo --for-testing-password-from-arg demo && { rustical serve & } && exec /practical serve'
 ```
 
