@@ -31,7 +31,7 @@ stages: [build, deploy]
 api-doc:
   stage: build
   # same Rust as build/Dockerfile and build/rust-toolchain.toml (one Renovate group, renovate.json "rust toolchain")
-  image: rust:1.100-alpine@sha256:ef070334c331534d66d62ef79e1d275f7ac33ac627755b2d430dc627dcd3ddda
+  image: rust:1.100-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
   <<: *site-rules
   variables:
     CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
