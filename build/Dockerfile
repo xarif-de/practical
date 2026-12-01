@@ -40,7 +40,7 @@ RUN if [ -n "$XARIF_CARGO_REGISTRY" ]; then mkdir -p "${CARGO_HOME:-$HOME/.cargo
 # args are unset and the fallback is plain cargo with the same target dir.
 ARG XARIF_CARGO XARIF_CI_CACHE XARIF_GENERIC_MIRROR
 RUN if [ -n "$XARIF_CARGO" ]; then printf '%s\n' "$XARIF_CARGO"; \
-    else printf '#!/bin/sh\nexport CARGO_TARGET_DIR=/mbx/target\ncase "$1" in --archive) exit 0;; --run) shift; exec "$@";; nextest) shift 2; exec cargo test "$@";; esac\nexec cargo "$@"\n'; fi > /usr/local/bin/xarif-cargo \
+    else printf '#!/bin/sh\nexport CARGO_TARGET_DIR=/mbx/target\ncase "$1" in --archive) exit 0;; --run) shift; exec "$@";; esac\nexec cargo "$@"\n'; fi > /usr/local/bin/xarif-cargo \
  && chmod 755 /usr/local/bin/xarif-cargo
 
 # e2e (every build) or dist (release tags: dagger-ci.yaml release-build-args); see the profiles in Cargo.toml. e2e
@@ -59,23 +59,8 @@ COPY src ./src
 COPY assets ./assets
 COPY locales ./locales
 COPY templates ./templates
-# The tests gate the image (CI, `mise run pipeline`, `mise run image`): same step, AFTER the release build, same
-# target dir (dev profile output beside the build profile's). Not a stage: dagger v0.21.10 evaluates stages one after another anyway. Not
-# beside the build: the two compiles' memory would add up, and in the CI dind (12 GiB, shared by up to two CI jobs
-# since 2026-10-28) an OOM wipes the whole engine cache. CARGO_BUILD_JOBS=2 bounds the cold test compile (at 4 its
-# own memory reached the release build's peak: no margin; 2 only slows a cold run). Measured at 4 jobs 2026-10-07,
-# local engine (12 CPUs), a one-line
-# change: step 172 s (release 146 + tests 26) vs 150-157 s without, cgroup peak 2.14 GB with and without; both
-# targets cold: release 336 s + tests 133 s, peak 3.59 GB in the release build, 5.03 GB in the tests incl. >= 1.46 GB
-# page cache the build left (tests' own anon <= 3.57 GB). No `-D warnings` (e2e/cargo.sh adds it locally): a
-# toolchain bump with a new lint must not fail CI. No debuginfo: CI needs the verdict and the panic message (overrides
-# xarif-cargo's automatic line-tables-only). nextest with one retry = fleet standard (base/dagger-modules
-# docs/rust-functions.md "Tests with nextest"; a retried pass is reported FLAKY); no doctests here, so no `test --doc`.
-COPY tests ./tests
-# the_image_license_is_the_repository_license compares ./LICENSE with ../LICENSE, which is outside this build
-# context: the same copy stands in, so that one test is vacuous here and stays real in `mise run test`.
-COPY LICENSE ./
-COPY LICENSE /
+# No tests here: they run in CI's `rust.tests` section (dagger-ci.yaml), beside this build; the publish gate keeps a
+# red run's image unpublished.
 RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=practical-mbx,target=/mbx,sharing=locked \
@@ -84,7 +69,6 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
  && export XARIF_CACHE_KEY=practical \
  && CARGO_INCREMENTAL=1 xarif-cargo build --profile "$CARGO_PROFILE" --locked --target "$t" \
  && cp "/mbx/target/$t/$CARGO_PROFILE/practical" /practical \
- && CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=2 NEXTEST_RETRIES=1 xarif-cargo nextest run --locked --target "$t" \
  && xarif-cargo --archive
 
 # renovate: datasource=docker packageName=alpine

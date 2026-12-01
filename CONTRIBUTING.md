@@ -184,7 +184,7 @@ CI runs on every push. The workflow in `.forgejo/workflows/ci.yml` only triggers
 `dagger-ci.yaml`, one `dagger call … ci` (described in base/dagger-modules `docs/ci.md`). It does two things:
 
 1. It checks the dependencies with cargo-deny.
-2. It builds and tests the image. The build step runs the Rust tests (with cargo-nextest, which retries a failed test once), then the image tests in `tests/tests.yaml`.
+2. It runs the Rust tests (with cargo-nextest, which retries a failed test once) and, at the same time, builds the image; then the image tests in `tests/tests.yaml`.
 
 The browser tests, the visual comparison, the accessibility checks and the benchmark do not run in CI. Run them
 locally.

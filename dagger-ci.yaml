@@ -9,6 +9,10 @@ image:
     release-build-args: [CARGO_PROFILE=dist]
 rust:
   source: build
+  # The Rust tests (base/dagger-modules docs/rust-functions.md "Tests in CI": cargo nextest, 1 retry), beside
+  # the image build. jobs 2: that build compiles at the same time in the shared dind (12 GiB, up to two CI
+  # jobs); measured 2026-10-07 at 4 jobs: release build peak 3.59 GB, cold test compile 5.03 GB.
+  tests: {jobs: 2}
 # Dependency updates release themselves as a patch (base/dagger-modules docs/release.md):
 # .forgejo/workflows/release.yml (templates/release.yml), release-bot, secret RELEASE_BOT_TOKEN.
 # build/ only: an e2e/ test dependency does not change the image.

@@ -60,8 +60,8 @@ Where code lives: the Rust API doc (`mise run doc`, starts at `build/src/main.rs
   intended; only unintended ones matter; must run in seconds).
 - a11y rule: a new axe finding fails (fix it, or add `<rule>⇥<key>⇥<reason>` to e2e/a11y-allow.txt); a line no state
   shows any more is STALE and fails — delete it: the list only shrinks. Icon-only controls need aria-label/title.
-- CI (dagger) runs cargo-deny, the tests (`cargo nextest run`, one retry) inside the image build step (build/Dockerfile: after the release build,
-  2 jobs, own cache mount, no `-D warnings`) and tests/tests.yaml. e2e, visual, a11y, bench: local gates only.
+- CI (dagger) runs cargo-deny, the tests (`rust.tests`: cargo nextest, one retry, 2 jobs, no `-D warnings`), the image
+  build (build/Dockerfile, build only) and tests/tests.yaml. e2e, visual, a11y, bench: local gates only.
 - A fixed bug gets a test that fails on the old code. A new cache gets a test that writes and reads back.
 - Every person in the e2e fixture is marked through the first start (`e2e/seed/02-practical.py` `pin()`,
   `onboarding_json` completed). A user without that record gets the language gate over every page, and no suite can

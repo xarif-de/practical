@@ -15,7 +15,7 @@ pipeline live there. This file covers only what rustdoc does not. Line 1 of ever
 | path | purpose |
 |---|---|
 | mise.toml | every task (`mise tasks`): test, doc, logo, site, dev, dev-db, gate-quick, gate, visual, a11y, chaos, e2e, bench*, readme-shots, docs-nav, deny, image, pipeline |
-| dagger-ci.yaml, .forgejo/workflows/ci.yml | CI = `dagger call … ci` (base/dagger-modules): cargo-deny, image build with the tests (cargo-nextest), tests/tests.yaml; Forgejo only triggers it |
+| dagger-ci.yaml, .forgejo/workflows/ci.yml | CI = `dagger call … ci` (base/dagger-modules): cargo-deny, the Rust tests (cargo-nextest), image build, tests/tests.yaml; Forgejo only triggers it |
 | renovate.json | dependency updates; groups: the rustical_* crates + RustiCal image move as one, the Rust builder image + e2e/vm/Dockerfile's rust image + rust-toolchain.toml as one |
 | AGENTS.md (CLAUDE.md = `@AGENTS.md`) | agent operating rules, gate table |
 | README.md, CONTRIBUTING.md, LICENSE (AGPL-3.0), .ignore | showcase (gitlab.com project page; links into docs = absolute site URLs `https://xarif.gitlab.io/docker/practical/…`, checked by site/build.mjs), dev workflow (also on the site), licence, search exclusions |
