@@ -23,7 +23,7 @@ jobs:
   release:
     runs-on: docker
     container:
-      image: ghcr.io/catthehacker/ubuntu:act-22.04@sha256:f46a11de5ba0ec7293a30b47ca395c5ff7b9099e8b13c6f999547b664d786d75
+      image: ghcr.io/catthehacker/ubuntu:act-22.04@sha256:210160412b02da0487974bac136ee66d2d31ab93d7cb0d50be2d476a45b7f67c
     env:
       DAGGER_NO_NAG: '1'
       RELEASE_BOT_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
