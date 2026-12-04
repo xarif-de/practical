@@ -90,6 +90,15 @@ PractiCal is written in Rust with the web framework axum and the template engine
 pages as HTML. The JavaScript in the browser is plain, without a framework. The only library is Leaflet for the map
 dialog, and it loads only when you open the map.
 
+PractiCal does not use htmx, although the fleet's browser-UI stack is axum + askama + htmx. Checked 2026-12-04: the
+pattern htmx offers, server-rendered HTML fragments swapped into the page plus server-sent events, is already in place.
+Only seven places fetch such a fragment (calendar, tasks, contacts, settings), and each is woven into work htmx does not
+do: slide and month-flip animations, prefetching, dropping a stale answer, keeping the scroll position. The request
+layer (`js/req.js`: retries, CSRF, offline notice, unsaved work kept over a lost session) and the live stream's resync
+after a hidden tab would have to be rebuilt on top of htmx. Most of the JavaScript (editors, colour tools, drag and
+drop, popovers, history view) is client-side behaviour htmx does not replace. htmx would add about 12 kB (brotli) to
+every page and change little.
+
 At build time, PractiCal's own CSS and JavaScript are minified. All assets are then precompressed (gzip and
 brotli) and embedded into the binary.
 
