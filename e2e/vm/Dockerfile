@@ -4,7 +4,7 @@
 # watchexec (`mise run dev`), sqlite3 (bench), cwebp (readme-shots). glibc, not the image build's musl/alpine:
 # Playwright ships no Chromium for musl. Downloads are pinned by SHA-256.
 # renovate: datasource=docker packageName=rust
-FROM rust:1.100-bookworm@sha256:21651606bf220133579a547a6ade7c36c0f2bf4eecd106eef1bb84f547dd5206
+FROM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85
 ARG TARGETARCH
 ARG TOOLCHAIN
 ARG PLAYWRIGHT
