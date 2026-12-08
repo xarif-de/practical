@@ -1572,6 +1572,45 @@ js-search-dlg = Alle Suchergebnisse
 js-search-tabAll = Alle
 js-search-close = Schließen
 js-search-keys = ↑ ↓ wählen · Enter öffnen · Esc schließen
+js-search-span = Zeitraum
+js-search-span2 = ±2 Jahre
+js-search-spanAll = Alle Jahre
+js-cat-search = In der Suche zeigen
+js-cat-rename = Umbenennen
+js-cat-rule-new = Regel anlegen
+js-cat-rule-edit = Regel bearbeiten
+js-cat-delete = Löschen
+js-cat-q-event = termin: category:%cat
+js-cat-q-task = aufgabe: category:%cat
+js-cat-rename-q = Neuer Name für „%cat“:
+js-cat-cancel = Abbrechen
+js-cat-merge = „%to“ gibt es schon. Sollen „%cat“ und „%to“ zu einer Kategorie zusammengeführt werden?
+js-cat-merge-yes = Zusammenführen
+js-cat-delete-q-event = { $n ->
+    [one] Kategorie „%cat“ löschen und von %n Termin entfernen?
+   *[other] Kategorie „%cat“ löschen und von %n Terminen entfernen?
+}
+js-cat-delete-q-task = { $n ->
+    [one] Kategorie „%cat“ löschen und von %n Aufgabe entfernen?
+   *[other] Kategorie „%cat“ löschen und von %n Aufgaben entfernen?
+}
+js-cat-delete-q-empty = Kategorie „%cat“ mit ihrer Regel löschen?
+js-cat-done-event = { $n ->
+    [one] %n Termin geändert. Rückgängig über den Verlauf.
+   *[other] %n Termine geändert. Rückgängig über den Verlauf.
+}
+js-cat-done-task = { $n ->
+    [one] %n Aufgabe geändert. Rückgängig über den Verlauf.
+   *[other] %n Aufgaben geändert. Rückgängig über den Verlauf.
+}
+js-cat-skipped = { $n ->
+    [one] %n Eintrag in einem fremden oder nur lesbaren Kalender bleibt unverändert.
+   *[other] %n Einträge in fremden oder nur lesbaren Kalendern bleiben unverändert.
+}
+js-cat-failed = { $n ->
+    [one] %n Eintrag ließ sich nicht ändern.
+   *[other] %n Einträge ließen sich nicht ändern.
+}
 js-search-only = Nur %what
 js-search-series = %n Termine
 js-search-why = Gefunden in
@@ -1837,6 +1876,8 @@ hxj-kp-event = Termine
 hxj-kp-task = Aufgaben
 hxj-kp-contact = Kontakte
 hxj-bulk-colors = Farben übernommen („%name“)
+hxj-bulk-cat-rename = Kategorie „%name“ umbenannt in „%to“
+hxj-bulk-cat-delete = Kategorie „%name“ gelöscht
 hxj-bulk-import = Import
 hxj-bulk-import-name = Import „%name“
 hxj-src-ui = Oberfläche

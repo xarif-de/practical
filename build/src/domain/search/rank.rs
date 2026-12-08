@@ -12,6 +12,8 @@ pub(super) fn near(d: NaiveDate, today: NaiveDate, future_days: f32, past_days: 
 pub(super) enum Mode<'a> {
     Text(&'a Query),
     Date((Option<i32>, u32, u32)),
+    /// a query of category filters only: every document passing them
+    All,
 }
 
 impl Mode<'_> {
@@ -19,6 +21,7 @@ impl Mode<'_> {
         match self {
             Mode::Text(q) => score_doc(q, doc),
             Mode::Date(p) => score_dates(*p, doc),
+            Mode::All => Match { score: 1.0, hits: vec![], partial: false },
         }
     }
 }
@@ -32,12 +35,16 @@ pub(super) fn best<'a, D>(docs: &'a [D], kept: Vec<(usize, Match)>, doc: impl Fn
     (total, v.into_iter().map(|(_, d, m)| { let w = reasons(doc(d), &m, q); (d, m, w) }).collect())
 }
 
-/// Every matching document of the wanted categories: (category 0 events / 1 contacts / 2 tasks, index, match).
-fn gather(ix: &Index, mode: &Mode, scope: Option<&'static str>) -> Vec<(u8, usize, Match)> {
+/// Every matching document of the wanted kinds carrying every category of `cats`: (kind 0 events / 1 contacts /
+/// 2 tasks, index, match). `evs`: the event documents searched (the index's, or those of all years).
+fn gather(ix: &Index, evs: &[Arc<EvDoc>], mode: &Mode, scope: Option<&'static str>, cats: &[String]) -> Vec<(u8, usize, Match)> {
     let want = |k: &str| scope.is_none_or(|s| s == k);
     let mut out = vec![];
     let mut add = |cat: u8, docs: &mut dyn Iterator<Item = &Doc>| {
         for (i, d) in docs.enumerate() {
+            if !cats.iter().all(|c| d.cats.contains(c)) {
+                continue;
+            }
             let m = mode.score(d);
             if m.score > 0.0 {
                 out.push((cat, i, m));
@@ -45,7 +52,7 @@ fn gather(ix: &Index, mode: &Mode, scope: Option<&'static str>) -> Vec<(u8, usiz
         }
     };
     if want("event") {
-        add(0, &mut ix.events.iter().map(|e| &e.doc));
+        add(0, &mut evs.iter().map(|e| &e.doc));
     }
     if want("contact") {
         add(1, &mut ix.contacts.iter().map(|c| &c.doc));
@@ -75,18 +82,18 @@ pub(super) fn floor(scores: &[f32]) -> f32 {
     r * top
 }
 
-pub(super) fn rank(ix: &Index, all: Vec<(u8, usize, Match)>, mode: &Mode, q: &Query, today: NaiveDate, limit: usize, res: &mut SearchResult) {
+pub(super) fn rank(ix: &Index, evs: &[Arc<EvDoc>], all: Vec<(u8, usize, Match)>, mode: &Mode, q: &Query, today: NaiveDate, limit: usize, res: &mut SearchResult) {
     let mut by: [Vec<(usize, Match)>; 3] = Default::default();
     for (cat, i, m) in all {
         by[cat as usize].push((i, m));
     }
-    let [evs, cts, tks] = by;
+    let [ev_hits, cts, tks] = by;
     // the occurrence shown: the next one (a date query: the next one on that day), else the last
     let occ = |e: &EvDoc| {
         let on = |o: &&(NaiveDateTime, String)| match mode { Mode::Date(p) => DateField::of("", o.0.date(), 0.0).hits(*p), _ => true };
         e.occ.iter().filter(on).find(|o| o.0.date() >= today).or(e.occ.iter().filter(on).last()).cloned().unwrap_or_default()
     };
-    let (total, hits) = best(&ix.events, evs, |e| &e.doc, |e, _| 30.0 * near(occ(e).0.date(), today, 60.0, 30.0) - if e.cancelled { 8.0 } else { 0.0 }, q, limit);
+    let (total, hits) = best(evs, ev_hits, |e| &e.doc, |e, _| 30.0 * near(occ(e).0.date(), today, 60.0, 30.0) - if e.cancelled { 8.0 } else { 0.0 }, q, limit);
     res.totals.events = total;
     res.events = hits
         .into_iter()
@@ -104,28 +111,40 @@ pub(super) fn rank(ix: &Index, all: Vec<(u8, usize, Match)>, mode: &Mode, q: &Qu
     res.tasks = hits.into_iter().map(|(k, _, why)| TaskHit { why, ..k.hit.clone() }).collect();
 }
 
-/// `limit`: hits per category (the drop-down asks for 5, the "all results" dialog for 200); every hit
-/// carries why it was found. A query that is a day (`17.11.`, `17.11.1987`) searches the dates.
-pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDate, tz: chrono_tz::Tz, lang: &str, limit: usize) -> AppResult<SearchResult> {
+/// `limit`: hits per kind (the drop-down asks for 5, the "all results" dialog for 200); every hit carries why it
+/// was found. A query that is a day (`17.11.`, `17.11.1987`) searches the dates. Events are searched in the
+/// index's window (±2 years) unless `all_years` or the query filters by category (`split_cats`): a category's
+/// events are all of them, as the settings page counts them.
+#[allow(clippy::too_many_arguments)]
+pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDate, tz: chrono_tz::Tz, lang: &str, limit: usize, all_years: bool) -> AppResult<SearchResult> {
     let (scope, rest) = split_scope(q);
-    let jump = if scope.is_none() { parse_date_query(rest, today) } else { None };
+    let (cats, rest) = split_cats(rest);
+    let rest = rest.as_str();
+    let jump = if scope.is_none() && cats.is_empty() { parse_date_query(rest, today) } else { None };
     let mut query = Query::new(rest);
     let mut res = SearchResult { jump, scope, events: vec![], contacts: vec![], tasks: vec![], totals: Totals::default() };
-    if query.phrase.chars().count() < 2 {
+    let only_cats = !cats.is_empty() && query.phrase.is_empty();
+    if query.phrase.chars().count() < 2 && !only_cats {
         return Ok(res);
     }
     let ix = index(state, user, today, tz, lang).await?;
+    let evs = if all_years || !cats.is_empty() { ix.all_years(state, user).await? } else { ix.events.clone() };
+    if only_cats {
+        let all = gather(&ix, &evs, &Mode::All, scope, &cats);
+        rank(&ix, &evs, all, &Mode::All, &query, today, limit, &mut res);
+        return Ok(res);
+    }
     if let Some((y, Some(m), Some(d))) = date_parts(rest) {
         let mode = Mode::Date((y, m, d));
-        let all = gather(&ix, &mode, scope);
-        rank(&ix, all, &mode, &query, today, limit, &mut res);
+        let all = gather(&ix, &evs, &mode, scope, &cats);
+        rank(&ix, &evs, all, &mode, &query, today, limit, &mut res);
         return Ok(res);
     }
     // loosen step by step while there is no clear hit and fewer than 3 are left above the floor
     let mut all = vec![];
     for tier in 0..=2 {
         query.tier = tier;
-        all = gather(&ix, &Mode::Text(&query), scope);
+        all = gather(&ix, &evs, &Mode::Text(&query), scope, &cats);
         if all.iter().any(|x| !x.2.partial) {
             all.retain(|x| !x.2.partial); // documents with every word make those with half of them moot
         }
@@ -135,7 +154,7 @@ pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDat
             break;
         }
     }
-    rank(&ix, all, &Mode::Text(&query), &query, today, limit, &mut res);
+    rank(&ix, &evs, all, &Mode::Text(&query), &query, today, limit, &mut res);
     Ok(res)
 }
 

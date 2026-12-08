@@ -1577,6 +1577,45 @@ js-search-dlg = Todos los resultados
 js-search-tabAll = Todos
 js-search-close = Cerrar
 js-search-keys = ↑ ↓ elegir · Intro abrir · Esc cerrar
+js-search-span = Periodo
+js-search-span2 = ±2 años
+js-search-spanAll = Todos los años
+js-cat-search = Mostrar en la búsqueda
+js-cat-rename = Renombrar
+js-cat-rule-new = Crear regla
+js-cat-rule-edit = Editar regla
+js-cat-delete = Eliminar
+js-cat-q-event = evento: category:%cat
+js-cat-q-task = tarea: category:%cat
+js-cat-rename-q = Nuevo nombre para «%cat»:
+js-cat-cancel = Cancelar
+js-cat-merge = «%to» ya existe. ¿Unir «%cat» y «%to» en una sola categoría?
+js-cat-merge-yes = Unir
+js-cat-delete-q-event = { $n ->
+    [one] ¿Eliminar la categoría «%cat» y quitarla de %n evento?
+   *[other] ¿Eliminar la categoría «%cat» y quitarla de %n eventos?
+}
+js-cat-delete-q-task = { $n ->
+    [one] ¿Eliminar la categoría «%cat» y quitarla de %n tarea?
+   *[other] ¿Eliminar la categoría «%cat» y quitarla de %n tareas?
+}
+js-cat-delete-q-empty = ¿Eliminar la categoría «%cat» y su regla?
+js-cat-done-event = { $n ->
+    [one] %n evento cambiado. Se puede deshacer en el historial.
+   *[other] %n eventos cambiados. Se puede deshacer en el historial.
+}
+js-cat-done-task = { $n ->
+    [one] %n tarea cambiada. Se puede deshacer en el historial.
+   *[other] %n tareas cambiadas. Se puede deshacer en el historial.
+}
+js-cat-skipped = { $n ->
+    [one] %n entrada de un calendario ajeno o de solo lectura queda sin cambios.
+   *[other] %n entradas de calendarios ajenos o de solo lectura quedan sin cambios.
+}
+js-cat-failed = { $n ->
+    [one] %n entrada no se pudo cambiar.
+   *[other] %n entradas no se pudieron cambiar.
+}
 js-search-only = Solo %what
 js-search-series = %n eventos
 js-search-why = Encontrado en
@@ -1842,6 +1881,8 @@ hxj-kp-event = eventos
 hxj-kp-task = tareas
 hxj-kp-contact = contactos
 hxj-bulk-colors = Colores aplicados («%name»)
+hxj-bulk-cat-rename = Categoría «%name» renombrada a «%to»
+hxj-bulk-cat-delete = Categoría «%name» eliminada
 hxj-bulk-import = Importación
 hxj-bulk-import-name = Importación «%name»
 hxj-src-ui = Esta app

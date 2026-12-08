@@ -120,6 +120,8 @@ pub(super) struct Doc {
     /// phone numbers: their digits, and the numbers as written (for "why found")
     pub(super) digits: Vec<String>,
     pub(super) phones: String,
+    /// the categories, folded: what a `category:` filter compares whole (query.rs `split_cats`)
+    pub(super) cats: Vec<String>,
 }
 
 /// Optimal string alignment distance (a swap of two letters is one edit), on chars.

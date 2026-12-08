@@ -328,3 +328,41 @@ async fn event_move_by_days() {
     let r = c.json(Method::POST, &format!("/api/events/alice/{}/letzter/move", s.arbeit), json!({ "days": 1 })).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
 }
+
+#[tokio::test]
+async fn category_search_rename_delete() {
+    let s = seed().await;
+    s.app.put_ics("alice", &s.arbeit, "old", &crate::testkit::vevent("old", "Altes Meeting", "DTSTART;TZID=Europe/Berlin:20200302T090000\nDTEND;TZID=Europe/Berlin:20200302T100000\nCATEGORIES:Arbeit")).await;
+    let mut c = s.app.login("alice").await;
+    let summaries = |r: &serde_json::Value| r["events"].as_array().unwrap().iter().map(|e| e["summary"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
+    // the window (±2 years) leaves the 2020 event out; the dialog's switch and a category filter search every year
+    assert_eq!(c.get_json("/api/search?q=altes").await.ok().json()["totals"]["events"], 0);
+    assert_eq!(c.get_json("/api/search?q=altes&all=1&span=all").await.ok().json()["totals"]["events"], 1);
+    let r = c.get_json("/api/search?q=termin:%20kategorie:ARBEIT&all=1").await.ok().json();
+    assert_eq!(summaries(&r), ["Altes Meeting", "Quartalsreview", "Standup"].map(String::from).into());
+    assert_eq!((r["totals"]["contacts"].clone(), r["totals"]["tasks"].clone()), (json!(0), json!(0)), "the kind prefix narrows");
+    let r = c.get_json("/api/search?q=category:%22Meeting%22%20quartal").await.ok().json();
+    assert_eq!(summaries(&r), ["Quartalsreview"].map(String::from).into(), "filter and words together");
+    assert_eq!(c.get_json("/api/search?q=category:arb").await.ok().json()["totals"]["events"], 0, "a whole name only");
+
+    // rename: counted first, then applied; the rule moves with it
+    c.json(Method::PUT, "/api/category-rules/Arbeit?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#8d6e63" } } })).await.ok();
+    let edit = |to: serde_json::Value, apply: bool| json!({ "scope": "event", "name": "Arbeit", "to": to, "apply": apply });
+    assert_eq!(c.json(Method::POST, "/api/categories/edit", edit(json!("Bad,Name"), false)).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(c.json(Method::POST, "/api/categories/edit", edit(json!("Büro"), false)).await.ok().json(), json!({ "count": 3, "skipped": 0, "failed": 0 }));
+    assert_eq!(c.get_json(&format!("/api/events/alice/{}/review", s.arbeit)).await.json()["categories"], json!(["Arbeit", "Meeting"]), "counting changes nothing");
+    assert_eq!(c.json(Method::POST, "/api/categories/edit", edit(json!(" Büro "), true)).await.ok().json()["count"], 3);
+    assert_eq!(c.get_json(&format!("/api/events/alice/{}/review", s.arbeit)).await.json()["categories"], json!(["Büro", "Meeting"]));
+    let rules = c.get_json("/api/category-rules?scope=event").await.ok().json();
+    assert!(rules.get("Arbeit").is_none() && rules.get("Büro").is_some(), "{rules}");
+    assert_eq!(c.get_json("/api/search?q=category:b%C3%BCro&all=1").await.ok().json()["totals"]["events"], 3, "the index follows");
+
+    // delete: from every event, with its rule
+    let r = c.json(Method::POST, "/api/categories/edit", json!({ "scope": "event", "name": "Büro", "apply": true })).await.ok().json();
+    assert_eq!(r["count"], 3);
+    assert_eq!(c.get_json(&format!("/api/events/alice/{}/review", s.arbeit)).await.json()["categories"], json!(["Meeting"]));
+    assert_eq!(c.get_json(&format!("/api/events/alice/{}/standup", s.arbeit)).await.json()["categories"], json!([]));
+    assert!(c.get_json("/api/category-rules?scope=event").await.ok().json().get("Büro").is_none());
+    let cats = c.get_json("/api/categories?scope=event").await.ok().json();
+    assert!(!cats.as_array().unwrap().iter().any(|x| x["name"] == "Büro" || x["name"] == "Arbeit"), "{cats}");
+}

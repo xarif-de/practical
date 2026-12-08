@@ -108,3 +108,36 @@ pub fn split_scope(q: &str) -> (Option<&'static str>, &str) {
     };
     (Some(scope), &t[i + 1..])
 }
+
+/// The category filters of a query and the rest: `category:Geschäftlich`, `kategorie:"Team Ost"` (any UI
+/// language's word, singular or plural) name a category whole; a document must carry every one named. Folded
+/// like the documents' (`Doc::cats`).
+pub fn split_cats(q: &str) -> (Vec<String>, String) {
+    let key = |k: &str| matches!(fold(k).as_str(), "category" | "categories" | "kategorie" | "kategorien" | "categorie" | "categoria" | "categorias");
+    let (mut cats, mut rest) = (vec![], String::new());
+    let mut s = q;
+    loop {
+        let t = s.trim_start();
+        if t.is_empty() {
+            break;
+        }
+        let end = t.find(char::is_whitespace).unwrap_or(t.len());
+        if let Some(i) = t[..end].find(':').filter(|&i| key(&t[..i])) {
+            let after = t[i + 1..].trim_start();
+            let (v, next) = match after.strip_prefix('"') {
+                Some(a) => a.find('"').map_or((a, ""), |j| (&a[..j], &a[j + 1..])),
+                None => after.split_at(after.find(char::is_whitespace).unwrap_or(after.len())),
+            };
+            let v = fold(v.trim());
+            if !v.is_empty() {
+                cats.push(v);
+            }
+            s = next;
+            continue;
+        }
+        rest.push_str(&t[..end]);
+        rest.push(' ');
+        s = &t[end..];
+    }
+    (cats, rest.trim_end().to_string())
+}

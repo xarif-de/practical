@@ -43,6 +43,9 @@ pub struct Index {
     /// every past occurrence, the title the only field (`suggest`): built on the first suggestion,
     /// dropped with the index
     pub(super) past: tokio::sync::OnceCell<Vec<EvDoc>>,
+    /// every event or series without an occurrence in the window, for a search over all years (`Index::all_years`):
+    /// built on the first such search, dropped with the index
+    cold: tokio::sync::OnceCell<Vec<Arc<EvDoc>>>,
 }
 
 /// One calendar's share of the corpus: an event document per object, re-read per object when the
@@ -118,6 +121,11 @@ fn prio_key(p: i64) -> Option<&'static str> {
         6..=9 => Some("ed-prio-low"),
         _ => None,
     }
+}
+
+/// categories as a `category:` filter compares them
+fn folded(cats: &[String]) -> Vec<String> {
+    cats.iter().map(|c| fold(c.trim())).filter(|c| !c.is_empty()).collect()
 }
 
 fn geo_text(g: Option<(f64, f64)>) -> String {
@@ -238,9 +246,9 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
         ];
         let dates = [t.due.map(|d| DateField::of("due", d.date(), 0.95)), t.start.map(|d| DateField::of("start", d.date(), 0.8)), t.completed_at.map(|d| DateField::of("done", d.date(), 0.7))].into_iter().flatten().collect();
         let open = t.open();
-        tks.push(TkDoc { hit: TaskHit { key: t.key(), uid: t.uid.clone(), summary: t.summary.clone(), due: t.due.map(|d| d.date()), completed: t.completed(), cal_name: t.cal_name.clone(), color: t.color.clone(), why: vec![] }, open, doc: Doc { fields, dates, ..Default::default() } });
+        tks.push(TkDoc { hit: TaskHit { key: t.key(), uid: t.uid.clone(), summary: t.summary.clone(), due: t.due.map(|d| d.date()), completed: t.completed(), cal_name: t.cal_name.clone(), color: t.color.clone(), why: vec![] }, open, doc: Doc { fields, dates, cats: folded(&t.categories), ..Default::default() } });
     }
-    let ix = Arc::new(Index { stamp, used: Mutex::new(Instant::now()), base, cals: parts, ab_stamp, events: evs, contacts: cts, tasks: tks, past: Default::default() });
+    let ix = Arc::new(Index { stamp, used: Mutex::new(Instant::now()), base, cals: parts, ab_stamp, events: evs, contacts: cts, tasks: tks, past: Default::default(), cold: Default::default() });
     let mut m = state.search_index.0.lock().unwrap();
     m.insert(user.id.clone(), ix.clone());
     while m.len() > MAX_CORPORA {
@@ -248,6 +256,41 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
         m.remove(&lru);
     }
     Ok(ix)
+}
+
+impl Index {
+    /// The event documents of a search over all years: the window's, then those of every event or series that has no
+    /// occurrence in it, each read over all its occurrences (at most `caldata`'s 2048). Their "related" field stays
+    /// empty. Cost: one read of every calendar's objects and an expansion of the cold ones, once per index.
+    pub(super) async fn all_years(&self, state: &AppState, user: &Principal) -> AppResult<Vec<Arc<EvDoc>>> {
+        let (today, tz, lang) = (self.base.0, self.base.1, self.base.2.as_str());
+        let cold = self
+            .cold
+            .get_or_try_init(|| async {
+                let t0 = Instant::now();
+                let known: std::collections::HashSet<&str> = self.events.iter().map(|e| e.key.as_str()).collect();
+                let (lo, hi) = (NaiveDate::from_ymd_opt(1, 1, 1).unwrap(), NaiveDate::from_ymd_opt(9999, 12, 31).unwrap());
+                let mut parts: Vec<ObjPart> = vec![];
+                for cal in events::visible_calendars(state, user, None).await?.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
+                    for (id, obj) in state.collections().objects(&cal.auth).await? {
+                        if known.contains(format!("{}/{}/{id}", cal.principal, cal.id).as_str()) {
+                            continue;
+                        }
+                        let mut insts = events::object_instances(&obj, cal, &id, lo, hi, tz);
+                        if insts.is_empty() {
+                            continue;
+                        }
+                        insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
+                        parts.push(obj_part(state, lang, &insts, events::object_extra(&obj, cal, &id)));
+                    }
+                }
+                parts.sort_by(|a, b| a.first.cmp(&b.first));
+                tracing::debug!(events = parts.len(), ms = t0.elapsed().as_millis() as u64, %today, "search corpus beyond the window");
+                Ok::<_, AppError>(parts.into_iter().map(|p| p.doc).collect())
+            })
+            .await?;
+        Ok(self.events.iter().chain(cold.iter()).cloned().collect())
+    }
 }
 
 /// A calendar's part read whole: every object's instances in the window and its search extras.
@@ -336,7 +379,7 @@ fn obj_part(state: &AppState, lang: &str, insts: &[Instance], x: events::SearchE
     let dates = occ.iter().map(|o| DateField::of("date", o.0.date(), 1.0)).collect();
     let l = &insts[insts.len() - 1];
     ObjPart {
-        doc: Arc::new(EvDoc { key: i.key(), uid: i.uid.clone(), summary: i.summary.to_string(), color: i.color.clone(), cal_name: i.cal_name.clone(), cancelled: i.cancelled, occ, doc: Doc { fields, dates, ..Default::default() } }),
+        doc: Arc::new(EvDoc { key: i.key(), uid: i.uid.clone(), summary: i.summary.to_string(), color: i.color.clone(), cal_name: i.cal_name.clone(), cancelled: i.cancelled, occ, doc: Doc { fields, dates, cats: folded(&i.categories), ..Default::default() } }),
         related: x.related,
         related_text: String::new(),
         first: (i.start, !i.all_day, i.summary.to_string()),
@@ -371,7 +414,7 @@ async fn contact_docs(state: &AppState, abs: &[crate::domain::collections::AbInf
         let mut dates: Vec<DateField> = [DateField::vcard("bday", &c.birthday, 0.95), DateField::vcard("anniv", &c.anniversary, 0.8)].into_iter().flatten().collect();
         dates.extend(c.dates.iter().filter_map(|d| DateField::vcard("date", &d.date, 0.7).map(|mut f| { if !d.label.is_empty() { f.raw = format!("{}: {}", d.label, f.raw); } f })));
         let digits = c.phones.iter().map(|p| p.value.chars().filter(char::is_ascii_digit).collect::<String>()).filter(|d| d.len() >= 3).collect();
-        let doc = Doc { fields, dates, digits, phones: join(&c.phones) };
+        let doc = Doc { fields, dates, digits, phones: join(&c.phones), cats: folded(&c.categories) };
         cts.push(CtDoc { hit: ContactHit { bday, ..ContactHit::of(&c, sub) }, doc });
     }
     Ok(cts)

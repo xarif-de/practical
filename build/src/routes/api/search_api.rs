@@ -6,14 +6,22 @@ use super::*;
 pub(super) struct SearchQuery {
     #[serde(deserialize_with = "crate::extract::text")]
     pub(super) q: String,
-    /// "1": the "all results" dialog (200 per category) instead of the drop-down's 5
+    /// "1": the "all results" dialog (200 per kind, 2000 for a category filter) instead of the drop-down's 5
     #[serde(default)]
     all: Option<String>,
+    /// "all": events of every year, not only ±2 years around today (the dialog's switch)
+    #[serde(default)]
+    span: Option<String>,
 }
 
 pub(super) async fn api_search(State(state): State<SharedState>, user: Principal, PageView(ctx, vc): PageView, Query(q): Query<SearchQuery>) -> AppResult<Json<search::SearchResult>> {
-    let limit = if q.all.as_deref() == Some("1") { 200 } else { 5 };
-    Ok(Json(search::search(&state, &user, &q.q, vc.today, vc.tz, &ctx.lang, limit).await?))
+    // a category's hits are listed whole in the dialog (the settings page links its count there)
+    let limit = match q.all.as_deref() {
+        Some("1") if !search::split_cats(&q.q).0.is_empty() => 2000,
+        Some("1") => 200,
+        _ => 5,
+    };
+    Ok(Json(search::search(&state, &user, &q.q, vc.today, vc.tz, &ctx.lang, limit, q.span.as_deref() == Some("all")).await?))
 }
 
 #[derive(Deserialize)]

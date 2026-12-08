@@ -64,7 +64,7 @@ async fn answers_over_the_seed() {
         ("en", "urlaub", 5),
         ("de", "x", 5),
     ] {
-        let r = search(&s.app.state, &alice, q, date("2026-10-14"), tz(), lang, limit).await.unwrap();
+        let r = search(&s.app.state, &alice, q, date("2026-10-14"), tz(), lang, limit, false).await.unwrap();
         let mut json = serde_json::to_string_pretty(&r).unwrap();
         for (id, name) in ids {
             json = json.replace(id.as_str(), name);
@@ -83,6 +83,6 @@ async fn answers_over_the_seed() {
     assert!(suggest(&s.app.state, &alice, "z", now, tz(), "de", 3).await.unwrap().is_empty());
     // carol finds nothing of alice's
     let carol = s.app.principal("carol").await;
-    let r = search(&s.app.state, &carol, "zahn", date("2026-10-14"), tz(), "de", 5).await.unwrap();
+    let r = search(&s.app.state, &carol, "zahn", date("2026-10-14"), tz(), "de", 5, false).await.unwrap();
     assert_eq!((r.totals.events, r.totals.contacts, r.totals.tasks), (0, 0, 0));
 }

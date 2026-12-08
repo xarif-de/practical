@@ -1575,6 +1575,45 @@ js-search-dlg = All search results
 js-search-tabAll = All
 js-search-close = Close
 js-search-keys = ↑ ↓ select · Enter open · Esc close
+js-search-span = Period
+js-search-span2 = ±2 years
+js-search-spanAll = All years
+js-cat-search = Show in search
+js-cat-rename = Rename
+js-cat-rule-new = Create rule
+js-cat-rule-edit = Edit rule
+js-cat-delete = Delete
+js-cat-q-event = event: category:%cat
+js-cat-q-task = task: category:%cat
+js-cat-rename-q = New name for “%cat”:
+js-cat-cancel = Cancel
+js-cat-merge = “%to” already exists. Merge “%cat” and “%to” into one category?
+js-cat-merge-yes = Merge
+js-cat-delete-q-event = { $n ->
+    [one] Delete category “%cat” and remove it from %n event?
+   *[other] Delete category “%cat” and remove it from %n events?
+}
+js-cat-delete-q-task = { $n ->
+    [one] Delete category “%cat” and remove it from %n task?
+   *[other] Delete category “%cat” and remove it from %n tasks?
+}
+js-cat-delete-q-empty = Delete category “%cat” and its rule?
+js-cat-done-event = { $n ->
+    [one] %n event changed. Undo in the history.
+   *[other] %n events changed. Undo in the history.
+}
+js-cat-done-task = { $n ->
+    [one] %n task changed. Undo in the history.
+   *[other] %n tasks changed. Undo in the history.
+}
+js-cat-skipped = { $n ->
+    [one] %n entry in someone else's or a read-only calendar stays unchanged.
+   *[other] %n entries in other people's or read-only calendars stay unchanged.
+}
+js-cat-failed = { $n ->
+    [one] %n entry could not be changed.
+   *[other] %n entries could not be changed.
+}
 js-search-only = Only %what
 js-search-series = %n events
 js-search-why = Found in
@@ -1840,6 +1879,8 @@ hxj-kp-event = events
 hxj-kp-task = tasks
 hxj-kp-contact = contacts
 hxj-bulk-colors = Colours applied (“%name”)
+hxj-bulk-cat-rename = Category “%name” renamed to “%to”
+hxj-bulk-cat-delete = Category “%name” deleted
 hxj-bulk-import = Import
 hxj-bulk-import-name = Import “%name”
 hxj-src-ui = This app

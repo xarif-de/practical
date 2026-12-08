@@ -1,5 +1,5 @@
 // js/shell/base.js — the shell IIFE starts here (src/bundle.rs: its parts share one function scope): dev reload, sticky header, .seg, ask/askYesNo, toast,
-// colour scheme, confirmations, clipboard; window.segPress ask askYesNo toast applyScheme
+// colour scheme, confirmations, clipboard; window.segPress ask askYesNo askText toast applyScheme
   const { $, $$, ico } = practical;
 
   // development only (body[data-dev]): reload after a rebuild (new boot id) or an asset edit
@@ -38,6 +38,23 @@
      `modal`) the backdrop */
   window.askChoice = (text, choices, cancel, modal) => askBox(text, choices.slice(1).map(([v, t]) => practical.dbtn('ghost', 'forward', t, `data-a="${practical.esc(v)}"`)).join('') + '<span class="grow"></span><i class="dsep"></i>'
     + practical.dbtn('second', 'x', cancel, 'data-a=""', 'Esc') + (choices.length ? practical.dbtn('btn-primary', 'check', choices[0][1], `data-a="${practical.esc(choices[0][0])}"`, '↵') : ''), modal).then(v => v || null);
+  /* a question with one text field, prefilled with `value` (a rename): resolves the trimmed text, null for cancel,
+     Escape and the backdrop; "yes" stays off while the field is empty or unchanged. Enter confirms. */
+  window.askText = (text, value, yes, no) => new Promise(done => {
+    const d = document.createElement('div');
+    d.className = 'ask'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+    d.innerHTML = `<form class="ask-box"><label class="ask-type"><span></span><input type="text" autocomplete="off" maxlength="80"></label><div class="ask-acts dlg-acts">${practical.dbtn('second', 'x', no, 'data-a="0"', 'Esc')}${practical.dbtn('btn-primary', 'check', yes, 'data-a="1"', '↵')}</div></form>`;
+    d.querySelector('span').textContent = text; d.setAttribute('aria-label', text);
+    const inp = d.querySelector('input'), ok = d.querySelector('.btn-primary'), prev = document.activeElement;
+    inp.value = value; const sync = () => { ok.disabled = !inp.value.trim() || inp.value.trim() === value.trim(); }; sync(); inp.oninput = sync;
+    const end = v => { removeEventListener('keydown', key, true); d.remove(); if (prev && prev.focus) prev.focus(); done(v); };
+    const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(null); } };
+    addEventListener('keydown', key, true);
+    // Enter in the one field submits the form (implicit submission)
+    d.querySelector('form').onsubmit = e => { e.preventDefault(); if (!ok.disabled) end(inp.value.trim()); };
+    d.addEventListener('click', e => { if (e.target.closest('[data-a="1"]')) { if (!ok.disabled) end(inp.value.trim()); } else if (e.target.closest('[data-a="0"]') || e.target === d) end(null); });
+    document.body.appendChild(d); inp.focus(); inp.select();
+  });
   const askBox = (text, acts, modal) => new Promise(done => {
     const d = document.createElement('div');
     d.className = 'ask'; d.setAttribute('role', 'alertdialog'); d.setAttribute('aria-modal', 'true');

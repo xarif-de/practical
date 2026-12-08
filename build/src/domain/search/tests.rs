@@ -121,3 +121,10 @@ fn suggestions_take_the_latest_occurrence_and_drop_typos_beside_clear_matches() 
     assert_eq!((s[0].count, s[0].key.as_str(), s[0].time.as_str()), (3, "k/Yoga/2", "t2"));
     assert_eq!(suggest_titles(&evs, "kalnder"), vec![("Kalender pflegen".into(), 1)], "a typo alone is still offered");
 }
+
+#[test]
+fn category_filters_split_off() {
+    assert_eq!(split_cats("category:Geschäftlich"), (vec!["geschaftlich".to_string()], String::new()));
+    assert_eq!(split_cats("zahn Kategorie:\"Team Ost\" arzt catégorie: Privat"), (vec!["team ost".to_string(), "privat".to_string()], "zahn arzt".to_string()));
+    assert_eq!(split_cats("uhrzeit:10 category:"), (vec![], "uhrzeit:10".to_string()), "other words with a colon stay");
+}

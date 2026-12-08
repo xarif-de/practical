@@ -251,25 +251,51 @@
       draw();
     }
     let catsFirst = null; // (the categories page loads its list itself)
-    /* categories: the index with counts; a click (or the new-category form) opens the category's rule in the editor over
-       this page. The dialog (GET /editor?kind=, routes/editor.rs) is loaded on first use and again when the scope changes:
-       one #ed per page (its ids and JSON islands are the editor's globals), the other kind's leaves the page first, hidden
-       (its window listeners — Escape, the map's and the strip's keys, the kept work, the leave-page question — all ask
-       `ed.hidden` and do nothing). The link's href stays the calendar's or tasks' deep link (`?rule=&back=`): a new tab
-       or a middle click lands there, as before. */
+    /* categories: the index with counts; each row's buttons: its hits in the search dialog (js/search.js
+       `practical.searchAll`), rename and delete across the events or tasks (POST /api/categories/edit: counted, asked,
+       applied), and its rule, opened in the editor over this page. The dialog (GET /editor?kind=, routes/editor.rs)
+       is loaded on first use and again when the scope changes: one #ed per page (its ids and JSON islands are the
+       editor's globals), the other kind's leaves the page first, hidden (its window listeners — Escape, the map's and
+       the strip's keys, the kept work, the leave-page question — all ask `ed.hidden` and do nothing). The rule
+       button's href stays the calendar's or tasks' deep link (`?rule=&back=`): a new tab or a middle click lands
+       there, as before. */
     const catPanel = $('#categories');
     if (catPanel) {
-      const t = catPanel.dataset, list = $('#cat-list'), h = practical.esc, newName = $('#cat-new-name');
-      let scope = 'event', edKind = null, edChain = Promise.resolve();
+      const t = catPanel.dataset, list = $('#cat-list'), h = practical.esc, newName = $('#cat-new-name'), ico = practical.ico;
+      let scope = 'event', edKind = null, edChain = Promise.resolve(), cur = [];
       const ruleUrl = n => (scope === 'task' ? '/tasks' : '/calendar') + '?rule=' + encodeURIComponent(n) + '&back=' + encodeURIComponent('/settings#categories');
       const edUrl = k => '/editor?kind=' + k;
-      const load = async () => {
+      const btn = (act, icon, label) => `<button type="button" class="btn icon-btn" data-act="${act}" title="${h(label)}" aria-label="${h(label)}">${ico(icon)}</button>`;
+      // `want`: [name, button] to focus afterwards (a renamed or deleted row's), else the focused one found again
+      const load = async want => {
         const first = scope === 'event' && catsFirst; catsFirst = null;
         let d; if (first) d = await first; else { const r = practical.tell(await practical.req('/api/categories?scope=' + scope)); d = r.ok ? r.data : []; }
+        cur = d;
         if (scope === 'event') $('#cat-total').textContent = d.length;
-        const a = document.activeElement, back = list.contains(a) && a.firstElementChild ? a.firstElementChild.textContent : null; // the row the closed editor gave the focus back to
-        list.innerHTML = d.length ? d.map(c => `<a class="cell noic link" href="${ruleUrl(c.name)}"><span>${h(c.name)}</span><span class="val">${c.rule ? `<span class="badge">${h(t.tRule)}</span>` : ''}${c.count ? h(plural(scope === 'task' ? t.tCountTask : t.tCount, c.count).replace('{n}', c.count)) : ''}<span class="chev">›</span></span></a>`).join('') : `<div class="cell noic"><span class="muted">${h(t.tNone)}</span></div>`;
-        if (back != null) { const row = $$('a', list).find(x => x.firstElementChild.textContent === back); if (row) row.focus(); }
+        // the button the closed editor or question gave the focus back to, found again in the new rows
+        const a = document.activeElement, row = list.contains(a) && a.closest('[data-name]'), back = want || (row ? [row.dataset.name, a.dataset.act] : null);
+        list.innerHTML = d.length ? d.map(c => {
+          const n = h(plural(scope === 'task' ? t.tCountTask : t.tCount, c.count).replace('{n}', c.count)), rule = tr(c.rule ? 'js-cat-rule-edit' : 'js-cat-rule-new');
+          return `<div class="cell noic" data-name="${h(c.name)}"><span>${h(c.name)}</span><span class="val cat-acts">`
+            + `<button type="button" class="btn cat-n" data-act="search" title="${h(tr('js-cat-search'))}" aria-label="${h(tr('js-cat-search'))}: ${n}"${c.count ? '' : ' disabled'}>${ico('search')}<span>${c.count}</span></button>`
+            + btn('rename', 'pencil', tr('js-cat-rename'))
+            + `<a class="btn icon-btn${c.rule ? ' on' : ''}" data-act="rule" href="${ruleUrl(c.name)}" title="${h(rule)}" aria-label="${h(rule)}">${ico('wand')}</a>`
+            + btn('delete', 'trash', tr('js-cat-delete')) + '</span></div>';
+        }).join('') : `<div class="cell noic"><span class="muted">${h(t.tNone)}</span></div>`;
+        if (back) { const r = $$('[data-name]', list).find(x => x.dataset.name === back[0]); const b = r && ($(`[data-act="${back[1]}"]`, r) || $('[data-act]', r)); if (b) b.focus(); }
+      };
+      // rename (`to`) or delete (`to` null): counted, asked where it destroys or merges, applied, reported
+      const edit = async (name, to) => {
+        const post = apply => practical.send('/api/categories/edit', 'POST', { scope, name, to, apply }).then(r => practical.tell(r).ok ? r.data : null);
+        if (to === null) {
+          const c = await post(false); if (!c) return;
+          if (!await askDelete(c.count ? tr('js-cat-delete-q-' + scope, { n: c.count, cat: name }) : tr('js-cat-delete-q-empty', { cat: name }))) return;
+        } else if (cur.some(c => c.name === to && c.name !== name) && !await askYesNo(tr('js-cat-merge', { cat: name, to }), tr('js-cat-merge-yes'), tr('js-cat-cancel'))) return;
+        // the focus: the renamed row's button, after a delete the next row's (or the previous one's)
+        const rows = cur.map(c => c.name), i = rows.indexOf(name), want = to !== null ? [to, 'rename'] : [rows[i + 1] ?? rows[i - 1], 'delete'];
+        const r = await post(true); if (!r) return;
+        toast([tr('js-cat-done-' + scope, { n: r.count }), r.skipped ? tr('js-cat-skipped', { n: r.skipped }) : '', r.failed ? tr('js-cat-failed', { n: r.failed }) : ''].filter(Boolean).join(' '), !!r.failed);
+        await load(want);
       };
       // the editor of kind `k` in the page (true), one load at a time: a later one waits, so the last scope asked for wins
       const editor = k => (edChain = edChain.catch(() => false).then(async () => {
@@ -285,7 +311,14 @@
       const openRule = async n => { const k = scope; if (await editor(k) && scope === k) rusticalEd.rule(n); };
       // the editor's host hooks (js/editor/setup.js HOST): a saved or deleted rule redraws the list (badge, counts)
       window.rusticalHost = { rulesChanged: n => { if (newName.value.trim() === n) newName.value = ''; load(); } };
-      list.addEventListener('click', e => { const a = e.target.closest('a'); if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); openRule(a.firstElementChild.textContent); });
+      list.addEventListener('click', async e => {
+        const b = e.target.closest('[data-act]'), row = b && b.closest('[data-name]'); if (!row || b.disabled) return;
+        const name = row.dataset.name, act = b.dataset.act;
+        if (act === 'rule') { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); openRule(name); }
+        else if (act === 'search') { if (practical.searchAll) practical.searchAll(tr('js-cat-q-' + scope, { cat: /\s/.test(name) ? `"${name}"` : name }), b); }
+        else if (act === 'delete') edit(name, null);
+        else if (act === 'rename') { const to = await askText(tr('js-cat-rename-q', { cat: name }), name, tr('js-cat-rename'), tr('js-cat-cancel')); if (to) edit(name, to); }
+      });
       practical.intentIn(list, 'a', () => edKind === scope ? [] : [edUrl(scope)]);
       $$('#cat-scope button').forEach(b => b.onclick = () => { scope = b.dataset.scope; segPress(b); load(); });
       $('#cat-new').addEventListener('submit', e => { e.preventDefault(); const n = newName.value.trim(); if (n) openRule(n); });

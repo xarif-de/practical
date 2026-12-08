@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test, expect, settle, loginAs, api } from '../lib/test.mjs';
 import { BASE, WORK } from '../lib/env.mjs';
 import { savePrefs, settingsForm, nextSave, basic } from './_set.mjs';
-import { addCard, answer } from './_editor.mjs';
+import { addCard, answer, createApi } from './_editor.mjs';
 
 const go = async (page, h) => { await page.evaluate(x => { location.hash = x; }, h); };
 // a real reload: goto() to the same path with another hash only scrolls (same-document navigation)
@@ -309,14 +309,15 @@ test('import: a new calendar from a file, then more into it; a new address book;
 // the categories page opens a rule in the editor over itself (GET /editor, js/shell/settings-pages.js): no navigation
 const watch = page => { const w = { errors: [], navs: 0, loads: [] }; page.on('pageerror', e => w.errors.push(String(e))); page.on('framenavigated', f => { if (f === page.mainFrame()) w.navs++; }); page.on('request', r => { const u = new URL(r.url()); if (u.pathname === '/editor') w.loads.push(u.search); }); return w; };
 const ruleEd = page => page.locator('#ed.rulemode:not([hidden])');
-const catRow = (page, n) => page.locator('#cat-list a', { hasText: n });
+// a category's rule button (its row's other buttons: search, rename, delete); `.on` = it has a rule
+const catRow = (page, n) => page.locator(`#cat-list [data-name="${n}"] [data-act="rule"]`);
 const unrule = (page, n, scope) => api(page, 'DELETE', `/api/category-rules/${encodeURIComponent(n)}?scope=${scope}`).catch(() => {});
 
 test('categories page: an event category\'s rule opens over the page, saves and deletes, the list follows', async ({ page }) => {
   await reloadAt(page, '#categories');
   const w = watch(page), row = catRow(page, 'Kunde');
-  await expect(catRow(page, 'Arbeit').locator('.badge')).toBeVisible();
-  await expect(row.locator('.badge')).toHaveCount(0);
+  await expect(catRow(page, 'Arbeit')).toHaveClass(/\bon\b/);
+  await expect(row).not.toHaveClass(/\bon\b/);
   await expect(row).toHaveAttribute('href', '/calendar?rule=Kunde&back=%2Fsettings%23categories'); // the deep link stays the link's target (new tab)
   try {
     await row.click();
@@ -332,7 +333,7 @@ test('categories page: an event category\'s rule opens over the page, saves and 
     await page.locator('#edh').focus();
     await page.locator('#ed-save').click();
     await expect(page.locator('#ed')).toBeHidden();
-    await expect(row.locator('.badge')).toBeVisible();
+    await expect(row).toHaveClass(/\bon\b/);
     await expect(row).toBeFocused(); // back on its row, redrawn
     expect((await api(page, 'GET', '/api/category-rules?scope=event')).Kunde.where.location).toBe('F4 Ort, Dresden');
     // again: the same dialog (one load), the rule as saved
@@ -342,7 +343,7 @@ test('categories page: an event category\'s rule opens over the page, saves and 
     await page.locator('#ed-delete').click();
     await answer(page, true);
     await expect(page.locator('#ed')).toBeHidden();
-    await expect(row.locator('.badge')).toHaveCount(0);
+    await expect(row).not.toHaveClass(/\bon\b/);
     expect((await api(page, 'GET', '/api/category-rules?scope=event')).Kunde).toBeUndefined();
     // by keyboard: Enter on the row, the focus into the dialog, Escape back to the row
     await row.focus();
@@ -376,7 +377,7 @@ test('categories page: a task category\'s rule, Escape and ×, then an event one
     await page.locator('#edh').focus();
     await page.locator('#ed-save').click();
     await expect(page.locator('#ed')).toBeHidden();
-    await expect(row.locator('.badge')).toBeVisible();
+    await expect(row).toHaveClass(/\bon\b/);
     expect((await api(page, 'GET', '/api/category-rules?scope=task')).Auto.where.location).toBe('F4 Werkstatt, Dresden');
     // Escape and × close an untouched rule; with a change both ask first, "discard" keeps the stored rule
     await row.click();
@@ -426,7 +427,7 @@ test('categories page: a new category from the form gets its rule over the page'
     await page.locator('#edh').focus();
     await page.locator('#ed-save').click();
     await expect(page.locator('#ed')).toBeHidden();
-    await expect(catRow(page, 'F4Kat').locator('.badge')).toBeVisible();
+    await expect(catRow(page, 'F4Kat')).toHaveClass(/\bon\b/);
     await expect(page.locator('#cat-new-name')).toHaveValue(''); // saved: the form is done
     await expect(page).toHaveURL(/\/settings#categories$/);
     expect(w.navs).toBe(0);
@@ -449,6 +450,42 @@ test('categories page: a rule kept over a lost session comes back over the page'
   await page.locator('#ed-discard').click();
   await expect(page.locator('#ed')).toBeHidden();
   expect((await api(page, 'GET', '/api/category-rules?scope=task')).F4Kept).toBeUndefined();
+});
+
+test('categories page: a category\'s hits in the search dialog, renamed onto another one, deleted', async ({ page }) => {
+  await reloadAt(page, '');
+  const keys = [];
+  for (const [summary, categories] of [['F4 Eins', ['F4Alt']], ['F4 Zwei', ['F4Alt', 'F4Ziel']], ['F4 Drei', ['F4Ziel']]]) keys.push(await createApi(page, { summary, start: '2026-11-18T09:00:00', end: '2026-11-18T10:00:00', categories }));
+  const cats = async k => (await api(page, 'GET', '/api/events/' + k)).categories;
+  const row = n => page.locator(`#cat-list [data-name="${n}"]`);
+  try {
+    await reloadAt(page, '#categories');
+    // the count opens the search dialog on that category, every year
+    await expect(row('F4Alt').locator('[data-act="search"]')).toHaveText('2');
+    await row('F4Alt').locator('[data-act="search"]').click();
+    const dlg = page.locator('.sdlg');
+    await expect(dlg.locator('input')).toHaveValue('termin: category:F4Alt');
+    await expect(dlg.locator('.sd-list a.r')).toHaveCount(2);
+    await expect(dlg.locator('.sd-span [data-span="all"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(dlg.locator('.sd-span [data-span=""]')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(row('F4Alt').locator('[data-act="search"]')).toBeFocused();
+    // rename onto an existing one: asked, merged
+    await row('F4Alt').locator('[data-act="rename"]').click();
+    await page.locator('.ask input').fill('F4Ziel');
+    await page.keyboard.press('Enter');
+    await answer(page, true);
+    await expect(row('F4Alt')).toHaveCount(0);
+    await expect(row('F4Ziel').locator('[data-act="search"]')).toHaveText('3');
+    await expect(row('F4Ziel').locator('[data-act="rename"]')).toBeFocused();
+    expect(await cats(keys[1])).toEqual(['F4Ziel']);
+    // delete: asked with the count, gone from every event
+    await row('F4Ziel').locator('[data-act="delete"]').click();
+    await expect(page.locator('.ask p')).toContainText('3');
+    await answer(page, true);
+    await expect(row('F4Ziel')).toHaveCount(0);
+    for (const k of keys) expect(await cats(k)).toEqual([]);
+  } finally { for (const k of keys) await api(page, 'DELETE', '/api/events/' + k).catch(() => {}); }
 });
 
 test('search history page: entries listed, one removed, all cleared after the question', async ({ page }) => {

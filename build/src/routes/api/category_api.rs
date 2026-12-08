@@ -147,3 +147,56 @@ pub(super) async fn category_rule_delete(State(state): State<SharedState>, user:
     crate::domain::catrules::delete(&state.db, &user.id, scope_of(&q), &name).await?;
     Ok(Json(Created { id: name }))
 }
+
+#[derive(Deserialize)]
+pub(super) struct CategoryEdit {
+    scope: String,
+    name: String,
+    /// the new name; none: delete the category
+    #[serde(default)]
+    to: Option<String>,
+    /// false: only count
+    #[serde(default)]
+    apply: bool,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct EditCount {
+    /// the events/tasks that change (with `apply`: that changed)
+    count: usize,
+    /// those carrying the category in calendars that are left alone (subscriptions, read-only, shares)
+    skipped: usize,
+    failed: usize,
+}
+
+/// Renames (`to`) or deletes a category across the user's events or tasks (`domain::categories`); without `apply`
+/// only counts. All objects are one change in the history, so it can be undone; its label (assets/history.js
+/// `bulkTitle`) is `cat-rename:<name>\n<new name>` or `cat-delete:<name>` (a category name holds no line break).
+pub(super) async fn category_edit(State(state): State<SharedState>, user: Principal, _: csrf::TokenOrBasic, Json(c): Json<CategoryEdit>) -> AppResult<Json<EditCount>> {
+    use crate::domain::categories::{self, Edit};
+    let scope = if c.scope == "task" { "task" } else { "event" };
+    let edit = match c.to.as_deref() {
+        Some(to) => Edit::Rename(categories::checked_name(to)?),
+        None => Edit::Delete,
+    };
+    let (keys, skipped) = categories::objects(&state, &user, scope, &c.name).await?;
+    let mut failed = 0;
+    if c.apply {
+        let label = match &edit {
+            Edit::Rename(to) => format!("cat-rename:{}\n{to}", c.name.trim()),
+            Edit::Delete => format!("cat-delete:{}", c.name.trim()),
+        };
+        let mut g = history::begin(&state, Actor { label: Some(label), ..Actor::ui(&user) }).await;
+        for k in &keys {
+            let [p, cal, id] = k.splitn(3, '/').collect::<Vec<_>>()[..] else { continue };
+            g.object(Store::Cal, p, cal, id);
+            if let Err(e) = categories::edit_object(&state, &user, k, &c.name, &edit).await {
+                tracing::warn!("category edit {k}: {e}");
+                failed += 1;
+            }
+        }
+        g.commit().await;
+        categories::edit_rules(&state, &user, scope, &c.name, &edit).await?;
+    }
+    Ok(Json(EditCount { count: keys.len() - failed, skipped, failed }))
+}

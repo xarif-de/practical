@@ -9,14 +9,17 @@
   const q = document.getElementById('q'), box = document.getElementById('sres'), ghost = document.getElementById('q-ghost');
   if (!q) return;
   const { $, ico } = practical, csrf = practical.csrf();
-  const T = trs('js-search-', ['jump', 'ev', 'ct', 'tk', 'none', 'all', 'of', 'hist', 'histRm', 'dlg', 'tabAll', 'close', 'keys', 'only', 'series', 'why']);
+  const T = trs('js-search-', ['jump', 'ev', 'ct', 'tk', 'none', 'all', 'of', 'hist', 'histRm', 'dlg', 'tabAll', 'close', 'keys', 'only', 'series', 'why', 'span', 'span2', 'spanAll']);
   const esc = practical.escQ;
   // the server's fold (domain::search::fold): case and diacritics off, for highlighting and history matches
   const FOLD = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'ł': 'l' };
   const foldc = c => FOLD[c] ?? c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const fold = s => [...String(s).toLowerCase()].map(foldc).join('');
   const SCOPE = /^\s*[^\s:]+:\s*/;
-  const wordsOf = (v, scoped) => fold(scoped ? v.replace(SCOPE, '') : v).split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2);
+  // a category filter (domain::search::split_cats: `category:Name`, `kategorie:"Team Ost"`) names no word to mark
+  const CATQ = /(^|\s)(?:categor(?:y|ies|ie|ia|ias)|kategorien?):\s*(?:"[^"]*"?|\S*)/giu;
+  const hasCats = v => fold(v).search(CATQ) >= 0;
+  const wordsOf = (v, scoped) => fold(scoped ? v.replace(SCOPE, '') : v).replace(CATQ, ' ').split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2);
   function marksOf(text, ws) { // which characters of `text` the query's words match (typos are not marked)
     const on = new Array(text.length).fill(false); if (!ws.length) return on;
     let f = '', g = ''; const map = [], gmap = []; // g: letters and digits only, for words typed without spaces
@@ -62,10 +65,11 @@
   // ---- fetching: debounced, the stale request aborted, answers kept 30 s for back-typing ----
   const cache = new Map();
   let ctl = null;
-  async function fetchQ(v, all, signal) {
-    const k = (all ? '1' : '0') + v, c = cache.get(k);
+  // `span` "all": events of every year (the dialog's switch), else ±2 years around today
+  async function fetchQ(v, all, signal, span) {
+    const k = (all ? '1' : '0') + (span || '') + v, c = cache.get(k);
     if (c && Date.now() - c.t < 30000) return c.d;
-    const r = await practical.req('/api/search?q=' + encodeURIComponent(v) + (all ? '&all=1' : ''), { signal }); if (!r.ok) throw r; // the callers keep what is shown
+    const r = await practical.req('/api/search?q=' + encodeURIComponent(v) + (all ? '&all=1' : '') + (span ? '&span=' + span : ''), { signal }); if (!r.ok) throw r; // the callers keep what is shown
     const d = r.data; cache.set(k, { t: Date.now(), d }); if (cache.size > 40) cache.delete(cache.keys().next().value);
     return d;
   }
@@ -196,14 +200,17 @@
   // / and Ctrl/⌘ K put the cursor in the field
   addEventListener('keydown', e => { if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) && !e.altKey) { e.preventDefault(); q.focus(); q.select(); } });
 
-  // ---- "all results": every hit, filtered by category ----
-  function openAll(v) {
+  /* ---- "all results": every hit, filtered by kind; the period switch searches events of every year (a category
+     filter always does: the server ignores the switch then, so it shows "all years" and cannot be turned back).
+     `back`: what gets the focus when it closes (the top bar's field unless an opener elsewhere names itself). ---- */
+  function openAll(v, back) {
     close();
     const w = document.createElement('div'); w.className = 'ask sdlg-wrap';
-    w.innerHTML = `<div class="ask-box sdlg" role="dialog" aria-modal="true" aria-label="${esc(T.dlg)}"><div class="sd-head"><div class="sfield"><input type="search" role="combobox" aria-expanded="true" aria-controls="sd-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" aria-label="${esc(T.dlg)}"></div><button class="btn icon-btn" type="button" data-x title="${esc(T.close)}" aria-label="${esc(T.close)}">${ico('x')}</button></div><div class="seg sd-tabs" role="group"></div><div class="sres sd-list" id="sd-list" role="listbox" aria-label="${esc(T.dlg)}"></div><p class="sd-foot">${esc(T.keys)}</p></div>`;
+    w.innerHTML = `<div class="ask-box sdlg" role="dialog" aria-modal="true" aria-label="${esc(T.dlg)}"><div class="sd-head"><div class="sfield"><input type="search" role="combobox" aria-expanded="true" aria-controls="sd-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" aria-label="${esc(T.dlg)}"></div><button class="btn icon-btn" type="button" data-x title="${esc(T.close)}" aria-label="${esc(T.close)}">${ico('x')}</button></div><div class="sd-bar"><div class="seg sd-tabs" role="group"></div><span class="seg sd-span" role="group" aria-label="${esc(T.span)}"><button type="button" data-span="" aria-pressed="true">${esc(T.span2)}</button><button type="button" data-span="all" aria-pressed="false">${esc(T.spanAll)}</button></span></div><div class="sres sd-list" id="sd-list" role="listbox" aria-label="${esc(T.dlg)}"></div><p class="sd-foot">${esc(T.keys)}</p></div>`;
     document.body.appendChild(w);
-    const inp = $('input', w), tabs = $('.sd-tabs', w), list = $('.sd-list', w);
-    let d = null, cat = 'all', its = [], s = -1, t2, c2 = null;
+    const inp = $('input', w), tabs = $('.sd-tabs', w), list = $('.sd-list', w), spanBox = $('.sd-span', w);
+    let d = null, cat = 'all', its = [], s = -1, t2, c2 = null, span = '';
+    const spanShow = () => { const c = hasCats(inp.value); for (const b of spanBox.children) { b.setAttribute('aria-pressed', String((c ? 'all' : span) === b.dataset.span)); b.disabled = c && !b.dataset.span; } };
     inp.value = v;
     const mark = (i, scroll = true) => { s = i; movePick(list, i, scroll, inp); };
     calmScroll(list);
@@ -223,9 +230,10 @@
     async function load() {
       const v2 = inp.value.trim(); if (!v2) { d = { totals: { events: 0, contacts: 0, tasks: 0 }, events: [], contacts: [], tasks: [] }; paint(); return; }
       if (c2) c2.abort(); c2 = new AbortController(); const mine = c2;
-      try { const r = await fetchQ(v2, true, mine.signal); if (mine !== c2) return; d = r; if (cat !== 'all' && !d.totals[CATS.find(c => c[0] === cat)[1]]) cat = 'all'; paint(); } catch (_) {}
+      spanShow();
+      try { const r = await fetchQ(v2, true, mine.signal, span); if (mine !== c2) return; d = r; if (cat !== 'all' && !d.totals[CATS.find(c => c[0] === cat)[1]]) cat = 'all'; paint(); } catch (_) {}
     }
-    const end = () => { removeEventListener('keydown', key, true); w.remove(); q.focus(); };
+    const end = () => { removeEventListener('keydown', key, true); w.remove(); (back && back.isConnected ? back : q).focus(); };
     const choose = it => { if (!it) return; record(inp.value, it.t); end(); q.value = inp.value; close(); open(it.t); };
     const key = e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(); }
@@ -234,6 +242,7 @@
     };
     addEventListener('keydown', key, true);
     inp.addEventListener('input', () => { clearTimeout(t2); t2 = setTimeout(load, 180); });
+    spanBox.addEventListener('click', e => { const b = e.target.closest('[data-span]'); if (!b || b.disabled) return; span = b.dataset.span; load(); inp.focus(); });
     tabs.addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b || b.disabled) return; cat = b.dataset.cat; paint(); inp.focus(); });
     list.addEventListener('mousedown', e => e.preventDefault());
     list.addEventListener('click', e => { const a = e.target.closest('[data-i]'); if (!a) return; e.preventDefault(); choose(its[+a.dataset.i]); });
@@ -241,4 +250,6 @@
     w.addEventListener('click', e => { if (e.target === w || e.target.closest('[data-x]')) end(); });
     inp.focus(); inp.select(); load();
   }
+  // the settings page's category rows open their category's hits here
+  practical.searchAll = openAll;
 })();

@@ -3,10 +3,11 @@
 //! Layout: `<module>.rs` with its sub-modules in `<module>/`; `<module>/pinned.rs` pins today's behaviour
 //! (characterisation tests), `<module>/tests.rs` holds the unit tests. The objects: [`events`], [`tasks`],
 //! [`contacts`], their collections ([`collections`], [`groups`], [`tokens`]); the change history
-//! ([`history`], [`history_text`]); per-user data ([`prefs`], [`catrules`], [`colors`], [`search_history`]);
+//! ([`history`], [`history_text`]); per-user data ([`prefs`], [`catrules`], [`categories`] (renaming, deleting), [`colors`], [`search_history`]);
 //! search ([`search`]); outside sources ([`holidays`], [`geo`]); reminders ([`push`]); [`transfer`]
 //! (import/export), [`uploader`] (PractiCalUploader's read-only calendars) and the text helpers in [`ical`].
 
+pub mod categories;
 pub mod catrules;
 pub mod collections;
 pub mod colors;

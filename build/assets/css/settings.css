@@ -30,6 +30,10 @@
 .set .cell .val code { color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .set .cell .val .btn.icon-btn { padding: 4px 6px; min-width: 0; background: none; border: 0; color: var(--fg-3); } .set .cell .val .btn.icon-btn:hover { color: var(--accent); }
 .set .cell .val .ico { width: 16px; height: 16px; }
+/* a category row's buttons (js/shell/settings-pages.js): its hits with their count, rename, its rule (accent: it has
+   one), delete */
+#cat-list .cat-acts { gap: 2px; } #cat-list .cat-n { display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; min-width: 52px; justify-content: flex-end; background: none; border: 0; color: var(--fg-2); font-variant-numeric: tabular-nums; } #cat-list .cat-n:hover:not(:disabled) { color: var(--accent); } #cat-list .cat-n:disabled { opacity: .45; }
+#cat-list .btn.icon-btn.on { color: var(--accent); } #cat-list [data-act="delete"]:hover { color: var(--today); }
 .set .cell .val form.inline { display: inline; }
 .set .cell .val .link { font-size: 14px; padding: 2px 4px; cursor: pointer; list-style: none; } .set .cell .val summary.link::-webkit-details-marker { display: none; }
 .set .cell .val .danger-zone { display: inline; }

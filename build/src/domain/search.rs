@@ -23,6 +23,10 @@
 //! - [`IndexCache`] is per user and dropped after 30 min idle; a change rebuilds only the parts it touched.
 //! - Kind prefixes (query.rs): `termin:`/`event:`, `kontakt:`/`contact:`, `aufgabe:`/`task:`, plus French and
 //!   Spanish.
+//! - Category filters (query.rs `split_cats`): `category:Geschäftlich`, `kategorie:"Team Ost"` keep the documents
+//!   carrying that category (whole name, folded); alone they list every such document. They search events of
+//!   all years, as does the "all results" dialog's switch (`Index::all_years`: the documents beyond the window are
+//!   built on the first such search).
 //! - Answer sizes: the drop-down asks for 5 per kind, the "all results" dialog for 200 per kind
 //!   (`/api/search`, [`crate::routes::api`]).
 //! - Title templates ([`suggest`]): past events offered while a new event's title is typed; at least 2

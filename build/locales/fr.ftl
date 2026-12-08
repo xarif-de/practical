@@ -1578,6 +1578,45 @@ js-search-dlg = Tous les résultats
 js-search-tabAll = Tous
 js-search-close = Fermer
 js-search-keys = ↑ ↓ choisir · Entrée ouvrir · Échap fermer
+js-search-span = Période
+js-search-span2 = ±2 ans
+js-search-spanAll = Toutes les années
+js-cat-search = Afficher dans la recherche
+js-cat-rename = Renommer
+js-cat-rule-new = Créer une règle
+js-cat-rule-edit = Modifier la règle
+js-cat-delete = Supprimer
+js-cat-q-event = événement: category:%cat
+js-cat-q-task = tâche: category:%cat
+js-cat-rename-q = Nouveau nom pour « %cat » :
+js-cat-cancel = Annuler
+js-cat-merge = « %to » existe déjà. Fusionner « %cat » et « %to » en une seule catégorie ?
+js-cat-merge-yes = Fusionner
+js-cat-delete-q-event = { $n ->
+    [one] Supprimer la catégorie « %cat » et la retirer de %n événement ?
+   *[other] Supprimer la catégorie « %cat » et la retirer de %n événements ?
+}
+js-cat-delete-q-task = { $n ->
+    [one] Supprimer la catégorie « %cat » et la retirer de %n tâche ?
+   *[other] Supprimer la catégorie « %cat » et la retirer de %n tâches ?
+}
+js-cat-delete-q-empty = Supprimer la catégorie « %cat » et sa règle ?
+js-cat-done-event = { $n ->
+    [one] %n événement modifié. Annulable dans l'historique.
+   *[other] %n événements modifiés. Annulable dans l'historique.
+}
+js-cat-done-task = { $n ->
+    [one] %n tâche modifiée. Annulable dans l'historique.
+   *[other] %n tâches modifiées. Annulable dans l'historique.
+}
+js-cat-skipped = { $n ->
+    [one] %n entrée d'un calendrier partagé ou en lecture seule reste inchangée.
+   *[other] %n entrées de calendriers partagés ou en lecture seule restent inchangées.
+}
+js-cat-failed = { $n ->
+    [one] %n entrée n'a pas pu être modifiée.
+   *[other] %n entrées n'ont pas pu être modifiées.
+}
 js-search-only = Seulement %what
 js-search-series = %n événements
 js-search-why = Trouvé dans
@@ -1843,6 +1882,8 @@ hxj-kp-event = événements
 hxj-kp-task = tâches
 hxj-kp-contact = contacts
 hxj-bulk-colors = Couleurs appliquées (« %name »)
+hxj-bulk-cat-rename = Catégorie « %name » renommée en « %to »
+hxj-bulk-cat-delete = Catégorie « %name » supprimée
 hxj-bulk-import = Import
 hxj-bulk-import-name = Import « %name »
 hxj-src-ui = Cette appli
