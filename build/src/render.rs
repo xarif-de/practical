@@ -18,6 +18,7 @@ mod month;
 mod week;
 mod text;
 mod day;
+mod timeline;
 pub use month::*;
 pub use week::*;
 pub use text::*;

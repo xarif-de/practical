@@ -59,8 +59,13 @@ pub fn week_blocks(start: NaiveDate, count: usize, today: NaiveDate, instances: 
         for (di, evs) in days.iter().enumerate() {
             let d = w0 + Duration::days(di as i64);
             let mut items = String::new();
+            // the day's timed entries stand on its axis (timeline.rs), all-day and multi-day ones in the list above it
+            let timed: Vec<&Instance> = evs.iter().copied().filter(|i| !i.all_day && !i.multi_day()).collect();
+            let axis = timeline::day_axis(&timeline::slots(&timed, d), d, true, true, true, "", l);
             for i in evs {
-                if !i.multi_day() {
+                if !i.multi_day() && !i.all_day {
+                    continue;
+                } else if !i.multi_day() {
                     items.push_str("<li><time>");
                 } else if runs.iter().any(|r| std::ptr::eq(r.ev, *i)) {
                     let _ = write!(items, "<li class=\"vh\">{}</li>", E(&i.summary));
@@ -86,7 +91,7 @@ pub fn week_blocks(start: NaiveDate, count: usize, today: NaiveDate, instances: 
                 let _ = write!(items, ">{}</span></li>", E(&i.summary));
             }
             let marks = hol_labels(hol, d, "span", false);
-            if items.is_empty() && marks.is_empty() {
+            if items.is_empty() && marks.is_empty() && axis.is_empty() {
                 items = "<li class=\"none\"><time></time><span>–</span></li>".into();
             }
             if !marks.is_empty() {
@@ -102,7 +107,7 @@ pub fn week_blocks(start: NaiveDate, count: usize, today: NaiveDate, instances: 
             if ln > 0 {
                 let _ = write!(out, " style=\"--ln:{ln}\"");
             }
-            let _ = write!(out, "><div class=\"dl\"><b>{}</b><span>{}</span></div><ul>{items}</ul>{lines}{add}</section>", d.day(), l.dow(d));
+            let _ = write!(out, "><div class=\"dl\"><b>{}</b><span>{}</span></div><div class=\"dc\">{}{axis}</div>{lines}{add}</section>", d.day(), l.dow(d), if items.is_empty() { String::new() } else { format!("<ul>{items}</ul>") });
         }
         out.push_str("</div>");
     }

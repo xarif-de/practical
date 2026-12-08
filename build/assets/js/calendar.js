@@ -276,10 +276,11 @@
         const cells = []; const c = weekStart(new Date(y, m, 1));
         for (let i = 0; ; i++, c.setDate(c.getDate() + 1)) { if (i && i % 7 === 0 && (c.getMonth() !== m || c.getFullYear() !== y)) break; cells.push(new Date(c)); } // same week rule as render.rs month_weeks
         const dayOf = x => $(`.dayblock[data-date="${x}"]`, stream);
-        if (cells.some(x => !dayOf(fmt(x)))) return; // a day of that month is not loaded: leave the panel alone rather than show a wrong count
+        const miss = cells.find(x => !dayOf(fmt(x)));
+        if (miss) { extend(fmt(miss) < $('.week', stream).dataset.week ? -1 : 1); return; } // a day of that month is not loaded: fetch it (extend redraws the panel then) rather than show a wrong count; tall weeks (a day's axis, render/timeline.rs) leave the stream's edge out of the scroll slack
         heat.dataset.month = key; const hm = $('.hm', heat); if (hm) hm.textContent = `${MON[m]} ${y}`;
         $('.grid', heat).innerHTML = Array.from({ length: cells.length / 7 }, (_, r) => { const w = cells.slice(r * 7, r * 7 + 7);
-          return `<div class="hw" data-week="${fmt(w[0])}"><b>${isoWeek(w[0])}</b>` + w.map(x => { const n = Math.min(4, $$('li', dayOf(fmt(x))).filter(li => !li.matches('.none, .hols')).length);
+          return `<div class="hw" data-week="${fmt(w[0])}"><b>${isoWeek(w[0])}</b>` + w.map(x => { const n = Math.min(4, $$('li:not(.none, .hols), .dtl .blk', dayOf(fmt(x))).length); // a timed entry is a block on the day's axis
             return `<i class="${x.getMonth() !== m ? 'o' : ''}${fmt(x) === today ? ' t' : ''}" style="--n:${n}" data-date="${fmt(x)}" title="${esc(dm(x))}"></i>`; }).join('') + '</div>'; }).join('');
         wireItems(heat);
       }
@@ -304,6 +305,7 @@
         const over = blocks().length - WK_MAX;
         if (over > 0) (dir > 0 ? blocks().slice(0, over) : blocks().slice(-over)).forEach(b => b.remove());
         box.scrollTop += anchor.getBoundingClientRect().top - y0;
+        if (focus) heatSync(parse(focus.dataset.week)); // the month it waited for may be complete now
       } catch (e) { console.error(e); } finally { busy = false; }
     }
     const onScroll = () => { if (tick) return; tick = requestAnimationFrame(() => { tick = 0;
@@ -464,7 +466,7 @@
     $$('.planner .c[data-date]', scope).forEach(el => el.onclick = () => { if (el.dataset.date !== state.date) pickDay(el.dataset.date); }); // the year planner picks the day; the view stays
     $$('.lrow[data-date]', scope).forEach(el => { el.onclick = e => { if (e.target.classList.contains('add')) return; e.preventDefault(); if (touch() && el.dataset.date === state.date) { edOpen(null, el.dataset.date); return; } ledPin = true; go('day', el.dataset.date); }; el.tabIndex = -1; const a = $('.add', el); if (a) a.tabIndex = -1; }); // picking in the ledger leaves it exactly where it is
     ledgerStop();
-    dayFit(scope); dotFit(scope);
+    dayFit(scope); dotFit(scope); practical.timelines.mount(scope);
     $$('.v-month > .month > .day[data-date], .dayblock[data-date]', scope).forEach(el => el.onclick = e => { if (e.defaultPrevented || e.target.closest('a, button, .ev')) return; if (el.dataset.date !== state.date) pickDay(el.dataset.date); else if (touch()) edOpen(null, el.dataset.date); }); // the date label picks too, it no longer opens the day view
     markPicked();
     $$('[data-key]', scope).forEach(el => {

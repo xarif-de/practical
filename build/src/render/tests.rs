@@ -155,3 +155,62 @@ fn week_lanes_stop_at_max_lane() {
     assert_eq!((0..=3).map(|k| html.matches(&format!("<li class=\"mday run\" style=\"--k:{k}\">")).count()).collect::<Vec<_>>(), [1, 1, 1, 5], "{html}");
     assert!(html.contains("style=\"--ln:4\"") && !html.contains("--ln:5"), "{html}");
 }
+
+/// The day axis' columns (timeline.rs `slots`): overlapping entries share a cluster's column count, an entry takes the
+/// first column free at its start, and spans the columns to its right that stay free while it runs.
+#[test]
+fn day_axis_lays_overlaps_side_by_side() {
+    use crate::testkit::{date, instance};
+    let ev = |id: &str, s: &str, e: &str| instance("a", id, id, &format!("2026-10-14T{s}"), &format!("2026-10-14T{e}"));
+    let place = |evs: &[Instance]| {
+        let refs: Vec<&Instance> = evs.iter().collect();
+        timeline::slots(&refs, date("2026-10-14")).iter().map(|x| (x.ev.summary.to_string(), x.col, x.cols, x.span)).collect::<Vec<_>>()
+    };
+    // A runs over B's end and C's start: three entries, two columns; D stands alone
+    let abc = [ev("B", "10:00", "11:00"), ev("A", "10:45", "13:30"), ev("C", "13:00", "14:00"), ev("D", "16:00", "16:30")];
+    assert_eq!(place(&abc), [("B".into(), 0, 2, 1), ("A".into(), 1, 2, 1), ("C".into(), 0, 2, 1), ("D".into(), 0, 1, 1)]);
+    // S starts after R ended: it spans R's column too
+    let pqrs = [ev("P", "09:00", "12:00"), ev("Q", "09:00", "10:00"), ev("R", "09:30", "10:00"), ev("S", "10:30", "11:30")];
+    assert_eq!(place(&pqrs), [("P".into(), 0, 3, 1), ("Q".into(), 1, 3, 1), ("R".into(), 2, 3, 1), ("S".into(), 1, 3, 2)]);
+    // two short entries closer than the shortest block (30 min) would overlap as blocks: they get two columns
+    let short = [ev("X", "09:00", "09:15"), ev("Y", "09:15", "09:30")];
+    assert_eq!(place(&short), [("X".into(), 0, 2, 1), ("Y".into(), 1, 2, 1)]);
+}
+
+/// The week view's axis folds the hours without an entry into a seam that names them; a block's place counts the
+/// hours (--y) and folded hours (--z) above it, and the client reads the folding back from data-u.
+#[test]
+fn week_axis_folds_free_hours() {
+    use crate::testkit::{date, instance, lang};
+    let evs = [instance("a", "x", "Früh", "2026-10-14T09:00", "2026-10-14T10:00"), instance("a", "y", "Spät", "2026-10-14T13:30", "2026-10-14T14:00")];
+    let refs: Vec<&Instance> = evs.iter().collect();
+    let d = date("2026-10-14");
+    let html = timeline::day_axis(&timeline::slots(&refs, d), d, true, true, true, "", &lang("de"));
+    assert!(html.starts_with("<div class=\"dtl\" data-date=\"2026-10-14\" data-a=\"9\" data-u=\"10001\" style=\"--ty:2;--tz:3\">"), "{html}");
+    assert!(html.contains(">frei 10:00–13:00</span>"), "{html}");
+    assert!(html.contains("style=\"--c:#0a84ff;--y:1.5;--z:3;--d:0.5;--l:0;--w:1\" title=\"Spät\" data-key=\"alice/a/y\"><b>Spät</b> <small>13:30</small>"), "{html}");
+    assert!(html.contains("<span class=\"ev blk long\" style=\"--c:#0a84ff;--y:0;--z:0;--d:1;"), "{html}");
+    // the day view's axis keeps every hour, pads one on each side and only mirrors the list (no keys, no times)
+    let day = timeline::day_axis(&timeline::slots(&refs, d), d, false, false, false, " day", &lang("de"));
+    assert!(day.starts_with("<div class=\"dtl day\" data-date=\"2026-10-14\" data-a=\"8\" data-u=\"1111111\" style=\"--ty:7;--tz:0\" aria-hidden=\"true\">"), "{day}");
+    assert!(!day.contains("data-key") && day.contains("data-k=\"alice/a/x\"") && !day.contains("<small>"), "{day}");
+}
+
+/// The day view puts its timed entries beside the axis with what the metro lines need (data-m), all-day ones without;
+/// a day with nothing timed keeps the plain document.
+#[test]
+fn day_view_carries_metro_data() {
+    use crate::testkit::{date, instance, lang};
+    let mut c = instance("b", "c", "C", "2026-10-14T13:00", "2026-10-14T14:00");
+    c.cancelled = true;
+    let evs = [instance("a", "f", "Feiertag", "2026-10-14", "2026-10-15"), instance("a", "b", "B", "2026-10-14T10:00", "2026-10-14T11:00"), instance("a", "a", "A", "2026-10-14T10:45", "2026-10-14T13:30"), c];
+    let d = date("2026-10-14");
+    let html = day_view(d, d, &evs, &lang("de"), "", &HashMap::new(), &HashMap::new());
+    assert!(html.contains("<div class=\"dbody\"><div class=\"mbox\" style=\"--mc:2\"><svg class=\"metro\" aria-hidden=\"true\"></svg>"), "{html}");
+    assert!(html.contains("data-key=\"alice/a/a\" data-date=\"2026-10-14\" data-m=\"10.75 13.5 1 0\" style=\"--c:#0a84ff\">"), "{html}");
+    assert!(html.contains("data-key=\"alice/b/c\" data-date=\"2026-10-14\" data-m=\"13 14 0 1\" style=\"--c:#30b46c\">"), "{html}");
+    assert!(html.contains("data-key=\"alice/a/f\" data-date=\"2026-10-14\"><time>"), "{html}");
+    assert!(html.contains("<button class=\"dl-bar\" type=\"button\" title=\"Tagesleiste ein-/ausklappen\""), "{html}");
+    let plain = day_view(d, d, &evs[..1], &lang("de"), "", &HashMap::new(), &HashMap::new());
+    assert!(!plain.contains("dbody") && !plain.contains("dtl"), "{plain}");
+}

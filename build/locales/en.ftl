@@ -933,6 +933,7 @@ set-pick-search = Search
 ## server-rendered views (render.rs, more.rs, calendar.rs)
 v-after = after
 v-all-day = all day
+v-free-hours = free { $from }–{ $to }
 v-at-start = at start
 v-attachment = Attachment
 v-before = before

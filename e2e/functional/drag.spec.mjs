@@ -122,11 +122,14 @@ test('month: the bottom edge turns the month while the pointer stays, the rail j
 test('week: an entry moves to another day block; the stream scrolls at the bottom edge', async ({ page }) => {
   await open(page, cal('week', '2026-10-21')); // its week in the middle of the window
   const entry = page.locator('.dayblock[data-date="2026-10-21"] .ev[data-key]', { hasText: 'Elternabend' });
+  await entry.evaluate(e => e.scrollIntoView({ block: 'center' })); // day blocks with an axis are tall: the target day must be in the window too
   await hold(page, entry, page.locator('.dayblock[data-date="2026-10-23"]'));
   expect(await marked(page)).toEqual(['2026-10-23']);
   const box = await page.evaluate(() => document.querySelector('.main').scrollTop);
   await page.mouse.move(700, page.viewportSize().height - 4, { steps: 3 });
   await expect.poll(() => page.evaluate(() => document.querySelector('.main').scrollTop)).toBeGreaterThan(box + 200);
+  // on until the next week sits under the pointer's way back (its day blocks are tall: an axis per day, render/timeline.rs)
+  await expect.poll(() => page.evaluate(() => document.querySelector('.dayblock[data-date="2026-10-26"]').getBoundingClientRect().top), { timeout: 20000 }).toBeLessThan(400);
   await page.mouse.move(700, 400, { steps: 3 });
   const target = await page.locator('.drop-on').first().getAttribute('data-date');
   expect(target > '2026-10-25').toBe(true);

@@ -29,6 +29,17 @@
 .doc .st { display: inline-flex; gap: 5px; align-items: center; }
 .doc .lk { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); }
 .doc .lk .ico { color: var(--accent); }
+/* the day's entries beside its axis (day.rs, js/timelines.js): the metro lines run in the list's left gutter (--mc lanes of
+   14px), the axis stays in sight while the list scrolls; .no-tl = folded away by the toggle between them */
+.doc:has(> .dbody) { max-width: 960px; }
+.dbody { display: grid; grid-template-columns: minmax(0, 1fr) 14px 200px; gap: 8px; align-items: start; }
+.dbody > .dtl.day { --ppm: 40px; --lbl: 40px; position: sticky; top: calc(var(--toolbar-h) + 12px); margin-top: 12px; }
+.dbody.no-tl { grid-template-columns: minmax(0, 1fr) 14px; } .dbody.no-tl > .dtl { display: none; }
+.mbox { position: relative; --mw: calc(var(--mc) * 14px + 8px); } .mbox > article { margin-left: var(--mw); }
+.mbox > .metro { position: absolute; left: 0; top: 0; width: var(--mw); height: 100%; overflow: visible; pointer-events: none; }
+.metro line { stroke-width: 3px; stroke-linecap: round; } .metro circle { fill: var(--bg); stroke-width: 3px; } .metro line.cx { opacity: .35; stroke-dasharray: 4 4; } .metro circle.cx { opacity: .4; }
+.metro .nowl { stroke: var(--today); stroke-width: 5px; stroke-opacity: .45; stroke-linecap: round; }
+@media (max-width: 899px) { .dbody, .dbody.no-tl { grid-template-columns: minmax(0, 1fr); } .dbody > .dl-bar { display: none; } .dbody > .dtl.day, .dbody.no-tl > .dtl.day { display: block; position: relative; top: auto; order: -1; margin: 0 0 8px; --ppm: 30px; } }
 @media (max-width: 899px) { .cal.v-day { grid-template-columns: 1fr !important; } .ledger { border: 0; } .doc { padding: 16px; } }
 
 /* ---- Kontakte: Sheet + panels ---- */

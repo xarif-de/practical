@@ -131,12 +131,25 @@ pub fn day_view(view_date: NaiveDate, today: NaiveDate, instances: &[Instance], 
     if evs.is_empty() {
         let _ = write!(doc, "<p class=\"muted\">{}</p>", l.t("v-no-events-on-this-day"));
     }
+    // timed entries (a night shift's part of this day included) carry their place on the axis for the metro lines
+    // beside the list (js/timelines.js): data-m = start, end (hours on this day), column, cancelled
+    let sl = timeline::slots(&evs, view_date);
+    let axis = timeline::day_axis(&sl, view_date, false, false, false, " day", l);
+    let cols = sl.iter().map(|x| x.cols).max().unwrap_or(0);
+    if !axis.is_empty() {
+        let _ = write!(doc, "<div class=\"dbody\"><div class=\"mbox\" style=\"--mc:{cols}\"><svg class=\"metro\" aria-hidden=\"true\"></svg>");
+    }
     for i in &evs {
+        let m = sl.iter().find(|x| std::ptr::eq(x.ev, *i)).map(|x| format!(" data-m=\"{} {} {} {}\" style=\"--c:{}\"", timeline::num(x.s), timeline::num(x.e), x.col, u8::from(i.cancelled), E(&i.color))).unwrap_or_default();
         let time = if i.all_day { l.t("v-all-day").to_string() } else if i.end > i.start { format!("{}–{}", i.time_label(), i.end_label()) } else { i.time_label() };
-        let _ = write!(doc, "<article class=\"lnk\" data-key=\"{}\" data-date=\"{}\"><time>{time}</time><div><h3>{}</h3>{}{}</div></article>",
+        let _ = write!(doc, "<article class=\"lnk\" data-key=\"{}\" data-date=\"{}\"{m}><time>{time}</time><div><h3>{}</h3>{}{}</div></article>",
             e(&i.key()), i.start_date(), e(&i.summary),
             if i.description.is_empty() || i.description.len() > notes_left { String::new() } else { notes_left -= i.description.len(); format!("<p>{}</p>", e(&i.description)) },
             day_facts(i, details.get(&i.key()), l));
+    }
+    if !axis.is_empty() {
+        // the axis can be folded away like the editor's day line (js/timelines.js, localStorage `daytl`)
+        let _ = write!(doc, "</div><button class=\"dl-bar\" type=\"button\" title=\"{0}\" aria-label=\"{0}\" aria-expanded=\"true\"><svg class=\"ico\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m13 17 5-5-5-5M6 17l5-5-5-5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button>{axis}</div>", l.t("ed-dayline"));
     }
     doc.push_str("</section>");
     // the ledger's head names the month of its topmost row — an endless day list needs it (app.js `mountLedger`)

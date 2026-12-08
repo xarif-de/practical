@@ -134,6 +134,21 @@ html[data-scheme=dark] .dayblock { --la: 30%; }
 .dayblock li.run > .ev { position: relative; overflow: visible; overflow-x: clip; border-bottom-right-radius: 0; } /* the line hangs from the bar's own bottom edge (no gap, no darker overlap of the two tints); overflow-x: clip keeps the ellipsis */
 .dayblock li.run > .ev::after, .dayblock .ln { content: ""; position: absolute; width: 5px; pointer-events: none; background: color-mix(in srgb, var(--c, var(--c1)) var(--la), transparent); }
 .dayblock li.run > .ev::after { right: 0; top: 100%; height: 100vh; } .dayblock .ln { right: calc(30px + var(--k) * var(--ls)); /* 30px = the day block's right padding */ top: -1px; bottom: 0; } .dayblock .ln.end { bottom: 4px; border-radius: 0 0 3px 3px; } .dayblock .ln.cancelled { opacity: var(--cancelled-a); } /* as its bar (.ev.cancelled) */
+/* ---- day axis (render/timeline.rs): positions come in hours (--y) and folded free hours (--z); --ppm = px per hour,
+   --seam = px per folded hour, --lbl = the hour labels' column. The week view folds (.dayblock), the day view does not (.dtl.day) */
+.dtl { --ppm: 34px; --seam: 14px; --lbl: 44px; position: relative; height: calc(var(--ty) * var(--ppm) + var(--tz) * var(--seam) + 4px); margin: 8px 0 2px; }
+.dtl .hl, .dtl .hh, .dtl .seam, .dtl .blk, .dtl .now { position: absolute; top: calc(var(--y) * var(--ppm) + var(--z) * var(--seam)); }
+.dtl .hl { left: var(--lbl); right: 0; border-top: 1px solid var(--line); }
+.dtl .hh { left: 0; margin-top: -7px; font-size: 11px; line-height: 14px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.dtl .seam { left: calc(var(--lbl) + 8px); height: calc(var(--g) * var(--seam)); display: flex; align-items: center; font-size: 11px; color: var(--fg-3); white-space: nowrap; }
+.dtl .blks { position: absolute; left: calc(var(--lbl) + 4px); right: 0; top: 0; bottom: 0; }
+.dtl .ev.blk { box-sizing: border-box; display: block; height: max(calc(var(--d) * var(--ppm) - 2px), 15px); left: calc(var(--l) * 100% + 1px); width: calc(var(--w) * 100% - 3px); margin: 0; padding: 1px 5px; border-radius: 4px; border-left: 3px solid var(--c, var(--c1)); background: color-mix(in srgb, var(--c, var(--c1)) 22%, var(--bg)) !important; font-size: 12px; line-height: 1.25; white-space: normal; text-overflow: clip; overflow: hidden; z-index: 1; } /* !important: grid.css `.ev` clears every chip's background */
+.dtl .blk b { font-weight: 600; } .dtl .blk small { font-size: 11px; } .dtl .blk.long small { display: block; } /* the time in the text colour: --fg-2 on the tint stayed under 4.5:1 (axe color-contrast, 3.8-4.1) */
+.dtl .ev.blk.cancelled { opacity: 1; background: var(--bg) !important; border-left-style: dashed; color: var(--fg-2); } /* not the faded chip (.ev.cancelled): faded text on a tint fell to 2:1 */
+.dtl .blk[data-k] { cursor: pointer; } .dtl .blk:hover { box-shadow: 0 0 0 1.5px var(--c, var(--c1)); }
+.dtl .now { left: -4px; right: 0; height: 2px; margin-top: -1px; background: var(--today); z-index: 2; pointer-events: none; }
+.dayblock .dc { display: grid; gap: 4px; min-width: 0; align-content: start; } .dayblock .dtl { margin-right: calc(var(--ln, 0) * var(--ls)); } /* clear of the multi-day lines as the list's entries are */
+@media (max-width: 720px) { .dtl { --ppm: 30px; } }
 @media (max-width: 899px) { .cal.v-week { grid-template-columns: 1fr; } .heat, .cal.v-week .heat { display: none; } } /* `.cal.v-week .heat` (display:grid, sticky) outranks a bare `.heat`: the density panel stuck over the week list on a phone */
 
 

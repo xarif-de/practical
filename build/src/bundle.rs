@@ -34,6 +34,7 @@ pub const BUNDLES: &[(&str, &[Part])] = &[
         File("js/combo.js"),
         Wrap(IIFE, &[File("js/shell/base.js"), File("js/shell/settings-pages.js"), File("js/shell/settings-views.js"), File("js/shell/settings-sharing.js"), File("js/shell/settings-connect.js"), File("js/shell/popovers-stream.js")], END),
         Wrap(IIFE, &[File("js/colors/picker.js"), File("js/colors/fields.js"), File("js/colors/optimise.js")], END),
+        File("js/timelines.js"), // before calendar.js, which mounts it
         File("js/calendar.js"),
         Wrap(ED_OPEN, &[
             File("js/editor/setup.js"),
