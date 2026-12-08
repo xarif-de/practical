@@ -5,7 +5,7 @@
 //!   override's RECURRENCE-ID/DTSTART/DTEND, absolute alarm triggers.
 //! - One occurrence of a series (a target): its override is shifted, else one is written — the master without its
 //!   rule, RECURRENCE-ID in the master's DTSTART form (caldata refuses another), DTEND = new start + the master's
-//!   duration (caldata's own instance rule, event/mod.rs `recurid + duration`).
+//!   duration (the expansion's instance rule, `ical::expand_recurrence` `recurid + duration`).
 //! - TZID and floating values move on their own wall clock; UTC values of a series in its rule's zone (its DTSTART's
 //!   TZID, else UTC: caldata runs floating and whole-day rules at UTC), a single event's and one occurrence's in the
 //!   user's (the time the views show stays across a DST change).
@@ -440,20 +440,20 @@ pub async fn move_event(state: &AppState, user: &Principal, p: &str, c: &str, id
         return Err(AppError::NotFound);
     };
     let one = match at {
-        Some(at) if main.has_rruleset() => {
+        Some(at) if ical::has_rules(main) => {
             // the occurrence that starts at `at` in the user's zone: an override first (moved days away from its
-            // RECURRENCE-ID, the window below would not reach it: caldata emits an override only beside its rule
-            // instance, event/mod.rs `expand_recurrence`), else as caldata expands the rule around `at`
-            let rid_of = |e: &caldata::component::IcalEvent| e.get_property("RECURRENCE-ID").and_then(|r| When::parse(&r.value).map(|w| w.instant(r.params.get_param("TZID").and_then(|z| ical::parse_tz(z)))));
+            // RECURRENCE-ID, the window below would not reach it: the expansion emits an override only beside its
+            // rule instance, `ical::expand_recurrence`), else as the expansion runs the rule around `at`
+            let rid_of = |e: &caldata::IcalEvent| ical::prop(e, "RECURRENCE-ID").and_then(|r| When::parse(&r.value).map(|w| w.instant(r.params.get_param("TZID").and_then(|z| ical::parse_tz(z)))));
             let rid = match overrides.iter().find(|o| ical::local(&o.dtstart.0, tz).0 == at) {
                 Some(o) => rid_of(o),
                 None => {
                     let (ws, we) = (ical::to_utc(at, tz) - Duration::days(1), ical::to_utc(at, tz) + Duration::days(1));
-                    main.expand_recurrence(Some(ws), Some(we), overrides).iter().find(|e| ical::local(&e.dtstart.0, tz).0 == at).and_then(rid_of)
+                    ical::expand_recurrence(main, Some(ws), Some(we), overrides).iter().find(|e| ical::local(&e.dtstart.0, tz).0 == at).and_then(rid_of)
                 }
             }
             .ok_or(AppError::conflict("err-changed-event"))?;
-            Some((rid, main.get_duration().unwrap_or_default()))
+            Some((rid, main.get_effective_duration().unwrap_or_default()))
         }
         _ => None,
     };
@@ -483,7 +483,7 @@ mod tests {
         let obj = CalendarObject::import(ics, None).expect("parses");
         let CalendarInnerData::Event(main, ov) = obj.get_inner().get_inner() else { panic!("no event") };
         let (a, b) = (ical::to_utc(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap(), BER), ical::to_utc(NaiveDate::from_ymd_opt(2028, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap(), BER));
-        let mut v: Vec<NaiveDateTime> = main.expand_recurrence(Some(a), Some(b), ov).iter().map(|e| ical::local(&e.dtstart.0, zone).0).collect();
+        let mut v: Vec<NaiveDateTime> = ical::expand_recurrence(main, Some(a), Some(b), ov).iter().map(|e| ical::local(&e.dtstart.0, zone).0).collect();
         v.sort();
         v
     }

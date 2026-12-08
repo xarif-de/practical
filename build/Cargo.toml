@@ -23,13 +23,13 @@ path = "src/main.rs"
 # its SQLite store. Tag == the
 # rustical image tag deployed in kubernetes/rustical (build.rs exports it;
 # `practical check-rustical-image <ref>` and the deployment tool_check compare).
-rustical_store = { git = "https://github.com/xarif-de/rustical", tag = "v0.19.2-xarif.2" }
-rustical_store_sqlite = { git = "https://github.com/xarif-de/rustical", tag = "v0.19.2-xarif.2" }
-rustical_ical = { git = "https://github.com/xarif-de/rustical", tag = "v0.19.2-xarif.2" }
-rustical_oidc = { git = "https://github.com/xarif-de/rustical", tag = "v0.19.2-xarif.2" }
-rustical_dav_push = { git = "https://github.com/xarif-de/rustical", tag = "v0.19.2-xarif.2" }
+rustical_store = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.1" }
+rustical_store_sqlite = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.1" }
+rustical_ical = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.1" }
+rustical_oidc = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.1" }
+rustical_dav_push = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.1" }
 # --- in RustiCal's graph (same versions as its workspace)
-caldata = "0.18"
+caldata = "0.19"
 axum = "0.8"
 http = "1.4"
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
@@ -108,7 +108,7 @@ tower = "=0.5.3"
 # tests only: it::assets scans the sources for icon names
 regex = "=1.13.2"
 # its `test` feature: resolved collections for unit tests that need no store (never in a release build)
-rustical_store = { git = "https://github.com/xarif-de/rustical", tag = "v0.19.2-xarif.2", features = ["test"] }
+rustical_store = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.1", features = ["test"] }
 
 # Build only (build.rs: minify + precompress the static assets; nothing of it ships in the binary).
 [build-dependencies]

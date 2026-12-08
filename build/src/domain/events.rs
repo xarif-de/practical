@@ -4,7 +4,8 @@
 //!
 //! - [`instances`] expands a window; [`InstanceCache`] keeps exact windows, [`DensityCache`] the per-month
 //!   counts of a year, [`ObjMetaCache`] (detail.rs) per-object metadata for the pickers.
-//! - caldata builds generated instances without VALARMs, so a series' instances get the master's.
+//! - The expansion (`ical::expand_recurrence`, caldata 0.18's rule) builds occurrences without VALARMs, so a series'
+//!   instances get the master's.
 //! - Saving keeps what the editor does not model (ics.rs): only the properties in `MANAGED` are rewritten;
 //!   every other line and component is copied verbatim, a VALARM keeps its position, RECURRENCE-ID overrides
 //!   stay untouched (test `unchanged_save_keeps_every_property`). A changed DESCRIPTION drops Outlook's
@@ -24,7 +25,7 @@ use crate::domain::collections::{self, CalInfo};
 use crate::domain::ical;
 use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Need};
-use caldata::component::{CalendarInnerData, Component, IcalEvent};
+use caldata::{CalendarInnerData, IcalEvent};
 use chrono::{Duration, NaiveDate, NaiveDateTime, TimeZone};
 use rustical_ical::CalendarObject;
 use rustical_store::auth::Principal;
@@ -102,10 +103,10 @@ impl Instance {
 /// left out: they do not follow the instance. A TRIGGER `ical::parse_duration` refuses (beyond
 /// ±400 years, or no duration at all) is skipped.
 pub fn alarm_offsets(ev: &IcalEvent) -> Vec<i64> {
-    let dur = ev.get_duration().map(|d| d.num_minutes()).unwrap_or(0);
+    let dur = ev.get_effective_duration().map(|d| d.num_minutes()).unwrap_or(0);
     let mut out = vec![];
-    for a in ev.get_alarms() {
-        let Some(t) = a.get_property("TRIGGER") else { continue };
+    for a in &ev.alarms {
+        let Some(t) = ical::prop(a, "TRIGGER") else { continue };
         if t.params.get_param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE-TIME")) {
             continue;
         }
@@ -164,13 +165,13 @@ fn instance_with(ev: &IcalEvent, text: &MasterText, cal: &CalInfo, object_id: &s
     let (start, all_day) = ical::local(&ev.dtstart.0, tz);
     let end = if all_day {
         // Whole days: DTEND is an exclusive DATE. Go through the duration, not the converted
-        // DTEND — caldata expands an all-day series to `recurrence-id + duration`, which is a
-        // UTC DateTime (caldata event/mod.rs:259) that ical::local would shift into the zone
+        // DTEND — the expansion gives an all-day occurrence DTEND = `recurrence-id + duration` as a
+        // UTC DateTime (`ical::expand_recurrence`) that ical::local would shift into the zone
         // (+2 h in summer → the instance spilled into the next day).
-        let days = ev.get_duration().map(|d| d.num_days()).filter(|d| *d > 0).unwrap_or(1);
+        let days = ev.get_effective_duration().map(|d| d.num_days()).filter(|d| *d > 0).unwrap_or(1);
         start.checked_add_signed(Duration::days(days)).unwrap_or(start)
     } else {
-        match (&ev.dtend, ev.get_duration()) {
+        match (&ev.dtend, ev.get_effective_duration()) {
             (Some(e), _) => ical::local(&e.0, tz).0,
             (None, Some(d)) => start.checked_add_signed(d).unwrap_or(start),
             (None, None) => start,
@@ -278,14 +279,14 @@ fn sort_instances(v: &mut [Instance]) {
     v.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
 }
 
-/// Instances one `expand` call keeps at most: caldata stops a series at 2 048 occurrences per window
-/// (event/mod.rs:210), so only many such series together reach it — then the rest of the calendar is
+/// Instances one `expand` call keeps at most: the expansion stops a series at 2 048 occurrences per window
+/// (`ical::expand_recurrence`), so only many such series together reach it — then the rest of the calendar is
 /// left out of that window (logged) rather than the process running out of memory (192 MiB in prod).
 pub(crate) const EXPAND_MAX: usize = 50_000;
 
 /// A master whose properties beyond what the expansion needs (`LIGHT_KEEP`) exceed this many bytes is
-/// expanded from a light copy (`light_master`): caldata clones every property of the master into every
-/// generated occurrence (event/mod.rs:230), a 20 KB DESCRIPTION 2 048 times = 40 MB per view.
+/// expanded from a light copy (`light_master`): the expansion clones every property of the master into every
+/// generated occurrence (`ical::expand_recurrence`), a 20 KB DESCRIPTION 2 048 times = 40 MB per view.
 const LIGHT_MIN_BYTES: usize = 2048;
 
 /// What the expansion and `instance_with` read of a generated occurrence: dates, rule parts, UID, DTSTAMP.
@@ -296,7 +297,7 @@ const LIGHT_MARK: &str = "X-PRACTICAL-LIGHT";
 
 /// The object again with its master VEVENT cut down to `LIGHT_KEEP` (no VALARMs) plus `LIGHT_MARK`;
 /// overrides and VTIMEZONEs stay as stored, so the expansion — time zones, a THISANDFUTURE override
-/// that becomes the template — is caldata's own. `None` when the copy does not parse (the full master
+/// that becomes the template — is the full object's. `None` when the copy does not parse (the full master
 /// is expanded then).
 fn light_master(ics: &str) -> Option<CalendarObject> {
     let mut out = String::with_capacity(ics.len().min(64 * 1024));
@@ -337,10 +338,11 @@ fn light_master(ics: &str) -> Option<CalendarObject> {
     CalendarObject::from_ics(out).ok()
 }
 
-/// Bytes of the master's properties a light copy leaves out (VALARMs do not count: caldata gives a generated
+/// Bytes of the master's properties a light copy leaves out (VALARMs do not count: the expansion gives a generated
 /// occurrence none).
 fn heavy_bytes(main: &IcalEvent) -> usize {
-    main.get_properties().iter().filter(|p| !LIGHT_KEEP.contains(&p.name.as_str())).map(|p| p.value.len() + p.name.len()).sum()
+    // caldata 0.19 holds SUMMARY in a field of its own, every other property a light copy drops in other_properties
+    main.summary.as_ref().map_or(0, |s| s.0.len() + "SUMMARY".len()) + main.other_properties.iter().filter(|p| !LIGHT_KEEP.contains(&p.name.as_str())).map(|p| p.value.len() + p.name.len()).sum::<usize>()
 }
 
 /// What a read already logged as skipped (an object key, a calendar over `EXPAND_MAX`): once per process.
@@ -399,8 +401,8 @@ async fn expand(state: &AppState, cal: &CalInfo, start: NaiveDate, end: NaiveDat
 #[allow(clippy::too_many_arguments)]
 fn expand_object(obj: &CalendarObject, cal: &CalInfo, id: &str, tz: chrono_tz::Tz, (ws, we): (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>), (win_start, win_end): (NaiveDateTime, NaiveDateTime), light_min: usize, out: &mut Vec<Instance>) {
     let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else { return };
-    let recurring = main.has_rruleset();
-    // caldata builds generated instances without VALARMs (event/mod.rs:262), so a series
+    let recurring = ical::has_rules(main);
+    // the expansion builds generated instances without VALARMs (`ical::expand_recurrence`), so a series
     // would never remind; an instance without own alarms takes the master's
     let master_alarms = alarm_offsets(main);
     let light = if recurring && heavy_bytes(main) > light_min { light_master(&obj.get_ics()) } else { None };
@@ -410,9 +412,9 @@ fn expand_object(obj: &CalendarObject, cal: &CalInfo, id: &str, tz: chrono_tz::T
     };
     let master_text = light.is_some().then(|| MasterText::of(main));
     for ev in &expanded {
-        let alarms = if ev.get_alarms().is_empty() { master_alarms.clone() } else { alarm_offsets(ev) };
+        let alarms = if ev.alarms.is_empty() { master_alarms.clone() } else { alarm_offsets(ev) };
         let inst = match &master_text {
-            Some(t) if ev.get_property(LIGHT_MARK).is_some() => instance_with(ev, t, cal, id, tz, recurring, alarms),
+            Some(t) if ical::prop(ev, LIGHT_MARK).is_some() => instance_with(ev, t, cal, id, tz, recurring, alarms),
             _ => instance_from(ev, cal, id, tz, recurring, alarms),
         };
         if inst.start < win_end && inst.end > win_start || (inst.start == inst.end && inst.start >= win_start && inst.start < win_end) {
@@ -424,20 +426,21 @@ fn expand_object(obj: &CalendarObject, cal: &CalInfo, id: &str, tz: chrono_tz::T
     }
 }
 
-/// caldata's `expand_recurrence`, with the whole-day overrides applied: caldata 0.18.0 never applies one (the
-/// RECURRENCE-ID it generates is `CalDate(d, Tz::utc())`, event/mod.rs:212, a parsed one `CalDate(d, Tz::Local)`,
-/// told apart by the derived `PartialEq`), so another client's moved or renamed occurrence of an all-day series
-/// stayed the series' (test `allday_date_override_replaces_its_occurrence`). Each such override (RANGE=THIS; a
-/// THISANDFUTURE one stays caldata's) replaces the generated occurrence of its date, as caldata does for a
-/// date-time one: only beside that occurrence, so an override whose own date is outside the window is not shown.
+/// `ical::expand_recurrence` with the whole-day overrides applied here: caldata 0.18.0 never applied one (its
+/// generated RECURRENCE-ID `CalDate(d, Tz::utc())` never equalled a parsed `CalDate(d, Tz::Local)`), so another
+/// client's moved or renamed occurrence of an all-day series stayed the series' (test
+/// `allday_date_override_replaces_its_occurrence`). Each such override (RANGE=THIS; a THISANDFUTURE one goes to the
+/// expansion, which matches whole days since caldata 0.19's `CalDate` carries no zone) replaces the generated
+/// occurrence of its date, as for a date-time one: only beside that occurrence, so an override whose own date is
+/// outside the window is not shown.
 fn expand_series(main: &IcalEvent, ws: chrono::DateTime<chrono::Utc>, we: chrono::DateTime<chrono::Utc>, overrides: &[IcalEvent]) -> Vec<IcalEvent> {
-    let rid = |e: &IcalEvent| e.get_property("RECURRENCE-ID").and_then(|r| match When::parse(&r.value) { Some(When::Date(d)) if r.params.get_param("RANGE").is_none_or(|x| !x.eq_ignore_ascii_case("THISANDFUTURE")) => Some(d), _ => None });
+    let rid = |e: &IcalEvent| ical::prop(e, "RECURRENCE-ID").and_then(|r| match When::parse(&r.value) { Some(When::Date(d)) if r.params.get_param("RANGE").is_none_or(|x| !x.eq_ignore_ascii_case("THISANDFUTURE")) => Some(d), _ => None });
     let (dated, rest): (Vec<&IcalEvent>, Vec<&IcalEvent>) = overrides.iter().partition(|o| rid(o).is_some());
     if dated.is_empty() {
-        return main.expand_recurrence(Some(ws), Some(we), overrides);
+        return ical::expand_recurrence(main, Some(ws), Some(we), overrides);
     }
     let rest: Vec<IcalEvent> = rest.into_iter().cloned().collect();
-    let mut out = main.expand_recurrence(Some(ws), Some(we), &rest);
+    let mut out = ical::expand_recurrence(main, Some(ws), Some(we), &rest);
     for ev in &mut out {
         if let Some(o) = rid(ev).and_then(|d| dated.iter().find(|o| rid(o) == Some(d))) {
             *ev = (*o).clone().to_utc_or_local();

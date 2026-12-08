@@ -502,9 +502,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "caldata"
-version = "0.18.0"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4c2f85ce182d29b84762786c202524a0cfccbaf473fe78f558763f9e6a749f5"
+checksum = "495ac1a091f7da41131498ff19fbbb2ada932330cdb1d0d73919bbc59c3b8a49"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -512,6 +512,7 @@ dependencies = [
  "itertools 0.15.0",
  "lazy_static",
  "log",
+ "paste",
  "phf 0.14.0",
  "regex",
  "thiserror 2.0.21",
@@ -3057,6 +3058,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "paste"
+version = "1.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
 name = "pbkdf2"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3822,8 +3829,8 @@ dependencies = [
 
 [[package]]
 name = "rustical_dav"
-version = "0.19.2"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.19.2-xarif.2#b37f1ecbacc80f2a7934006f3ee7bdf0038db9ee"
+version = "0.20.1"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.1-xarif.1#9882dffb1af761691c782706c29309e1704aad32"
 dependencies = [
  "async-trait",
  "axum",
@@ -3850,8 +3857,8 @@ dependencies = [
 
 [[package]]
 name = "rustical_dav_push"
-version = "0.19.2"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.19.2-xarif.2#b37f1ecbacc80f2a7934006f3ee7bdf0038db9ee"
+version = "0.20.1"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.1-xarif.1#9882dffb1af761691c782706c29309e1704aad32"
 dependencies = [
  "async-trait",
  "axum",
@@ -3876,8 +3883,8 @@ dependencies = [
 
 [[package]]
 name = "rustical_ical"
-version = "0.19.2"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.19.2-xarif.2#b37f1ecbacc80f2a7934006f3ee7bdf0038db9ee"
+version = "0.20.1"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.1-xarif.1#9882dffb1af761691c782706c29309e1704aad32"
 dependencies = [
  "caldata",
  "chrono",
@@ -3894,8 +3901,8 @@ dependencies = [
 
 [[package]]
 name = "rustical_oidc"
-version = "0.19.2"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.19.2-xarif.2#b37f1ecbacc80f2a7934006f3ee7bdf0038db9ee"
+version = "0.20.1"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.1-xarif.1#9882dffb1af761691c782706c29309e1704aad32"
 dependencies = [
  "async-trait",
  "axum",
@@ -3911,8 +3918,8 @@ dependencies = [
 
 [[package]]
 name = "rustical_store"
-version = "0.19.2"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.19.2-xarif.2#b37f1ecbacc80f2a7934006f3ee7bdf0038db9ee"
+version = "0.20.1"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.1-xarif.1#9882dffb1af761691c782706c29309e1704aad32"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3942,8 +3949,8 @@ dependencies = [
 
 [[package]]
 name = "rustical_store_sqlite"
-version = "0.19.2"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.19.2-xarif.2#b37f1ecbacc80f2a7934006f3ee7bdf0038db9ee"
+version = "0.20.1"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.1-xarif.1#9882dffb1af761691c782706c29309e1704aad32"
 dependencies = [
  "async-trait",
  "caldata",
@@ -3969,8 +3976,8 @@ dependencies = [
 
 [[package]]
 name = "rustical_xml"
-version = "0.19.2"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.19.2-xarif.2#b37f1ecbacc80f2a7934006f3ee7bdf0038db9ee"
+version = "0.20.1"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.1-xarif.1#9882dffb1af761691c782706c29309e1704aad32"
 dependencies = [
  "http",
  "quick-xml",
@@ -5826,8 +5833,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xml_derive"
-version = "0.19.2"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.19.2-xarif.2#b37f1ecbacc80f2a7934006f3ee7bdf0038db9ee"
+version = "0.20.1"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.1-xarif.1#9882dffb1af761691c782706c29309e1704aad32"
 dependencies = [
  "darling",
  "heck",

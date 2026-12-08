@@ -67,9 +67,9 @@ pub async fn event_detail(state: &AppState, auth: &crate::state::Authorized, obj
         return Err(AppError::NotFound);
     };
     let cal = CalInfo::bare(auth.clone());
-    let i = instance_from(main, &cal, object_id, tz, main.has_rruleset(), alarm_offsets(main));
+    let i = instance_from(main, &cal, object_id, tz, ical::has_rules(main), alarm_offsets(main));
     let (raw, extra) = split_ics(&obj.get_ics());
-    let rrule = main.get_property("RRULE").map(|p| ical::rrule_canon(&p.value));
+    let rrule = ical::prop(main, "RRULE").map(|p| ical::rrule_canon(&p.value));
     let timezone = match &main.dtstart.0 {
         caldata::types::CalDateOrDateTime::DateTime(d) => ical::tz_of(&d.timezone()).map(|t| t.name().to_string()).unwrap_or_else(|| tz.name().to_string()),
         _ => tz.name().to_string(),
@@ -97,7 +97,7 @@ pub async fn event_detail(state: &AppState, auth: &crate::state::Authorized, obj
         categories: i.categories,
         status: ical::text(main, "STATUS").unwrap_or_default().to_ascii_uppercase(),
         transp: ical::text(main, "TRANSP").unwrap_or_default().to_ascii_uppercase(),
-        class: stored_class(main.get_property("CLASS").map(|p| ical::unescape(&p.value)).as_deref()),
+        class: stored_class(ical::prop(main, "CLASS").map(|p| ical::unescape(&p.value)).as_deref()),
         class_overrides: overrides_class(&extra),
         priority: ical::text(main, "PRIORITY").and_then(|p| p.trim().parse().ok()),
         color: ical::text(main, "COLOR").map(|c| c.trim().to_string()).filter(|c| valid_color(c)).unwrap_or_default(),
@@ -369,10 +369,10 @@ pub async fn resolve_related(state: &AppState, user: &Principal, related: &mut [
             let key = format!("{}/{}/{}", cal.principal, cal.id, id);
             match obj.get_inner().get_inner() {
                 CalendarInnerData::Event(ev, _) => {
-                    found.insert(uid, RelatedTarget { kind: "event".into(), key, summary: ical::text(ev, "SUMMARY").unwrap_or_default(), date: Some(ical::local(&ev.dtstart.0, tz).0.date()), done: ev.get_property("STATUS").is_some_and(|s| s.value.eq_ignore_ascii_case("CANCELLED")) });
+                    found.insert(uid, RelatedTarget { kind: "event".into(), key, summary: ical::text(ev, "SUMMARY").unwrap_or_default(), date: Some(ical::local(&ev.dtstart.0, tz).0.date()), done: ical::prop(ev, "STATUS").is_some_and(|s| s.value.eq_ignore_ascii_case("CANCELLED")) });
                 }
                 CalendarInnerData::Todo(t, _) => {
-                    found.insert(uid, RelatedTarget { kind: "task".into(), key, summary: ical::text(t, "SUMMARY").unwrap_or_default(), date: t.due.as_ref().map(|d| ical::local(&d.0, tz).0.date()), done: t.get_property("STATUS").is_some_and(|s| s.value.eq_ignore_ascii_case("COMPLETED")) || t.get_property("COMPLETED").is_some() });
+                    found.insert(uid, RelatedTarget { kind: "task".into(), key, summary: ical::text(t, "SUMMARY").unwrap_or_default(), date: t.due.as_ref().map(|d| ical::local(&d.0, tz).0.date()), done: ical::prop(t, "STATUS").is_some_and(|s| s.value.eq_ignore_ascii_case("COMPLETED")) || ical::prop(t, "COMPLETED").is_some() });
                 }
                 _ => {}
             }

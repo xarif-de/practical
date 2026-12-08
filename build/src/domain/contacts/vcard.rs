@@ -196,7 +196,7 @@ pub async fn ab_cards(state: &AppState, ab: &Authorized) -> AppResult<Vec<(Strin
 }
 
 pub fn contact_from(vc: &VcardContact, raw: &[RawLine], ab: &AbInfo, object_id: &str, etag: String) -> Contact {
-    let n: Vec<String> = vc.name.as_ref().map(|n| n.0.split(';').map(ical::unescape).collect()).unwrap_or_default();
+    let n: Vec<String> = vc.n.as_ref().map(|n| n.0.split(';').map(ical::unescape).collect()).unwrap_or_default();
     let full_name = vc.full_name.first().map(|f| ical::unescape(&f.0)).unwrap_or_default();
     let family = n.first().cloned().unwrap_or_default();
     let given = n.get(1).cloned().unwrap_or_default();
@@ -253,8 +253,8 @@ pub fn contact_from(vc: &VcardContact, raw: &[RawLine], ab: &AbInfo, object_id: 
         impp,
         related: typed("RELATED"),
         dates,
-        birthday: vc.get_property("BDAY").map(|l| norm_partial(&l.value)).unwrap_or_default(),
-        anniversary: vc.get_property("ANNIVERSARY").map(|l| norm_partial(&l.value)).unwrap_or_default(),
+        birthday: ical::prop(vc, "BDAY").map(|l| norm_partial(&l.value)).unwrap_or_default(),
+        anniversary: ical::prop(vc, "ANNIVERSARY").map(|l| norm_partial(&l.value)).unwrap_or_default(),
         categories: ical::list(vc, "CATEGORIES"),
         note: ical::text(vc, "NOTE").unwrap_or_default(),
         etag,

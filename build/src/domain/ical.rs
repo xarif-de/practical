@@ -5,7 +5,9 @@
 //! Key helpers: [`assemble`] (a VCALENDAR from parts), [`split_line`] (name, parameters, value),
 //! [`rrule_canon`] (an RRULE in any case → its canonical upper-case form), fold and unfold.
 
-use caldata::component::Component;
+use caldata::component::GetContentLines;
+use caldata::parser::ContentLine;
+use std::borrow::Cow;
 use caldata::types::{CalDateOrDateTime, Tz};
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 
@@ -67,12 +69,23 @@ pub fn split_list(s: &str) -> Vec<String> {
     out.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
 }
 
-pub fn text<C: Component>(c: &C, name: &str) -> Option<String> {
-    c.get_property(name).map(|p| unescape(&p.value)).filter(|s| !s.is_empty())
+/// The first `name` property of a component (caldata 0.19 keeps typed properties in fields; this reads them as
+/// content lines again, owned for those, borrowed for the rest).
+pub fn prop<'a, C: GetContentLines>(c: &'a C, name: &str) -> Option<Cow<'a, ContentLine>> {
+    c.get_named_content_line(name).into_iter().next()
 }
 
-pub fn list<C: Component>(c: &C, name: &str) -> Vec<String> {
-    c.get_named_properties(name).flat_map(|p| split_list(&p.value)).collect()
+/// Every `name` property of a component, in order.
+pub fn props<'a, C: GetContentLines>(c: &'a C, name: &str) -> Vec<Cow<'a, ContentLine>> {
+    c.get_named_content_line(name)
+}
+
+pub fn text<C: GetContentLines>(c: &C, name: &str) -> Option<String> {
+    prop(c, name).map(|p| unescape(&p.value)).filter(|s| !s.is_empty())
+}
+
+pub fn list<C: GetContentLines>(c: &C, name: &str) -> Vec<String> {
+    props(c, name).iter().flat_map(|p| split_list(&p.value)).collect()
 }
 
 /// The VCALENDAR text PractiCal stores: its VTIMEZONE (if any), the master `component` (VEVENT | VTODO) of
@@ -136,7 +149,7 @@ pub fn fold(line: &str) -> String {
 /// Floating ("Local") times are taken as already being in the user's zone.
 pub fn local(dt: &CalDateOrDateTime, tz: chrono_tz::Tz) -> (NaiveDateTime, bool) {
     match dt {
-        CalDateOrDateTime::Date(d) => (d.naive_date().and_hms_opt(0, 0, 0).unwrap(), true),
+        CalDateOrDateTime::Date(d) => (d.0.and_hms_opt(0, 0, 0).unwrap(), true),
         CalDateOrDateTime::DateTime(d) => {
             if d.timezone().is_local() {
                 // caldata models floating time as Tz::Local with a UTC offset
@@ -335,4 +348,70 @@ pub fn split_line(line: &str) -> (String, Vec<(String, String)>, String) {
         (k, v)
     })).collect();
     (name, params, value.to_string())
+}
+
+/// Whether an event carries a recurrence set: any RRULE, RDATE, EXRULE or EXDATE (caldata 0.18's
+/// `has_rruleset`; 0.19 builds a set only for an RRULE or RDATE).
+pub fn has_rules(ev: &caldata::IcalEvent) -> bool {
+    !ev.rrule.is_empty() || !ev.rdate.is_empty() || !ev.exrule.is_empty() || !ev.exdate.is_empty()
+}
+
+/// A series' occurrences in `[start, end]` as caldata 0.18.0's `IcalEvent::expand_recurrence` built them, on
+/// caldata 0.19's types. PractiCal's views, shift and tests rest on that behaviour, which 0.19 changed: 0.19 widens
+/// the window by a day on both sides, appends every override that matched no occurrence (also those far outside
+/// the window), copies the master's VALARMs into each occurrence, gives an occurrence DURATION instead of DTEND and
+/// drops THISANDFUTURE. Here, as in 0.18: the window is exact; an override replaces the occurrence of its
+/// RECURRENCE-ID and stands nowhere else, a THISANDFUTURE one becomes the template of the occurrences after it;
+/// an occurrence has DTEND = RECURRENCE-ID + the template's duration (a date-time, also for a whole-day series),
+/// DURATION, no VALARM and no rule properties; RECURRENCE-ID and DTSTART in UTC (or floating, or a DATE); at most
+/// 2 048 occurrences. Without a recurrence set: the master and every override (0.18 and 0.19 alike).
+pub fn expand_recurrence(main: &caldata::IcalEvent, start: Option<chrono::DateTime<chrono::Utc>>, end: Option<chrono::DateTime<chrono::Utc>>, overrides: &[caldata::IcalEvent]) -> Vec<caldata::IcalEvent> {
+    use caldata::property::{IcalDTENDProperty, IcalDTSTARTProperty, IcalDURATIONProperty, IcalRECURIDProperty, RecurIdRange};
+    use caldata::types::{CalDate, CalDateTime, Value};
+    let mut overrides: Vec<&caldata::IcalEvent> = overrides.iter().filter(|o| o.recurid.is_some()).collect();
+    overrides.sort_by(|a, b| a.recurid.as_ref().map(|r| &r.0).cmp(&b.recurid.as_ref().map(|r| &r.0)));
+    let Some(mut set) = main.rruleset.clone() else {
+        return std::iter::once(main).chain(overrides).map(|e| e.clone().to_utc_or_local()).collect();
+    };
+    if let Some(start) = start {
+        set = set.after(start.with_timezone(&Tz::UTC));
+    }
+    if let Some(end) = end {
+        set = set.before(end.with_timezone(&Tz::UTC));
+    }
+    let whole_day = main.dtstart.0.is_date();
+    let mut template = main;
+    let mut out = vec![];
+    'occurrence: for at in set.all(2048).dates {
+        let rid = if whole_day { CalDateOrDateTime::Date(CalDate(at.date_naive())) } else { CalDateOrDateTime::DateTime(CalDateTime::from(at)).utc_or_local() };
+        for o in &overrides {
+            let Some(IcalRECURIDProperty(orid, _, range)) = o.recurid.as_ref() else { continue };
+            if orid != &rid {
+                continue;
+            }
+            out.push((*o).clone().to_utc_or_local());
+            if range == &RecurIdRange::ThisAndFuture {
+                template = o;
+            }
+            continue 'occurrence;
+        }
+        let duration = template.get_effective_duration();
+        out.push(caldata::IcalEvent {
+            uid: template.uid.clone(),
+            dtstamp: template.dtstamp.clone(),
+            dtstart: IcalDTSTARTProperty(rid.clone(), Default::default()),
+            rdate: vec![],
+            rrule: vec![],
+            exdate: vec![],
+            exrule: vec![],
+            duration: duration.map(|d| IcalDURATIONProperty(d, Default::default())),
+            dtend: duration.map(|d| IcalDTENDProperty(CalDateOrDateTime::DateTime(CalDateTime::from(rid.clone().as_datetime_floor() + d)), Default::default())),
+            recurid: Some(IcalRECURIDProperty(rid, Default::default(), RecurIdRange::This)),
+            summary: template.summary.clone(),
+            other_properties: template.other_properties.clone(),
+            alarms: vec![],
+            rruleset: None,
+        });
+    }
+    out
 }

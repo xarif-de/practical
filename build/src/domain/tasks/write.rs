@@ -265,7 +265,7 @@ pub async fn update_task(state: &AppState, user: &Principal, object_id: &str, mu
     normalize(&mut i, crate::clock::now().with_timezone(&tz).naive_local());
     let uid = t.get_uid().to_string();
     let stored = existing.get_ics();
-    let sequence = t.get_property("SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0) + 1;
+    let sequence = ical::prop(t, "SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0) + 1;
     let (raw, extra) = events::split_component(&stored, "VTODO");
     let lines = build_vtodo(&uid, sequence, &i, tz, Some(&raw))?;
     // a carried-over TZID must keep its definition; prefer the stored blocks over a generated one

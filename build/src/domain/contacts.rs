@@ -15,7 +15,7 @@ use crate::domain::ical;
 use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Authorized, Need};
 use caldata::VcardParser;
-use caldata::component::{Component, VcardContact};
+use caldata::component::vcard::VcardContact;
 use chrono::{Datelike, NaiveDate};
 use rustical_ical::AddressObject;
 use rustical_store::auth::Principal;

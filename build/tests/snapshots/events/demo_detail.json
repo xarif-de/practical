@@ -225,7 +225,7 @@
       "uid": "parent-event@xarif.de"
     }
   ],
-  "rrule": "FREQ=WEEKLY;BYDAY=TU;COUNT=6",
+  "rrule": "FREQ=WEEKLY;COUNT=6;BYDAY=TU",
   "rrule_until": null,
   "start": "2026-09-22T19:00:00",
   "status": "CONFIRMED",

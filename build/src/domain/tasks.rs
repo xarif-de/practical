@@ -16,7 +16,7 @@ use crate::domain::events::{self, Alarm, Link, Related};
 use crate::domain::ical;
 use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Need};
-use caldata::component::{CalendarInnerData, Component};
+use caldata::CalendarInnerData;
 use chrono::{NaiveDate, NaiveDateTime};
 use rustical_ical::CalendarObject;
 use rustical_store::auth::Principal;

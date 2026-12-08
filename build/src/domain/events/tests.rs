@@ -18,7 +18,7 @@ fn recurrence_matches_dateutil_oracle() {
     for f in &fx {
         let obj = CalendarObject::from_ics(f.ics.clone()).unwrap_or_else(|e| panic!("{}: {e}", f.name));
         let CalendarInnerData::Event(main, _) = obj.get_inner().get_inner() else { panic!("{} not an event", f.name) };
-        let set = main.get_rruleset().unwrap_or_else(|| panic!("{} has no rrule set", f.name));
+        let set = main.rruleset.clone().unwrap_or_else(|| panic!("{} has no rrule set", f.name));
         let got: Vec<String> = set
             .all(60)
             .dates
@@ -60,7 +60,7 @@ fn allday_series_instance_is_one_day() {
     };
     let ws = ical::to_utc(NaiveDate::from_ymd_opt(2026, 9, 1).unwrap().and_hms_opt(0, 0, 0).unwrap(), tz);
     let we = ical::to_utc(NaiveDate::from_ymd_opt(2026, 9, 30).unwrap().and_hms_opt(0, 0, 0).unwrap(), tz);
-    let expanded = main.expand_recurrence(Some(ws), Some(we), overrides);
+    let expanded = ical::expand_recurrence(main, Some(ws), Some(we), overrides);
     let inst: Vec<Instance> = expanded.iter().map(|ev| instance_from(ev, &cal, "bday", tz, true, vec![])).collect();
     assert_eq!(inst.len(), 1);
     let i = &inst[0];
@@ -107,9 +107,9 @@ fn build_and_reparse_event() {
     let ics = ical::assemble(ical::vtimezone("Europe/Berlin"), "VEVENT", lines, &[]);
     let obj = CalendarObject::import(&ics, None).unwrap();
     let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else { panic!() };
-    assert!(main.has_rruleset());
+    assert!(ical::has_rules(main));
     assert_eq!(alarm_offsets(main), vec![15]);
-    let ex = main.expand_recurrence(None, None, overrides);
+    let ex = ical::expand_recurrence(main, None, None, overrides);
     assert_eq!(ex.len(), 3);
     let cal = CalInfo { principal: "p".into(), owner_label: String::new(), is_group: false, id: "c".into(), displayname: "Test".into(), color: "#000".into(), description: String::new(), components: vec![], timezone_id: String::new(), subscription_url: None, deleted_at: None, synctoken: 0, read_only: false, managed: false, ..CalInfo::bare(crate::state::Authorized::test_own("p", "c")) };
     let i = instance_from(&ex[1], &cal, "uid-1", tz, true, alarm_offsets(main));
@@ -266,7 +266,7 @@ fn unchanged_save_keeps_every_property() {
     let obj = CalendarObject::import(&out, None).unwrap();
     let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else { panic!() };
     assert_eq!(overrides.len(), 1);
-    assert_eq!(main.get_alarms().len(), 5);
+    assert_eq!(main.alarms.len(), 5);
     assert_eq!(alarm_offsets(main), vec![15, 1440, 5 - 150, 60]);
     let flat = unfold(&out.replace("\r\n", "\n")).join("\n"); // long lines are folded in `out`
     assert!(flat.contains("ACKNOWLEDGED:20260915T170000Z") && flat.contains("PROXIMITY:DEPART"), "{flat}");
@@ -275,7 +275,7 @@ fn unchanged_save_keeps_every_property() {
     assert!(flat.contains("CONFERENCE;VALUE=URI;FEATURE=AUDIO,VIDEO;LABEL=\"Videocall\":https://meet.example.org/demo"), "{flat}");
     assert!(flat.contains("ATTACH;FMTTYPE=text/plain;ENCODING=BASE64;VALUE=BINARY:SGFsbG8gRGVtbyE=") && flat.contains("GEO:51.050407;13.737262") && flat.contains("COLOR:tomato"), "{flat}");
     assert_eq!(flat.matches("\nURL:").count(), 1);
-    assert_eq!(main.expand_recurrence(None, None, overrides).len(), 6, "5 rule instances after the exclusion + the RDATE");
+    assert_eq!(ical::expand_recurrence(main, None, None, overrides).len(), 6, "5 rule instances after the exclusion + the RDATE");
 }
 
 #[test]

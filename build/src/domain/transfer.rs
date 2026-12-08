@@ -13,9 +13,9 @@
 use crate::domain::collections;
 use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Need};
-use caldata::component::{Component, ComponentMut, IcalCalendar};
+use caldata::IcalCalendar;
 use caldata::generator::Emitter;
-use caldata::parser::{ContentLine, ParserOptions};
+use caldata::parser::ParserOptions;
 use caldata::{IcalParser, VcardParser};
 use rustical_ical::{AddressObject, CalendarObject, CalendarObjectType};
 use rustical_store::auth::Principal;
@@ -57,9 +57,8 @@ pub fn options() -> ParserOptions {
 
 /// The required properties a sloppy .ics leaves out (RFC 5545 §3.6, §3.8.4.7, §3.8.7.2), supplied before it is
 /// parsed: PRODID and VERSION of each VCALENDAR, UID and DTSTAMP of each VEVENT/VTODO/VJOURNAL in it. Without
-/// VERSION, UID or DTSTAMP caldata rejects the file; without PRODID it parses, but the objects stored from it
-/// lack one and RustiCal's own reader rejects each (`CalendarObject::from_ics` → MissingProperty("PRODID")), so
-/// the store hides them (skip_broken). A complete file comes back unchanged (borrowed).
+/// PRODID, VERSION, UID or DTSTAMP caldata 0.19 rejects the file (0.18 parsed one without PRODID, and RustiCal's
+/// own reader then rejected each stored object: MissingProperty("PRODID"), hidden by skip_broken). A complete file comes back unchanged (borrowed).
 pub fn complete_ics(ics: &str) -> std::borrow::Cow<'_, str> {
     let lines = crate::domain::events::unfold(&ics.replace("\r\n", "\n"));
     // open components: (name, index of its BEGIN line in `out`, properties seen directly in it)
@@ -224,13 +223,9 @@ fn parse_chunk_inner(text: &str, new_calendar: bool, found: &mut Vec<CalendarObj
     for cal in IcalParser::from_slice(complete_ics(text).as_bytes()).with_options(options()) {
         let mut cal = cal.map_err(|e| bad(&e))?;
         if new_calendar {
-            let mut m = cal.mutable();
-            for p in ["X-WR-CALNAME", "X-WR-CALDESC", "X-WR-CALCOLOR", "X-WR-TIMEZONE", "X-APPLE-CALENDAR-COLOR"] {
-                m.remove_property(p);
-            }
-            cal = m.build(&options(), None).map_err(|e| bad(&e))?;
+            cal.other_properties.retain(|p| !["X-WR-CALNAME", "X-WR-CALDESC", "X-WR-CALCOLOR", "X-WR-TIMEZONE", "X-APPLE-CALENDAR-COLOR"].contains(&p.name.as_str()));
         }
-        for (has, t) in [(!cal.events.is_empty(), CalendarObjectType::Event), (!cal.todos.is_empty(), CalendarObjectType::Todo), (!cal.journals.is_empty(), CalendarObjectType::Journal)] {
+        for (has, t) in [(!cal.event.is_empty(), CalendarObjectType::Event), (!cal.todo.is_empty(), CalendarObjectType::Todo), (!cal.journal.is_empty(), CalendarObjectType::Journal)] {
             if has && !found.contains(&t) {
                 found.push(t);
             }
@@ -383,9 +378,7 @@ fn file_cards(vcf: &[u8]) -> AppResult<Vec<(String, AddressObject)>> {
     for card in VcardParser::from_slice(crate::domain::contacts::bare_params_as_type(&String::from_utf8_lossy(vcf)).as_bytes()) {
         let mut card = card.map_err(|e| AppError::bad1("err-vcf", "detail", e))?;
         if card.get_uid().is_none() {
-            let mut m = card.mutable();
-            m.add_content_line(ContentLine { name: "UID".into(), value: uuid::Uuid::new_v4().to_string(), params: vec![].into() });
-            card = m.build(&ParserOptions::default(), None).map_err(|e| AppError::bad1("err-vcf", "detail", e))?;
+            card.set_uid(Some(uuid::Uuid::new_v4().to_string()));
         }
         let id = card.get_uid().unwrap_or_default().to_string();
         if !id.is_empty() && !id.contains('/') {

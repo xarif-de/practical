@@ -20,7 +20,7 @@ use crate::domain::history_text::Store;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
-use caldata::component::CalendarInnerData;
+use caldata::CalendarInnerData;
 use rustical_ical::CalendarObject;
 use rustical_store::auth::{AuthenticationProvider, Principal};
 use sqlx::Row;
@@ -357,21 +357,27 @@ fn before(obj: &CalendarObject, start: DateTime<Utc>) -> bool { end_day(obj).is_
 /// Most occurrences a closed series may have to count as ended; more → treated as without an end.
 const SERIES_MAX: u16 = 2048;
 
-/// The day after the object's last occurrence ends (`date_ceil`, as caldata's own end); None = no end.
-/// caldata's `get_last_occurence` answers None for EVERY recurring object (calendar_object.rs:132, any
-/// RRULE/RDATE/EXDATE), also for a closed set: PractiCalUploader ≥ 0.7 sends a series as DTSTART + RDATE, so each
+/// The day after the object's last occurrence ends (`date_ceil`, as caldata 0.18's own end); None = no end.
+/// caldata's `get_last_occurence` answers None for EVERY recurring object (0.19 calendar_object.rs:101, any
+/// RRULE/RDATE), also for a closed set: PractiCalUploader ≥ 0.7 sends a series as DTSTART + RDATE, so each
 /// past series was deleted once Outlook's window left it (2026-11-18: 14 series, the 231 singles kept). Here a
 /// series without an end stays None: an RRULE without UNTIL or COUNT, or more than [`SERIES_MAX`] occurrences.
 fn end_day(obj: &CalendarObject) -> Option<chrono::NaiveDate> {
     let inner = obj.get_inner().get_inner();
-    let CalendarInnerData::Event(main, overrides) = inner else { return inner.get_last_occurence().map(|l| l.date_ceil()) };
-    let main_end = match main.get_rruleset() {
-        None => main.get_last_occurence()?.date_ceil(),
+    let CalendarInnerData::Event(main, overrides) = inner else {
+        let CalendarInnerData::Todo(main, overrides) = inner else { return None };
+        if main.rruleset.is_some() {
+            return None;
+        }
+        return std::iter::once(main).chain(overrides).filter_map(todo_end_day).max();
+    };
+    let main_end = match main.rruleset.clone() {
+        None => event_end_day(main)?,
         Some(set) => {
             if set.get_rrule().iter().any(|r| r.get_until().is_none() && r.get_count().is_none()) {
                 return None;
             }
-            let duration = main.get_duration().unwrap_or_default();
+            let duration = main.get_effective_duration().unwrap_or_default();
             let first = set.get_dt_start().clone();
             let all = set.all(SERIES_MAX);
             if all.limited {
@@ -383,7 +389,37 @@ fn end_day(obj: &CalendarObject) -> Option<chrono::NaiveDate> {
         }
     };
     // a moved occurrence may end later than any slot of the set
-    Some(overrides.iter().filter_map(|o| o.get_last_occurence()).map(|l| l.date_ceil()).fold(main_end, std::cmp::max))
+    Some(overrides.iter().filter_map(event_end_day).fold(main_end, std::cmp::max))
+}
+
+/// The day after a single event ends, as caldata 0.18's `get_last_occurence().date_ceil()` counted it: DTEND (a
+/// DATE stays that day, the end is exclusive; a DATE-TIME gives the next day), else DTSTART + DURATION → the next
+/// day. caldata 0.19's own answer moves a whole-day end one day further (`as_datetime_ceil`, then a ceil again).
+/// None for an event with a rule (as caldata).
+fn event_end_day(e: &caldata::IcalEvent) -> Option<chrono::NaiveDate> {
+    if e.rruleset.is_some() {
+        return None;
+    }
+    if let Some(end) = &e.dtend {
+        return Some(end.0.date_ceil());
+    }
+    let d = e.duration.as_ref()?.0;
+    let end = e.dtstart.0.clone().as_datetime_floor() + d;
+    Some(end.date_naive().succ_opt().unwrap_or(end.date_naive()))
+}
+
+/// The day after a task ends, as caldata 0.18 counted it on the object (every value as a date-time, so the next
+/// day): DUE, else DTSTART + DURATION. None for a task with a rule.
+fn todo_end_day(t: &caldata::IcalTodo) -> Option<chrono::NaiveDate> {
+    if t.rruleset.is_some() {
+        return None;
+    }
+    let end = match (&t.due, &t.dtstart, &t.duration) {
+        (Some(due), _, _) => due.0.clone().as_datetime_floor(),
+        (None, Some(start), Some(d)) => start.0.clone().as_datetime_floor() + d.0,
+        _ => return None,
+    };
+    Some(end.date_naive().succ_opt().unwrap_or(end.date_naive()))
 }
 
 /// How an entry of the upload reaches its calendar.

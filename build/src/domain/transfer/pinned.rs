@@ -54,9 +54,9 @@ async fn a_sloppy_ics_gets_its_required_properties() {
     let app = TestApp::new().await;
     let alice = app.user("alice", "Alice").await;
     let cal = app.calendar("alice", "Privat", "#0a84ff", &["VEVENT", "VTODO"]).await;
-    // no PRODID: caldata parses it, but RustiCal could not read the stored objects back — they were hidden
+    // no PRODID: caldata 0.19 refuses the file (0.18 parsed it, and RustiCal could not read the stored objects back)
     let no_prodid = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:np\r\nDTSTAMP:20261001T080000Z\r\nDTSTART:20261102T080000Z\r\nSUMMARY:Ohne PRODID\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-    assert!(rustical_ical::CalendarObject::from_ics(CalendarObject::from(IcalParser::from_slice(no_prodid.as_bytes()).next().unwrap().unwrap().into_objects().unwrap().remove(0)).get_ics().to_string()).is_err(), "what the old import stored");
+    assert!(IcalParser::from_slice(no_prodid.as_bytes()).next().unwrap().is_err(), "caldata alone refuses it");
     assert_eq!(import_calendar(&app.state, &alice, "alice", &cal, no_prodid.as_bytes()).await.unwrap(), (1, 0));
     let stored = app.state.raw().calendars.get_objects("alice", &cal).await.unwrap();
     assert_eq!(stored.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["np"], "stored and readable");
