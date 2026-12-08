@@ -325,7 +325,7 @@
   {# rules are kept apart per component: the same category name may mean different things on an event and on a task #}
   <div class="scope"><span class="seg" role="group" id="cat-scope"><button type="button" data-scope="event" aria-pressed="true">{{ ctx.t("cat-scope-events") }}</button><button type="button" data-scope="task" aria-pressed="false">{{ ctx.t("cat-scope-tasks") }}</button></span></div>
   <div class="group" id="cat-list"></div>
-  <form class="group sp" id="cat-new"><div class="cell noic"><input type="text" id="cat-new-name" placeholder="{{ ctx.t("cat-new-placeholder") }}" maxlength="80"><button class="btn" type="submit">{{ m::ico("wand") }}<span>{{ ctx.t("cat-rule-new") }}</span></button></div></form>
+  <div class="cat-add"><button class="btn icon-btn" type="button" id="cat-add" title="{{ ctx.t("cat-add") }}" aria-label="{{ ctx.t("cat-add") }}">{{ m::ico("plus") }}</button></div>
   <p class="foot">{{ ctx.t("cat-hint") }}</p>
 </section>
 

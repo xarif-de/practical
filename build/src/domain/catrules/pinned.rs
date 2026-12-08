@@ -41,12 +41,15 @@ async fn stored_per_user_and_scope() {
     let all_u = all(db, "u", "event").await.unwrap();
     assert_eq!(all_u.keys().collect::<Vec<_>>(), ["Sport"], "trimmed");
     assert_eq!(all_u["Sport"].title.as_ref().unwrap().value, "T");
-    // an update replaces, a stored row that no longer parses is skipped
+    // an update replaces (an empty rule keeps the category, no rule: `placeholders`), a stored row that no longer
+    // parses is skipped
     put(db, "u", "event", "Sport", &Rule::default()).await.unwrap();
-    assert!(all(db, "u", "event").await.unwrap()["Sport"].title.is_none());
+    assert!(stored(db, "u", "event").await.unwrap()["Sport"].title.is_none());
+    assert!(all(db, "u", "event").await.unwrap().is_empty());
+    assert_eq!(placeholders(db, "u", "event").await.unwrap(), ["Sport"]);
     sqlx::query("INSERT INTO practical_category_rules (principal, scope, category, rule_json) VALUES ('u', 'event', 'Kaputt', 'not json')").execute(db).await.unwrap();
-    assert_eq!(all(db, "u", "event").await.unwrap().len(), 1);
+    assert_eq!(stored(db, "u", "event").await.unwrap().len(), 1);
     delete(db, "u", "event", " Sport").await.unwrap();
-    assert!(!all(db, "u", "event").await.unwrap().contains_key("Sport"));
-    assert_eq!(all(db, "u", "task").await.unwrap().len(), 1);
+    assert!(!stored(db, "u", "event").await.unwrap().contains_key("Sport"));
+    assert_eq!(stored(db, "u", "task").await.unwrap().len(), 1);
 }

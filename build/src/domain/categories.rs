@@ -59,10 +59,10 @@ pub async fn edit_object(state: &AppState, user: &Principal, key: &str, from: &s
 /// The category rule and the view rules follow the edit.
 pub async fn edit_rules(state: &AppState, user: &Principal, scope: &str, from: &str, edit: &Edit<'_>) -> AppResult<()> {
     let from = from.trim();
-    let rules = catrules::all(&state.db, &user.id, scope).await?;
+    let rules = catrules::stored(&state.db, &user.id, scope).await?; // a placeholder moves too
     if let Some(r) = rules.get(from) {
         if let Edit::Rename(to) = edit
-            && !rules.contains_key(to.trim())
+            && rules.get(to.trim()).is_none_or(|t| t.is_empty())
         {
             catrules::put(&state.db, &user.id, scope, to, r).await?;
         }

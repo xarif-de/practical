@@ -157,7 +157,33 @@ pub fn valid_scope(s: &str) -> bool {
     matches!(s, "event" | "task")
 }
 
+impl Rule {
+    /// sets nothing: what a category made without a rule stores (`placeholder`)
+    pub fn is_empty(&self) -> bool {
+        serde_json::to_value(self).ok() == serde_json::to_value(Rule::default()).ok()
+    }
+}
+
+/// The rules of the user's categories in `scope`; a category kept without a rule (`placeholder`) has none.
 pub async fn all(db: &SqlitePool, principal: &str, scope: &str) -> AppResult<BTreeMap<String, Rule>> {
+    let mut out = stored(db, principal, scope).await?;
+    out.retain(|_, r| !r.is_empty());
+    Ok(out)
+}
+
+/// The categories kept without a rule and without any event or task carrying them yet (settings "Kategorien", +):
+/// a row with an empty rule. A rule saved later replaces it; deleting the category removes it.
+pub async fn placeholders(db: &SqlitePool, principal: &str, scope: &str) -> AppResult<Vec<String>> {
+    Ok(stored(db, principal, scope).await?.into_iter().filter(|(_, r)| r.is_empty()).map(|(n, _)| n).collect())
+}
+
+/// Keeps category `name` without a rule (`placeholders`).
+pub async fn placeholder(db: &SqlitePool, principal: &str, scope: &str, name: &str) -> AppResult<()> {
+    put(db, principal, scope, name, &Rule::default()).await
+}
+
+/// Every stored row, placeholders included.
+pub async fn stored(db: &SqlitePool, principal: &str, scope: &str) -> AppResult<BTreeMap<String, Rule>> {
     let rows = sqlx::query("SELECT category, rule_json FROM practical_category_rules WHERE principal = ? AND scope = ? ORDER BY category").bind(principal).bind(scope).fetch_all(db).await?;
     let mut out = BTreeMap::new();
     for r in rows {

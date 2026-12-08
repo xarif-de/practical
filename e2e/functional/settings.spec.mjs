@@ -413,25 +413,38 @@ test('categories page: a task category\'s rule, Escape and ×, then an event one
   expect(w.errors).toEqual([]);
 });
 
-test('categories page: a new category from the form gets its rule over the page', async ({ page }) => {
+test('categories page: + makes a category without a rule, its rule comes later over the page', async ({ page }) => {
   await reloadAt(page, '#categories');
-  const w = watch(page);
+  const w = watch(page), del = () => api(page, 'POST', '/api/categories/edit', { scope: 'event', name: 'F4Kat', apply: true }).catch(() => {});
   try {
-    await page.locator('#cat-new-name').fill('F4Kat');
-    await page.locator('#cat-new button[type=submit]').click();
+    await page.locator('#cat-add').click();
+    await page.locator('.ask input').fill('F4Kat');
+    await page.keyboard.press('Enter');
+    await expect(catRow(page, 'F4Kat')).toBeFocused(); // the new row, its rule button next
+    await expect(catRow(page, 'F4Kat')).not.toHaveClass(/\bon\b/);
+    await expect(page.locator('#cat-list [data-name="F4Kat"] [data-act="search"]')).toBeDisabled(); // nothing carries it yet
+    // kept over a reload
+    await reloadAt(page, '#categories');
+    await catRow(page, 'F4Kat').click();
     await ruleEd(page).waitFor();
     await expect(page.locator('#ed-sub')).toContainText('F4Kat');
-    await expect(page.locator('#ed-delete')).toBeDisabled();
+    await expect(page.locator('#ed-delete')).toBeDisabled(); // no rule yet
     await addCard(page, 'where');
     await page.locator('#ed-locin').fill('F4 Neu, Dresden');
     await page.locator('#edh').focus();
     await page.locator('#ed-save').click();
     await expect(page.locator('#ed')).toBeHidden();
     await expect(catRow(page, 'F4Kat')).toHaveClass(/\bon\b/);
-    await expect(page.locator('#cat-new-name')).toHaveValue(''); // saved: the form is done
+    // the rule deleted: the category stays, without one
+    await catRow(page, 'F4Kat').click();
+    await ruleEd(page).waitFor();
+    await page.locator('#ed-delete').click();
+    await answer(page, true);
+    await expect(page.locator('#ed')).toBeHidden();
+    await expect(catRow(page, 'F4Kat')).not.toHaveClass(/\bon\b/);
+    expect((await api(page, 'GET', '/api/category-rules?scope=event')).F4Kat).toBeUndefined();
     await expect(page).toHaveURL(/\/settings#categories$/);
-    expect(w.navs).toBe(0);
-  } finally { await unrule(page, 'F4Kat', 'event'); }
+  } finally { await del(); }
   expect(w.errors).toEqual([]);
 });
 

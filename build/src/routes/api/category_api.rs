@@ -19,13 +19,19 @@ pub(super) fn scope_of(q: &ScopeQ) -> &str {
     }
 }
 
-/// Every category of the visible calendars with its count, plus rule-only categories (count 0).
+/// Every category of the visible calendars with its count, plus rule-only and kept categories (`catrules::placeholders`,
+/// count 0).
 pub(super) async fn categories(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, Query(q): Query<ScopeQ>) -> AppResult<Json<Vec<CategoryInfo>>> {
     let rules = crate::domain::catrules::all(&state.db, &user.id, scope_of(&q)).await?;
     let mut out: Vec<CategoryInfo> = events::category_counts(&state, &user, scope_of(&q), vc.tz).await?.into_iter().map(|(name, count)| CategoryInfo { rule: rules.contains_key(&name), name, count }).collect();
     for name in rules.keys() {
         if !out.iter().any(|c| &c.name == name) {
             out.push(CategoryInfo { name: name.clone(), count: 0, rule: true });
+        }
+    }
+    for name in crate::domain::catrules::placeholders(&state.db, &user.id, scope_of(&q)).await? {
+        if !out.iter().any(|c| c.name == name) {
+            out.push(CategoryInfo { name, count: 0, rule: false });
         }
     }
     Ok(Json(out))
@@ -143,8 +149,14 @@ pub(super) async fn category_rule_put(State(state): State<SharedState>, user: Pr
     Ok(Json(rule))
 }
 
+/// Deletes a category's rule; a category nothing carries stays, without a rule (deleting a category is
+/// `/api/categories/edit`).
 pub(super) async fn category_rule_delete(State(state): State<SharedState>, user: Principal, Path(name): Path<String>, Query(q): Query<ScopeQ>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
     crate::domain::catrules::delete(&state.db, &user.id, scope_of(&q), &name).await?;
+    let (keys, skipped) = crate::domain::categories::objects(&state, &user, scope_of(&q), &name).await?;
+    if keys.is_empty() && skipped == 0 && crate::domain::categories::valid_name(&name) {
+        crate::domain::catrules::placeholder(&state.db, &user.id, scope_of(&q), &name).await?;
+    }
     Ok(Json(Created { id: name }))
 }
 
@@ -199,4 +211,21 @@ pub(super) async fn category_edit(State(state): State<SharedState>, user: Princi
         categories::edit_rules(&state, &user, scope, &c.name, &edit).await?;
     }
     Ok(Json(EditCount { count: keys.len() - failed, skipped, failed }))
+}
+
+#[derive(Deserialize)]
+pub(super) struct CategoryNew {
+    scope: String,
+    name: String,
+}
+
+/// A new category without a rule (settings "Kategorien", +): kept as a placeholder until an event or task carries it
+/// or a rule is saved for it; a name that already has a rule keeps it.
+pub(super) async fn category_new(State(state): State<SharedState>, user: Principal, _: csrf::TokenOrBasic, Json(c): Json<CategoryNew>) -> AppResult<Json<Created>> {
+    let scope = if c.scope == "task" { "task" } else { "event" };
+    let name = crate::domain::categories::checked_name(&c.name)?;
+    if !crate::domain::catrules::stored(&state.db, &user.id, scope).await?.contains_key(name) {
+        crate::domain::catrules::placeholder(&state.db, &user.id, scope, name).await?;
+    }
+    Ok(Json(Created { id: name.to_string() }))
 }

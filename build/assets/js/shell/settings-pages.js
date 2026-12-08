@@ -261,7 +261,7 @@
        there, as before. */
     const catPanel = $('#categories');
     if (catPanel) {
-      const t = catPanel.dataset, list = $('#cat-list'), h = practical.esc, newName = $('#cat-new-name'), ico = practical.ico;
+      const t = catPanel.dataset, list = $('#cat-list'), h = practical.esc, ico = practical.ico;
       let scope = 'event', edKind = null, edChain = Promise.resolve(), cur = [];
       const ruleUrl = n => (scope === 'task' ? '/tasks' : '/calendar') + '?rule=' + encodeURIComponent(n) + '&back=' + encodeURIComponent('/settings#categories');
       const edUrl = k => '/editor?kind=' + k;
@@ -310,7 +310,7 @@
       }));
       const openRule = async n => { const k = scope; if (await editor(k) && scope === k) rusticalEd.rule(n); };
       // the editor's host hooks (js/editor/setup.js HOST): a saved or deleted rule redraws the list (badge, counts)
-      window.rusticalHost = { rulesChanged: n => { if (newName.value.trim() === n) newName.value = ''; load(); } };
+      window.rusticalHost = { rulesChanged: () => load() };
       list.addEventListener('click', async e => {
         const b = e.target.closest('[data-act]'), row = b && b.closest('[data-name]'); if (!row || b.disabled) return;
         const name = row.dataset.name, act = b.dataset.act;
@@ -321,7 +321,12 @@
       });
       practical.intentIn(list, 'a', () => edKind === scope ? [] : [edUrl(scope)]);
       $$('#cat-scope button').forEach(b => b.onclick = () => { scope = b.dataset.scope; segPress(b); load(); });
-      $('#cat-new').addEventListener('submit', e => { e.preventDefault(); const n = newName.value.trim(); if (n) openRule(n); });
+      // +: a category by name, kept without a rule (POST /api/categories/new); a name that exists gets the focus instead
+      $('#cat-add').onclick = async () => {
+        const n = await askText(tr('js-cat-new-q'), '', tr('js-cat-new'), tr('js-cat-cancel')); if (!n) return;
+        if (!cur.some(c => c.name === n) && !practical.tell(await practical.send('/api/categories/new', 'POST', { scope, name: n })).ok) return;
+        await load([n, 'rule']);
+      };
       // a rule kept over a lost session (the editor's practical.keep → stash on this path): its editor loads at once and takes
       // the rule back itself (js/editor/wiring.js, unstash)
       const k0 = ['event', 'task'].find(k => practical.stashed('ed-' + k));

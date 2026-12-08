@@ -33,6 +33,7 @@
 /* a category row's buttons (js/shell/settings-pages.js): its hits with their count, rename, its rule (accent: it has
    one), delete */
 #cat-list .cat-acts { gap: 2px; } #cat-list .cat-n { display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; min-width: 52px; justify-content: flex-end; background: none; border: 0; color: var(--fg-2); font-variant-numeric: tabular-nums; } #cat-list .cat-n:hover:not(:disabled) { color: var(--accent); } #cat-list .cat-n:disabled { opacity: .45; }
+#categories .cat-add { display: flex; justify-content: flex-end; margin: 8px 6px 0; } #categories .cat-add .btn { width: 36px; height: 36px; border-radius: 50%; padding: 0; display: inline-grid; place-items: center; } #categories .cat-add .ico { width: 18px; height: 18px; }
 #cat-list .btn.icon-btn.on { color: var(--accent); } #cat-list [data-act="delete"]:hover { color: var(--today); }
 .set .cell .val form.inline { display: inline; }
 .set .cell .val .link { font-size: 14px; padding: 2px 4px; cursor: pointer; list-style: none; } .set .cell .val summary.link::-webkit-details-marker { display: none; }

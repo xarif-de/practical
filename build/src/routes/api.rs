@@ -140,6 +140,7 @@ pub fn router() -> Router<SharedState> {
         .route("/api/colors/batch", post(colors_batch))
         .route("/api/colors/{kind}/{*key}", axum::routing::put(color_put))
         .route("/api/categories/edit", post(category_edit))
+        .route("/api/categories/new", post(category_new))
         .route("/api/category-rules", get(category_rules_get))
         .route("/api/category-rules/{name}", axum::routing::put(category_rule_put).delete(category_rule_delete))
         .route("/api/views", get(views_api::views_get).put(views_api::views_put))
