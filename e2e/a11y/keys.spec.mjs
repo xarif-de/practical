@@ -83,7 +83,10 @@ test('the question: focus on "yes", named by its text, trapped, Escape gives the
   await tabTo(page, 'article.lnk[data-key]', { n: 200 }); // the day ledger is one stop
   await page.keyboard.press('Enter');
   await page.locator('#ed:not([hidden])').waitFor();
-  await page.keyboard.press('Enter'); // the unlock button has the focus: edit mode
+  await page.keyboard.press('Enter'); // the unlock button has the focus: a series asks which one first
+  await page.locator('.ask[role=alertdialog]').waitFor();
+  expect(await page.evaluate(() => document.activeElement.dataset.a)).toBe('one'); // the focus on "only this one"
+  await page.keyboard.press('Enter'); // this occurrence alone: edit mode
   await page.locator('#edform.mode-edit').waitFor();
   await tabTo(page, '#ed-delete');
   await page.keyboard.press('Enter');
@@ -176,6 +179,7 @@ test('reduced motion: the recurrence strip snaps without a glide, its height and
   await page.goto('/calendar?view=day&date=2026-10-14');
   await page.locator('article.lnk[data-key$="/standup@seed"] h3').first().click();
   await page.locator('#ed-lock').click();
+  await page.locator('.ask [data-a="all"]').click(); // the whole series: its repeat card
   const sc = page.locator('#ed-rr .calscroll');
   await sc.waitFor();
   // the harness turns every transition off (lib/test.mjs FREEZE_CSS): the page's own rules are read without it

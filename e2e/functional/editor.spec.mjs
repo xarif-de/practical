@@ -93,12 +93,12 @@ test('weekly series: edit the whole series vs strike one occurrence and add one 
   for (const day of ['2026-11-16', '2026-11-23', '2026-11-30']) expect(await instances(page, day, 'F2 Serie')).toHaveLength(1);
   expect(await instances(page, '2026-12-07', 'F2 Serie')).toHaveLength(0);
   // the whole series: a new title reaches every occurrence
-  await openEdit(page, key, '2026-11-16');
+  await openEdit(page, key, '2026-11-16', { scope: 'all' });
   await fillWhen(page, { title: 'F2 Serie neu' });
   await save(page);
   for (const day of ['2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30']) expect(await instances(page, day, 'F2 Serie neu')).toHaveLength(1);
   // one occurrence: struck on the strip (exception mode), and an extra date
-  await openEdit(page, key, '2026-11-09');
+  await openEdit(page, key, '2026-11-09', { scope: 'all' });
   await page.locator('#ed-rr [data-w="mode"] button[data-v="ex"]').click();
   await page.locator('#ed-rr b[data-d="2026-11-16"]').click();
   await page.locator('#ed-rr b[data-d="2026-11-19"]').click();
@@ -113,6 +113,42 @@ test('weekly series: edit the whole series vs strike one occurrence and add one 
   await page.locator(`article.lnk[data-key="${key}"] h3`).click();
   await expect(page.locator('#ed-rrule-text')).not.toBeEmpty();
   await expect(page.locator('#ed-exdates .row')).toHaveCount(1);
+});
+
+test('series: one occurrence alone — edited and deleted on its own; a series edit keeps what it changed', async ({ page }) => {
+  await page.goto('/calendar?view=day&date=2026-11-09');
+  const key = await createApi(page, { summary: 'F2 Einzel', start: '2026-11-09T08:00:00', end: '2026-11-09T08:30:00', rrule: 'FREQ=WEEKLY;COUNT=4' });
+  // edit: this one alone — its own hint, no rule of its own, its calendar fixed
+  await openEdit(page, key, '2026-11-16', { scope: 'one' });
+  await expect(page.locator('#ed-hint')).toHaveText(await page.evaluate(() => tr('js-ed-occ-hint')));
+  await expect(page.locator('#ed-cal')).toBeDisabled();
+  await fillWhen(page, { title: 'F2 Einzel geändert' });
+  await save(page);
+  expect(await instances(page, '2026-11-16', 'F2 Einzel geändert')).toHaveLength(1);
+  for (const day of ['2026-11-09', '2026-11-23', '2026-11-30']) expect(await instances(page, day, 'F2 Einzel')).toHaveLength(1);
+  // delete: the question names both, this one goes
+  await openEdit(page, key, '2026-11-23', { edit: false });
+  await page.locator('#ed-delete').click();
+  await page.locator('.ask [data-a="one"]').click();
+  await expect(page.locator('#ed')).toBeHidden();
+  expect(await instances(page, '2026-11-23', 'F2 Einzel')).toHaveLength(0);
+  expect(await instances(page, '2026-11-30', 'F2 Einzel')).toHaveLength(1);
+  // the whole series gets a new title: the changed one keeps its own
+  await openEdit(page, key, '2026-11-09', { scope: 'all' });
+  await fillWhen(page, { title: 'F2 Einzel neu' });
+  await save(page);
+  for (const day of ['2026-11-09', '2026-11-30']) expect(await instances(page, day, 'F2 Einzel neu')).toHaveLength(1);
+  expect(await instances(page, '2026-11-16', 'F2 Einzel geändert')).toHaveLength(1);
+  // Cancel on the question changes nothing; the whole series deleted
+  await openEdit(page, key, '2026-11-09', { edit: false });
+  await page.locator('#ed-lock').click();
+  await page.locator('.ask [data-a=""]').click();
+  await expect(page.locator('#edform')).toHaveClass(/mode-view/);
+  await page.locator('#ed-delete').click();
+  await page.locator('.ask [data-a="all"]').click();
+  await expect(page.locator('#ed')).toBeHidden();
+  for (const day of ['2026-11-09', '2026-11-16', '2026-11-30']) expect(await instances(page, day, 'F2 Einzel')).toHaveLength(0);
+  expect(await instances(page, '2026-11-16', 'F2 Einzel geändert')).toHaveLength(0);
 });
 
 test('alarms: add, remove, preset star (restored)', async ({ page }) => {

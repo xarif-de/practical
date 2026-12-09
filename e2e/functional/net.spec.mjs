@@ -128,6 +128,25 @@ test('a session that ended on save (401): to the login and back to the same view
   expect(await instances(page, '2026-11-13', 'F9 Sitzung')).toHaveLength(1);
 });
 
+test('a session that ended while one occurrence of a series was edited: the restored work still saves that occurrence alone', async ({ page, context }) => {
+  await page.goto('/calendar?view=day&date=2026-11-17');
+  const key = await createApi(page, { summary: 'F9 Serie', start: '2026-11-17T10:00:00', end: '2026-11-17T11:00:00', rrule: 'FREQ=DAILY;COUNT=3' });
+  try {
+    await openEdit(page, key, '2026-11-18', { scope: 'one' });
+    await fillWhen(page, { title: 'F9 Serie einzeln' });
+    const restored = await tr(page, 'js-req-restored'); // read before the page leaves (a navigation ends any evaluate)
+    await context.clearCookies(); // the save answers 401: to the login and back, the work restored
+    const toLogin = page.waitForRequest(r => r.isNavigationRequest() && r.url().includes('/login?redirect_uri='));
+    await page.locator('#ed-save').click();
+    await toLogin;
+    await expect(page.locator('.toast')).toContainText(restored); // only the page after the login shows it
+    await expect(page.locator('#ed:not([hidden]) #edh')).toHaveValue('F9 Serie einzeln');
+    await save(page);
+    expect(await instances(page, '2026-11-18', 'F9 Serie einzeln')).toHaveLength(1);
+    for (const day of ['2026-11-17', '2026-11-19']) expect(await instances(page, day, 'F9 Serie')).toHaveLength(1);
+  } finally { await api(page, 'DELETE', `/api/events/${key}`); }
+});
+
 test('a real session loss (login server): navigation and save go to the login page, never into the view; the work comes back', async ({ page, context }) => {
   await page.addInitScript(trackStreams);
   const login = async () => { await page.locator('form.pwform input[name=username]').fill('alice'); await page.locator('form.pwform input[name=password]').fill('devpass'); await page.locator('form.pwform button[type=submit]').click(); };

@@ -33,7 +33,7 @@ impl When {
         }
         NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S").ok().map(When::Local)
     }
-    fn fmt(self) -> String {
+    pub(super) fn fmt(self) -> String {
         match self {
             When::Date(d) => ical::fmt_date(d),
             When::Local(t) => ical::fmt_dt(t),
@@ -59,7 +59,7 @@ impl When {
         }
     }
     /// comparable across forms: a TZID wall clock as UTC (how caldata hands out RECURRENCE-IDs)
-    fn instant(self, tzid: Option<chrono_tz::Tz>) -> When {
+    pub(super) fn instant(self, tzid: Option<chrono_tz::Tz>) -> When {
         match (self, tzid) {
             (When::Local(t), Some(z)) => When::Utc(ical::to_utc(t, z).naive_utc()),
             (w, _) => w,
@@ -67,12 +67,12 @@ impl When {
     }
 }
 
-fn unsupported() -> AppError {
+pub(super) fn unsupported() -> AppError {
     AppError::bad("err-move-unsupported")
 }
 
 /// Head (name and parameters) and value of an unfolded line, split at the first `:` outside quotes.
-fn head_value(l: &str) -> (&str, &str) {
+pub(super) fn head_value(l: &str) -> (&str, &str) {
     let mut quoted = false;
     for (i, c) in l.char_indices() {
         match c {
@@ -84,7 +84,7 @@ fn head_value(l: &str) -> (&str, &str) {
     (l, "")
 }
 
-fn tzid_of(l: &str) -> Option<chrono_tz::Tz> {
+pub(super) fn tzid_of(l: &str) -> Option<chrono_tz::Tz> {
     ical::split_line(l).1.iter().find(|(k, _)| k == "TZID").and_then(|(_, v)| ical::parse_tz(v))
 }
 
@@ -170,10 +170,10 @@ pub(super) fn shift_rrule(value: &str, days: i64, old: NaiveDate, new: NaiveDate
 }
 
 /// Everything of one top-level component, unfolded: its lines including BEGIN/END and nested blocks.
-type Block = Vec<String>;
+pub(super) type Block = Vec<String>;
 
 /// The stored object's components inside VCALENDAR (`Ok`, in order) between the VCALENDAR's own lines (`Err`).
-fn blocks(ics: &str) -> Vec<Result<Block, String>> {
+pub(super) fn blocks(ics: &str) -> Vec<Result<Block, String>> {
     let mut out = vec![];
     let mut cur: Option<Block> = None;
     let mut depth = 0;
@@ -204,7 +204,7 @@ fn blocks(ics: &str) -> Vec<Result<Block, String>> {
 }
 
 /// The top-level property of a VEVENT block named `name` (outside its VALARMs).
-fn top<'a>(b: &'a Block, name: &str) -> Option<&'a String> {
+pub(super) fn top<'a>(b: &'a Block, name: &str) -> Option<&'a String> {
     let mut depth = 0;
     for l in b {
         if l.starts_with("BEGIN:") {
@@ -220,7 +220,7 @@ fn top<'a>(b: &'a Block, name: &str) -> Option<&'a String> {
 
 /// A VEVENT block with its dates moved: `rule` = the series' own dates too (master: RRULE, EXDATE, RDATE; override:
 /// RECURRENCE-ID). Absolute alarm triggers move along; SEQUENCE, DTSTAMP and LAST-MODIFIED are renewed.
-fn shift_block(b: &Block, days: i64, rule: bool, tz: chrono_tz::Tz) -> AppResult<Block> {
+pub(super) fn shift_block(b: &Block, days: i64, rule: bool, tz: chrono_tz::Tz) -> AppResult<Block> {
     let (old, new) = match top(b, "DTSTART").and_then(|l| When::parse(head_value(l).1)) {
         Some(w) => (w.day(tz), w.shift(days, tz).ok_or(AppError::bad("err-date-range"))?.day(tz)),
         None => return Err(unsupported()),
@@ -266,26 +266,33 @@ fn shift_block(b: &Block, days: i64, rule: bool, tz: chrono_tz::Tz) -> AppResult
     Ok(out)
 }
 
-/// A new override of the master's occurrence `rid` (an instant, `When::instant`) `days` away: the master's lines
-/// without rule, RECURRENCE-ID in the form of its DTSTART, DTEND from the master's duration (`dur`).
-fn new_override(master: &Block, rid: When, days: i64, dur: Duration, tz: chrono_tz::Tz) -> AppResult<Block> {
+/// The occurrence `rid` (an instant, `When::instant`) in the form of the master's DTSTART — caldata matches a
+/// RECURRENCE-ID only in that form — and DTSTART's parameters (TZID, VALUE), with which it is written.
+pub(super) fn rid_form(master: &Block, rid: When) -> AppResult<(String, When)> {
     let ds = top(master, "DTSTART").ok_or_else(unsupported)?;
     let (head, value) = head_value(ds);
     let zone = tzid_of(ds);
-    // the occurrence in the master's DTSTART form
     let r = match (When::parse(value).ok_or_else(unsupported)?, rid) {
         (When::Local(_), When::Utc(t)) if zone.is_some() => When::Local(zone.map(|z| z.from_utc_datetime(&t).naive_local()).unwrap_or(t)),
         (When::Local(_), When::Local(t)) if zone.is_none() => When::Local(t),
         (When::Utc(_), When::Utc(t)) => When::Utc(t),
+        (When::Date(_), When::Date(d)) => When::Date(d),
         _ => return Err(unsupported()),
     };
+    Ok((head["DTSTART".len()..].to_string(), r))
+}
+
+/// A new override of the master's occurrence `rid` (an instant, `When::instant`) `days` away: the master's lines
+/// without rule, RECURRENCE-ID in the form of its DTSTART, DTEND from the master's duration (`dur`). A whole-day
+/// occurrence too (caldata ≥ 0.19.1 applies a DATE override; the views' move still takes `move_date`).
+pub(super) fn new_override(master: &Block, rid: When, days: i64, dur: Duration, tz: chrono_tz::Tz) -> AppResult<Block> {
+    let (tail, r) = rid_form(master, rid)?;
     let s = r.shift(days, tz).ok_or(AppError::bad("err-date-range"))?;
     let e = match s {
-        When::Date(_) => return Err(unsupported()), // whole days go through `move_date`
+        When::Date(t) => When::Date(t.checked_add_signed(Duration::days(dur.num_days().max(1))).ok_or(AppError::bad("err-date-range"))?),
         When::Local(t) => When::Local(t.checked_add_signed(dur).ok_or(AppError::bad("err-date-range"))?),
         When::Utc(t) => When::Utc(t.checked_add_signed(dur).ok_or(AppError::bad("err-date-range"))?),
     };
-    let tail = &head["DTSTART".len()..]; // the parameters (TZID, VALUE)
     let has_duration = top(master, "DURATION").is_some();
     let mut out = vec![];
     let mut depth = 0;
@@ -317,10 +324,10 @@ fn new_override(master: &Block, rid: When, days: i64, dur: Duration, tz: chrono_
     Ok(out)
 }
 
-/// A whole-day series' occurrence `from` on `to` instead, through the master's EXDATE/RDATE: caldata (0.17.3, 0.18.0) never
-/// applies a DATE override (its generated RECURRENCE-ID is `CalDate(d, Tz::utc())`, a parsed one `CalDate(d, Tz::Local)`,
-/// compared with the derived `PartialEq`: the override was dropped and the occurrence stayed; test
-/// `all_day_occurrence_moves_by_exdate_and_rdate`). An RDATE occurrence moves its RDATE; a day the rule makes but an
+/// A whole-day series' occurrence `from` on `to` instead, through the master's EXDATE/RDATE (an occurrence without an
+/// override; one with an override — the editor's "only this one" writes it — has that moved). Chosen when caldata 0.17.3/0.18.0
+/// dropped DATE overrides (`CalDate` time zones compared with the derived `PartialEq`); 0.19.1 applies them (test
+/// `whole_day_override_moves`), this way stays because it already worked. An RDATE occurrence moves its RDATE; a day the rule makes but an
 /// EXDATE takes out comes back instead of becoming an RDATE as well (the EXDATE would hide it).
 fn move_date(master: &Block, from: NaiveDate, to: NaiveDate) -> AppResult<Block> {
     let dates = |name: &str| -> (Vec<NaiveDate>, bool) {
@@ -385,12 +392,7 @@ pub fn shift_ics(ics: &str, days: i64, one: Option<(When, Duration)>, tz: chrono
         Some((rid, dur)) => {
             let own = parts.iter().any(|p| p.as_ref().is_ok_and(|b| is_event(b) && rid_of(b) == Some(rid)));
             let at = parts.iter().position(|p| p.as_ref().is_ok_and(|b| is_event(b) && rid_of(b).is_none())).ok_or(AppError::NotFound)?;
-            if let When::Date(d) = rid {
-                // another client's override of a whole-day occurrence: caldata never shows it (`move_date`), moving it
-                // would change nothing on screen, and an EXDATE would hide it from the clients that do show it
-                if own {
-                    return Err(unsupported());
-                }
+            if let (When::Date(d), false) = (rid, own) {
                 let to = d.checked_add_signed(Duration::days(days)).filter(|t| ical::write_date_ok(*t)).ok_or(AppError::bad("err-date-range"))?;
                 let Ok(master) = &mut parts[at] else { return Err(AppError::NotFound) };
                 *master = shift_block(&move_date(master, d, to)?, 0, false, tz)?;
@@ -405,20 +407,20 @@ pub fn shift_ics(ics: &str, days: i64, one: Option<(When, Duration)>, tz: chrono
             }
         }
     }
-    let mut out = String::with_capacity(ics.len() + 256);
-    for p in &parts {
-        match p {
-            Ok(b) => b.iter().for_each(|l| {
-                out.push_str(&ical::fold(l));
-                out.push_str("\r\n");
-            }),
-            Err(l) => {
-                out.push_str(&ical::fold(l));
-                out.push_str("\r\n");
-            }
-        }
+    Ok(render(&parts))
+}
+
+/// The object text of [`blocks`] again, folded.
+pub(super) fn render(parts: &[Result<Block, String>]) -> String {
+    let mut out = String::new();
+    for l in parts.iter().flat_map(|p| match p {
+        Ok(b) => b.iter().collect::<Vec<_>>(),
+        Err(l) => vec![l],
+    }) {
+        out.push_str(&ical::fold(l));
+        out.push_str("\r\n");
     }
-    Ok(out)
+    out
 }
 
 /// Moves a stored event by `days` (module doc): `at` = the local start (user's zone) of the occurrence to move alone;
@@ -440,21 +442,7 @@ pub async fn move_event(state: &AppState, user: &Principal, p: &str, c: &str, id
         return Err(AppError::NotFound);
     };
     let one = match at {
-        Some(at) if ical::has_rules(main) => {
-            // the occurrence that starts at `at` in the user's zone: an override first (moved days away from its
-            // RECURRENCE-ID, the window below would not reach it: the expansion emits an override only beside its
-            // rule instance, `ical::expand_recurrence`), else as the expansion runs the rule around `at`
-            let rid_of = |e: &caldata::IcalEvent| ical::prop(e, "RECURRENCE-ID").and_then(|r| When::parse(&r.value).map(|w| w.instant(r.params.get_param("TZID").and_then(|z| ical::parse_tz(z)))));
-            let rid = match overrides.iter().find(|o| ical::local(&o.dtstart.0, tz).0 == at) {
-                Some(o) => rid_of(o),
-                None => {
-                    let (ws, we) = (ical::to_utc(at, tz) - Duration::days(1), ical::to_utc(at, tz) + Duration::days(1));
-                    ical::expand_recurrence(main, Some(ws), Some(we), overrides).iter().find(|e| ical::local(&e.dtstart.0, tz).0 == at).and_then(rid_of)
-                }
-            }
-            .ok_or(AppError::conflict("err-changed-event"))?;
-            Some((rid, main.get_effective_duration().unwrap_or_default()))
-        }
+        Some(at) if ical::has_rules(main) => Some((occurrence_rid(main, overrides, at, tz).ok_or(AppError::conflict("err-changed-event"))?, main.get_effective_duration().unwrap_or_default())),
         _ => None,
     };
     let ics = shift_ics(&existing.get_ics(), days, one, tz)?;
@@ -620,11 +608,20 @@ mod tests {
     fn whole_day_occurrence_refused_where_it_cannot_move() {
         let base = "BEGIN:VEVENT\nUID:w\nDTSTAMP:20260101T000000Z\nSUMMARY:W\nDTSTART;VALUE=DATE:20261014\nDTEND;VALUE=DATE:20261015\nRRULE:FREQ=WEEKLY;COUNT=3";
         let day = When::Date(NaiveDate::from_ymd_opt(2026, 10, 21).unwrap());
-        // another client's override of that day (caldata shows none); a date-time among the RDATEs
-        let foreign = cal(&format!("{base}\nEND:VEVENT\nBEGIN:VEVENT\nUID:w\nDTSTAMP:20260101T000000Z\nRECURRENCE-ID;VALUE=DATE:20261021\nSUMMARY:W2\nDTSTART;VALUE=DATE:20261022\nDTEND;VALUE=DATE:20261023\nEND:VEVENT"));
+        // a date-time among the RDATEs: the lists cannot be written back as dates
         let mixed = cal(&format!("{base}\nRDATE:20261102T000000Z\nEND:VEVENT"));
-        for ics in [foreign, mixed] {
-            assert!(matches!(shift_ics(&ics, 1, Some((day, Duration::days(1))), BER), Err(AppError::BadRequest(_))), "{ics}");
-        }
+        assert!(matches!(shift_ics(&mixed, 1, Some((day, Duration::days(1))), BER), Err(AppError::BadRequest(_))), "{mixed}");
+    }
+
+    /// a whole-day occurrence with an override (the editor's "only this one", or another client's) moves that override:
+    /// caldata 0.19.1 applies a DATE override (0.17.3/0.18.0 dropped it, `move_date`)
+    #[test]
+    fn whole_day_override_moves() {
+        let ics = cal("BEGIN:VEVENT\nUID:w\nDTSTAMP:20260101T000000Z\nSUMMARY:W\nDTSTART;VALUE=DATE:20261014\nDTEND;VALUE=DATE:20261015\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VEVENT\nBEGIN:VEVENT\nUID:w\nDTSTAMP:20260101T000000Z\nRECURRENCE-ID;VALUE=DATE:20261021\nSUMMARY:W2\nDTSTART;VALUE=DATE:20261022\nDTEND;VALUE=DATE:20261023\nEND:VEVENT");
+        let d = |m: u32, d: u32| NaiveDate::from_ymd_opt(2026, m, d).unwrap().and_hms_opt(0, 0, 0).unwrap();
+        assert_eq!(starts(&ics), vec![d(10, 14), d(10, 22), d(10, 28)]);
+        let out = shift_ics(&ics, 2, Some((When::Date(NaiveDate::from_ymd_opt(2026, 10, 21).unwrap()), Duration::days(1))), BER).unwrap();
+        assert_eq!(starts(&out), vec![d(10, 14), d(10, 24), d(10, 28)]);
+        assert!(!out.contains("EXDATE") && out.matches("RECURRENCE-ID").count() == 1, "{out}");
     }
 }

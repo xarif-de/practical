@@ -15,6 +15,10 @@
   const HOST = () => window.rusticalHost || {};
   let refreshQ = 0; // a refresh() waiting for the next frame (typing, see the form's input listener)
   const flush = () => { if (refreshQ) refresh(); };
+  /* a series opened on one of its occurrences (`occAt`, its local start: the views' data-at): Edit and Delete ask whether
+     that one alone or the whole series; `occOne`: the dialog holds that occurrence alone (EventDetail.occurrence), its
+     save and delete name it (events::occurrence) */
+  let occAt = null, occOne = null;
   let solo = null, soloSigs = {}; // one-card mode (see soloStart); declared early, cards() reads it from the start
   const root = document.getElementById('viewroot') || document.body;
   const today = root.dataset.today || fmt(new Date());

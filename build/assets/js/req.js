@@ -81,12 +81,12 @@
      'conflict' with conflict = { overwrite(flags), reload } → the question "keep mine / load theirs" (Escape: back to the
      editing, the message stays); a 422 question of a write through a share — {code:"confirm-visibility",level}: its
      writer sees the object shortened (level 1–3) or not at all (0) afterwards; {code:"confirm-alarms"}: the share
-     keeps only its owner's reminders — with confirm(flags): asks, and on "yes" its answer (the write again with every
-     flag confirmed so far: confirm_visibility, confirm_alarms), on "no" nothing more; else its message into `error`
+     keeps only its owner's reminders; {code:"confirm-series",lost}: a series save drops that many occurrences changed on their own — with confirm(flags): asks, and on "yes" its answer (the write again with every
+     flag confirmed so far: confirm_visibility, confirm_alarms, confirm_series), on "no" nothing more; else its message into `error`
      (an element) or a toast. Slower than 300 ms: the
      progress line too. box[data-state]: saving | conflict | error, none once done — the editor's own states (closed,
      view, edit, dirty) live in its classes. */
-  const question = body => { let j = null; try { j = JSON.parse(body); } catch (_) {} if (!j) return null; if (j.code === 'confirm-visibility') return { flag: 'confirm_visibility', text: tr(+j.level ? 'js-req-vis-shortened' : 'js-req-vis-gone') }; return j.code === 'confirm-alarms' ? { flag: 'confirm_alarms', text: tr('js-req-alarms') } : null; };
+  const question = body => { let j = null; try { j = JSON.parse(body); } catch (_) {} if (!j) return null; if (j.code === 'confirm-visibility') return { flag: 'confirm_visibility', text: tr(+j.level ? 'js-req-vis-shortened' : 'js-req-vis-gone') }; if (j.code === 'confirm-series') return { flag: 'confirm_series', text: tr('js-req-series-lost', { n: +j.lost || 0 }) }; return j.code === 'confirm-alarms' ? { flag: 'confirm_alarms', text: tr('js-req-alarms') } : null; };
   P.writer = (box, o = {}) => {
     let pending = null, queued = null;
     const set = s => { if (s) box.dataset.state = s; else delete box.dataset.state; if (s === 'saving') box.setAttribute('aria-busy', 'true'); else box.removeAttribute('aria-busy'); };

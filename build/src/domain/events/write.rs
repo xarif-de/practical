@@ -101,9 +101,10 @@ pub async fn create_event_as(state: &AppState, user: &Principal, input: EventInp
     Ok(object_id)
 }
 
-/// Rewrites the master VEVENT from the input plus every stored line the editor does not
-/// model; RECURRENCE-ID overrides written by other clients are carried over untouched
-/// (raw blocks), so "edit the series" never silently drops a moved single occurrence.
+/// Rewrites the master VEVENT from the input plus every stored line the editor does not model. The RECURRENCE-ID
+/// overrides stay tied to the series: one that still shares a value with the old series takes the new one, its own
+/// values stay, an untouched one is kept byte for byte (`merge_overrides`); one whose day the new series no longer has
+/// is dropped only after the writer confirmed it (`ConfirmSeries`). With `input.occurrence`: that occurrence alone.
 pub async fn update_event(state: &AppState, user: &Principal, object_id: &str, input: EventInput, expected_etag: Option<&str>, default_tz: chrono_tz::Tz) -> AppResult<()> {
     let cal = collections::ensure_calendar(state, user, &input.principal, &input.cal_id, Need::Read).await?;
     collections::ensure_writable(state, &cal).await?;
@@ -117,6 +118,9 @@ pub async fn update_event(state: &AppState, user: &Principal, object_id: &str, i
         return Err(AppError::conflict("err-changed-event"));
     }
     confirm_alarms(&cal, !input.alarms.is_empty(), input.confirm_alarms)?;
+    if let Some(at) = input.occurrence {
+        return update_occurrence(state, &cal, object_id, &existing, input, at, tz).await;
+    }
     let CalendarInnerData::Event(main, _) = existing.get_inner().get_inner() else {
         return Err(AppError::NotFound);
     };
@@ -124,10 +128,52 @@ pub async fn update_event(state: &AppState, user: &Principal, object_id: &str, i
     let sequence: i64 = ical::prop(main, "SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0).saturating_add(1);
     let (raw, extra) = split_ics(&existing.get_ics());
     let lines = build_vevent(&uid, sequence, &input, tz, Some(&raw))?;
+    // the occurrences changed on their own follow the series where they still share its values (`merge_overrides`)
+    let old = detail_of(&existing, &cal, object_id, tz, false)?;
+    let (extra, lost) = merge_overrides(&existing, &cal, &old, &input, &lines, tz, extra)?;
+    if lost > 0 && !input.confirm_series {
+        return Err(AppError::ConfirmSeries(lost));
+    }
     let ics = ical::assemble(if input.all_day { None } else { ical::vtimezone(tz.name()) }, "VEVENT", lines, &extra);
     let obj = CalendarObject::import(&ics, None)?;
     confirm_visibility(&cal, &obj, input.confirm_visibility)?;
     // the version the editor showed: through a share checked again in the write's transaction
+    state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
+    Ok(())
+}
+
+/// One occurrence of a series saved on its own (`input.occurrence`, its local start): its override is written from the
+/// input, carrying what the editor does not model of the occurrence as read (`occurrence_object`).
+async fn update_occurrence(state: &AppState, cal: &crate::state::Authorized, object_id: &str, existing: &CalendarObject, mut input: EventInput, at: NaiveDateTime, tz: chrono_tz::Tz) -> AppResult<()> {
+    let (one, rid) = occurrence_object(existing, at, tz)?;
+    let CalendarInnerData::Event(ev, _) = one.get_inner().get_inner() else {
+        return Err(AppError::NotFound);
+    };
+    let sequence: i64 = ical::prop(ev, "SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0).saturating_add(1);
+    (input.rrule, input.exdates, input.rdates) = (None, vec![], vec![]); // an occurrence has no rule of its own
+    let lines = build_vevent(ev.get_uid(), sequence, &input, tz, Some(&split_ics(&one.get_ics()).0))?;
+    let ics = put_override(&existing.get_ics(), rid, lines, (!input.all_day).then_some(tz))?;
+    let obj = CalendarObject::import(&ics, None)?;
+    confirm_visibility(cal, &obj, input.confirm_visibility)?;
+    state.collections().put_object(cal, object_id, obj, true, Some(&existing.get_etag())).await?;
+    Ok(())
+}
+
+/// Deletes the occurrence of a series that starts at `at` (user's zone): an EXDATE, its override removed
+/// (`exclude_ics`). `expected_etag` as in `update_event`.
+pub async fn delete_occurrence(state: &AppState, user: &Principal, p: &str, c: &str, object_id: &str, at: NaiveDateTime, expected_etag: Option<&str>, tz: chrono_tz::Tz) -> AppResult<()> {
+    let cal = collections::ensure_calendar(state, user, p, c, Need::Read).await?;
+    collections::ensure_writable(state, &cal).await?;
+    let existing = state.collections().object(&cal, object_id).await?;
+    cal.ensure_seen_whole(&existing)?;
+    if let Some(e) = expected_etag
+        && !e.is_empty()
+        && e != existing.get_etag()
+    {
+        return Err(AppError::conflict("err-changed-event"));
+    }
+    let (_, rid) = occurrence_object(&existing, at, tz)?;
+    let obj = CalendarObject::import(&exclude_ics(&existing.get_ics(), rid, tz)?, None)?;
     state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
     Ok(())
 }

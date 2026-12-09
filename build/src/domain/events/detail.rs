@@ -45,6 +45,9 @@ pub struct EventDetail {
     pub related: Vec<Related>,
     pub etag: String,
     pub has_overrides: bool,
+    /// read for one occurrence of a series (`?at=`, its local start): that occurrence alone (`occurrence_object`), saved
+    /// with `occurrence` set it becomes or changes its override
+    pub occurrence: Option<NaiveDateTime>,
     pub timezone: String,
     /// its calendar takes no PractiCal writes (`collections::is_read_only`): the editor stays in view mode
     pub read_only: bool,
@@ -52,17 +55,28 @@ pub struct EventDetail {
 
 /// `read_only`: the caller knows it already (`CalInfo::read_only`; the day view reads a detail per entry), else None
 /// and it is looked up (`collections::is_read_only`).
-pub async fn get_event(state: &AppState, user: &Principal, principal: &str, cal_id: &str, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>) -> AppResult<EventDetail> {
+pub async fn get_event(state: &AppState, user: &Principal, principal: &str, cal_id: &str, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>, at: Option<NaiveDateTime>) -> AppResult<EventDetail> {
     let auth = collections::ensure_calendar(state, user, principal, cal_id, Need::Read).await?;
-    event_detail(state, &auth, object_id, tz, read_only).await
+    event_detail(state, &auth, object_id, tz, read_only, at).await
 }
 
 /// [`get_event`] in a calendar already resolved for this user (the day view holds its `CalInfo`s: one
 /// resolution per page, not one per entry). Both the editor and the day view's document show the note formatted, so the
 /// formatted copies are read too (`richtext::stored`, up to three sanitiser runs).
-pub async fn event_detail(state: &AppState, auth: &crate::state::Authorized, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>) -> AppResult<EventDetail> {
-    let (principal, cal_id) = (auth.home(), auth.name());
+pub async fn event_detail(state: &AppState, auth: &crate::state::Authorized, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>, at: Option<NaiveDateTime>) -> AppResult<EventDetail> {
     let obj = state.collections().object(auth, object_id).await?;
+    // through a share also: read access, or less than full visibility (a sharee changes only what it sees whole)
+    let read_only = match read_only { Some(r) => r, None => collections::is_read_only(state, auth.owner(), auth.id()).await? } || !auth.allows(Need::Write) || auth.level(&obj) < crate::state::FULL_LEVEL;
+    let Some(at) = at else { return detail_of(&obj, auth, object_id, tz, read_only) };
+    let (one, _) = occurrence_object(&obj, at, tz)?;
+    let mut d = detail_of(&one, auth, object_id, tz, read_only)?;
+    (d.etag, d.occurrence) = (obj.get_etag(), Some(at)); // the stored object's version: a save checks that one
+    Ok(d)
+}
+
+/// [`event_detail`] of an object in hand (a stored one, or one occurrence on its own: `occurrence_object`).
+pub(super) fn detail_of(obj: &CalendarObject, auth: &crate::state::Authorized, object_id: &str, tz: chrono_tz::Tz, read_only: bool) -> AppResult<EventDetail> {
+    let (principal, cal_id) = (auth.home(), auth.name());
     let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else {
         return Err(AppError::NotFound);
     };
@@ -106,9 +120,9 @@ pub async fn event_detail(state: &AppState, auth: &crate::state::Authorized, obj
         related: related_of(&raw.props),
         etag: obj.get_etag(),
         has_overrides: !overrides.is_empty(),
+        occurrence: None,
         timezone,
-        // through a share also: read access, or less than full visibility (a sharee changes only what it sees whole)
-        read_only: match read_only { Some(r) => r, None => collections::is_read_only(state, auth.owner(), auth.id()).await? } || !auth.allows(Need::Write) || auth.level(&obj) < crate::state::FULL_LEVEL,
+        read_only,
     })
 }
 
@@ -168,6 +182,14 @@ pub struct EventInput {
     /// the writer has confirmed that its reminders are not kept (a share: `confirm_alarms`)
     #[serde(default)]
     pub confirm_alarms: bool,
+    /// the local start of the one occurrence of a series this save is for (`EventDetail::occurrence`); absent: the
+    /// whole event
+    #[serde(default)]
+    pub occurrence: Option<NaiveDateTime>,
+    /// the writer has confirmed that the occurrences changed on their own whose day the series no longer has are lost
+    /// (`ConfirmSeries`)
+    #[serde(default)]
+    pub confirm_series: bool,
 }
 
 /// RELATED-TO: a link to another event or task by UID; `target` is resolved for the editor

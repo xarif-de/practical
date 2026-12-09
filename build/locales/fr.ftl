@@ -387,6 +387,7 @@ err-end-before-start = La fin précède le début.
 err-due-before-start = L'échéance précède le début.
 err-changed-contact = Le contact a été modifié ailleurs – rechargez la page.
 err-changed-event = L'événement a été modifié ailleurs – rechargez la page.
+err-occurrence-move = Une occurrence seule reste dans l’agenda de sa série.
 err-changed-task = La tâche a été modifiée ailleurs – rechargez la page.
 err-undo-nothing = L'annulation n'a rien changé.
 err-attach-base64 = La pièce jointe n'est pas encodée en base64.
@@ -1120,6 +1121,10 @@ js-req-vis-gone = Ensuite, vous ne verrez plus ceci du tout (le partage ne montr
 js-req-vis-save = Enregistrer quand même
 js-req-vis-back = Revenir à la modification
 js-req-alarms = Vos rappels ne sont pas enregistrés dans ce calendrier partagé : il ne garde que ceux de son propriétaire. Enregistrer quand même ?
+js-req-series-lost = { $n ->
+    [one] Avec la nouvelle répétition, %n événement modifié seul disparaît. Enregistrer quand même ?
+   *[other] Avec la nouvelle répétition, %n événements modifiés seuls disparaissent. Enregistrer quand même ?
+}
 js-req-restored = Vos modifications non enregistrées d’avant la connexion sont de retour – vérifiez-les et enregistrez-les.
 js-req-copy = La copie dans le presse-papiers n’a pas fonctionné.
 js-week = Semaine %w %y
@@ -1134,6 +1139,11 @@ js-ed-suggNone = Aucune suggestion
 js-ed-saved = enregistré
 js-ed-err = Erreur
 js-ed-del = Supprimer cet événement ?
+js-ed-del-one = Supprimer cet événement ? Les autres événements de la série restent.
+js-ed-series-edit = « %t » est un événement récurrent. Que voulez-vous modifier ?
+js-ed-series-del = « %t » est un événement récurrent. Que voulez-vous supprimer ?
+js-ed-series-ask = Événement récurrent — pour modifier ou supprimer, vous choisissez : cet événement seul ou toute la série.
+js-ed-occ-hint = Une occurrence d’une série — les modifications ne concernent que cet événement.
 js-ed-delRule = Supprimer cette règle ? Les événements conservent leurs valeurs.
 js-ed-series = Événement récurrent : toute la série est modifiée.
 js-ed-newEv = Nouvel événement

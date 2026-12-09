@@ -14,6 +14,10 @@ a11y('editor: view, edit, new, the delete question, the colour popover', async (
   await page.locator('#ed:not([hidden])').waitFor();
   await check('ed-view');
   await page.locator('#ed-lock').click();
+  // a series: which one Edit means (this occurrence or the whole series)
+  await page.locator('.ask').waitFor();
+  await check('ed-scope-ask');
+  await page.locator('.ask [data-a="all"]').click();
   await page.locator('#edform.mode-edit').waitFor();
   await check('ed-edit');
   await page.locator('#ed-color-btn').click();

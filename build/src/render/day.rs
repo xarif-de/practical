@@ -159,7 +159,9 @@ pub fn day_view(view_date: NaiveDate, today: NaiveDate, instances: &[Instance], 
     for i in &evs {
         let m = sl.iter().find(|x| std::ptr::eq(x.ev, *i)).map(|x| format!(" data-m=\"{} {} {} {}\" style=\"--c:{}\"", timeline::num(x.s), timeline::num(x.e), x.col, u8::from(i.cancelled), E(&i.color))).unwrap_or_default();
         let time = if i.all_day { l.t("v-all-day").to_string() } else if i.end > i.start { format!("{}–{}", i.time_label(), i.end_label()) } else { i.time_label() };
-        let _ = write!(doc, "<article class=\"lnk\" data-key=\"{}\" data-date=\"{}\"{m}><time>{time}</time><div><h3>{}</h3>{}{}</div></article>",
+        // a series occurrence's start time: the editor opened on it asks whether this one alone or the series changes
+        let at = if i.recurring { format!(" data-at=\"{}\"", i.start.format("%H:%M:%S")) } else { String::new() };
+        let _ = write!(doc, "<article class=\"lnk\" data-key=\"{}\" data-date=\"{}\"{at}{m}><time>{time}</time><div><h3>{}</h3>{}{}</div></article>",
             e(&i.key()), i.start_date(), e(&i.summary),
             day_note(i, details.get(&i.key()), &mut notes_left),
             day_facts(i, details.get(&i.key()), l));

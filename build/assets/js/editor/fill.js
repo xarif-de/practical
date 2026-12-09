@@ -1,13 +1,13 @@
 // js/editor/fill.js — part of the editor IIFE (src/bundle.rs; shares its scope): filling the form, openEditor
   // `asNew`: `d` is a template (`tplUse`) — its attributes fill a new event
   function fill(d, date, asNew) {
-    const old = d && !asNew; current = old ? d : null; openDate = date; touched = false; form.reset(); clsSet(''); $('#ed-error').textContent = '';
+    const old = d && !asNew; current = old ? d : null; openDate = date; occOne = old && d.occurrence || null; touched = false; form.reset(); clsSet(''); $('#ed-error').textContent = '';
     $$('.card[data-added]', form).forEach(x => x.removeAttribute('data-added')); catsInit([]); $$('.rows .row', form).forEach(x => x.remove());
     // the read-only calendars as the view shown now knows them (its toolbar's data-ro, routes::calendar read_only_cals; a
     // share's access change reloads it): no page reload needed. The server checks every write anyway.
     const roList = $('.toolbar[data-ro]'); if (roList) { const ro = new Set(roList.dataset.ro.split(',')); [...f.calendar.options].forEach(o => { o.disabled = ro.has(o.value); }); }
     f.key.value = old ? `${d.principal}/${d.cal_id}/${d.object_id}` : ''; f.etag.value = old ? d.etag : '';
-    form.classList.toggle('new', !old); form.classList.toggle('ro', !!(old && d.read_only)); f.summary.placeholder = D.tTitle; if (!d) ntSet('', null);
+    form.classList.toggle('new', !old); form.classList.toggle('ro', !!(old && d.read_only)); form.classList.toggle('occ', !!occOne); /* one occurrence: no rule of its own, its series' calendar (rulesApply) */ f.summary.placeholder = D.tTitle; if (!d) ntSet('', null);
     if (d && TASK) {
       f.summary.value = d.summary; f.location.value = d.location; ntSet(d.description, d.description_rich, d.description_touched); catsInit(d.categories);
       f.calendar.value = `${d.principal}/${d.cal_id}`;
@@ -22,7 +22,7 @@
       alarmsInit(d.alarms); peopleInit(d.organizer, d.attendees);
       rrInit(d.rrule, d.rrule_until, d.exdates, d.rdates);
       f.status.value = d.status; f.transp.value = d.transp; clsSet(d.class); if (d.priority != null) setSel(f.priority, d.priority); stRender(); linksInit(d.links, d.related); setColor(d.color); if (d.geo) { f.lat.value = d.geo[0]; f.lon.value = d.geo[1]; }
-      $('#ed-hint').textContent = d.rrule ? D.tSeries : '';
+      $('#ed-hint').textContent = occOne ? tr('js-ed-occ-hint') : d.rrule ? (occAt && !d.read_only ? tr('js-ed-series-ask') : D.tSeries) : '';
     } else if (TASK) {
       f.status.value = 'NEEDS-ACTION'; f.percent.value = 0; pctOut(); setColor('');
       if (state.cals) { const first = state.cals.split(',')[0]; if ([...f.calendar.options].some(o => o.value === first)) f.calendar.value = first; }
@@ -38,17 +38,18 @@
   }
   // `quiet`: a new form that is always on screen (the tasks page) must not take the focus when it appears
   // `only`: open a single card of an existing entry (a table cell that cannot be edited in place)
-  async function openEditor(key, date, quiet, only) {
+  // `at`: the occurrence of a series it was opened on (Edit/Delete ask then); `one`: open that occurrence alone
+  async function openEditor(key, date, quiet, only, at, one) {
     // a new event needs a calendar it may write into: with none (all read-only, or none at all) every create path
     // (the + button, a day's +, …) ends in this dialog instead of a form that cannot be saved (events::create_event)
     if (!key && !TASK && ![...f.calendar.options].some(o => !o.disabled)) {
       if (await askChoice(tr(f.calendar.options.length ? 'js-nocal-ro' : 'js-nocal-none'), [['go', tr('js-nocal-go')]], tr('js-close')) === 'go') location.href = '/settings#collections'; // the user picks there: create, import or sync a calendar
       return;
     }
-    soloEnd();
+    soloEnd(); occAt = key && !TASK && at || null;
     if (key) {
-      const pre = await practical.prefetched(API + '/' + key); let d = null; try { d = pre && JSON.parse(pre); } catch (_) {} // the calendar's intent (calendar.js)
-      if (!d) { const r = await practical.req(API + '/' + key); if (!r.ok) { practical.tell(r); return; } d = r.data; }
+      const pre = one ? null : await practical.prefetched(API + '/' + key); let d = null; try { d = pre && JSON.parse(pre); } catch (_) {} // the calendar's intent (calendar.js)
+      if (!d) { const r = await practical.req(API + '/' + key + (one ? '?at=' + encodeURIComponent(one) : '')); if (!r.ok) { practical.tell(r); return; } d = r.data; }
       fill(d);
     } else fill(null, date);
     if (key && only) soloStart(only);

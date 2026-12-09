@@ -15,7 +15,17 @@
     if (b.dataset.act) { const row = b.closest('.row'); const v = row ? (w(row, 'email') || w(row, 'uri')).value : f.location.value, open_ = u => window.open(u, '_blank', 'noopener'), g = geoOf(); if (b.dataset.act === 'osm') open_(g ? `https://www.openstreetmap.org/?mlat=${g[0]}&mlon=${g[1]}#map=17/${g[0]}/${g[1]}` : 'https://www.openstreetmap.org/search?query=' + encodeURIComponent(v)); else if (b.dataset.act === 'gmaps') open_('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(g ? g.join(',') : v)); else if (b.dataset.act === 'mailto') location.href = 'mailto:' + v; else if (b.dataset.act === 'open') open_(/^[a-z]+:/i.test(v) ? v : 'https://' + v); else practical.copy(v).then(ok => { if (!ok) return; b.title = D.tCopied; b.style.color = 'var(--accent)'; setTimeout(() => b.style.color = '', 800); }); }
   });
   form.addEventListener('click', e => { const x = e.target.closest('.chip b'); if (x && form.contains(x)) { x.closest('.chip').remove(); refresh(); } });
-  $('#ed-lock').onclick = () => { mode('edit'); f.summary.focus(); };
+  /* a series opened on one occurrence: which one Edit or Delete means (`kind` edit | del) — 'one', 'all', or null
+     (cancelled); 'plain' when there is nothing to ask (no series, or the dialog holds one occurrence already) */
+  async function askScope(kind) {
+    if (!occAt || occOne || ruleMode || TASK || !current || !(current.rrule || (current.rdates || []).length)) return 'plain';
+    return askChoice(tr(kind === 'edit' ? 'js-ed-series-edit' : 'js-ed-series-del', { t: f.summary.value.trim() || f.summary.placeholder }), [['one', tr('js-cal-move-one')], ['all', tr('js-cal-move-all')]], tr('js-cal-move-no'));
+  }
+  $('#ed-lock').onclick = async () => {
+    const s = await askScope('edit'); if (!s) return;
+    if (s === 'one') { const r = await practical.req(API + '/' + f.key.value + '?at=' + encodeURIComponent(occAt)); if (!r.ok) { practical.tell(r); if (r.kind === 'conflict') load(false); return; } fill(r.data, openDate); }
+    if (s === 'all') $('#ed-hint').textContent = D.tSeries;
+    mode('edit'); f.summary.focus(); };
   /* the day line, drawn like a metro map: each timed event of the day is a line in its calendar's colour from its start
      to its end station (.ln); events at the same time take their own track (greedy, at most 5); the titles (.blk, in
      the event's colour) stand at their start station, pushed down so none covers another. The whole day, 0-24 h at
@@ -79,7 +89,7 @@
   /* the save request of the dialog as it is now (also the conflict's "overwrite", with the ETag it fetched; extra:
      confirm_visibility once the writer asked) */
   async function put(extra) {
-    const body = { ...(TASK ? taskBody() : eventBody()), ...extra }, key = f.key.value;
+    const body = { ...(TASK ? taskBody() : { ...eventBody(), occurrence: occOne }), ...extra }, key = f.key.value;
     const r = await practical.req(key ? API + '/' + key : API, { method: key ? 'PUT' : 'POST', json: body });
     if (!r.ok) return r;
     const res = r.data || {}, saved = key || (res.id && body.principal && body.cal_id ? `${body.principal}/${body.cal_id}/${res.id}` : null);
@@ -92,8 +102,11 @@
     flush();
     W.run(ruleMode ? ruleSave : put);
   });
-  $('#ed-delete').onclick = async () => { if (W.busy) return; if (ruleMode) { if (await askDelete(T.delRule)) W.run(ruleDelete); return; } if (!await askDelete(TASK ? T.delTask : T.del)) return;
-    W.run(async () => { const r = await practical.req(API + '/' + f.key.value, { method: 'DELETE' }); if (r.ok) { close(); load(false); } return r; }); };
+  $('#ed-delete').onclick = async () => { if (W.busy) return; if (ruleMode) { if (await askDelete(T.delRule)) W.run(ruleDelete); return; }
+    const s = await askScope('del'); if (!s) return; // a series' question is its confirmation too
+    if (s === 'plain' && !await askDelete(TASK ? T.delTask : occOne ? tr('js-ed-del-one') : T.del)) return;
+    const at = occOne || (s === 'one' ? occAt : null), q = at ? `?at=${encodeURIComponent(at)}&etag=${encodeURIComponent(f.etag.value)}` : '';
+    W.run(async () => { const r = await practical.req(API + '/' + f.key.value + q, { method: 'DELETE' }); if (r.ok) { close(); load(false); } return r; }); };
   /* a session that ended while the dialog held unsaved work (practical.authLost): after the login the page comes back here, and so does
      the work — an event or task, or a rule (as it would be saved, with the event it was opened from and its way back). The page is told
      what the dialog holds (rusticalHost.restored), so its own layout keeps it open (the tasks page closes a dialog it did not open). */

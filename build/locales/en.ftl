@@ -387,6 +387,7 @@ err-end-before-start = end before start
 err-due-before-start = due before start
 err-changed-contact = the contact was changed elsewhere; reload
 err-changed-event = the event was changed elsewhere; reload
+err-occurrence-move = A single occurrence stays in its series’ calendar.
 err-changed-task = the task was changed elsewhere; reload
 err-undo-nothing = the undo changed nothing
 err-attach-base64 = attachment is not base64
@@ -1118,6 +1119,10 @@ js-req-vis-gone = Afterwards you will not see this at all (the share does not sh
 js-req-vis-save = Save anyway
 js-req-vis-back = Back to editing
 js-req-alarms = Your reminders are not saved in this shared calendar: it keeps only its owner's. Save anyway?
+js-req-series-lost = { $n ->
+    [one] With the new pattern, %n event changed on its own is lost. Save anyway?
+   *[other] With the new pattern, %n events changed on their own are lost. Save anyway?
+}
 js-req-restored = Your unsaved changes from before the login are back – please check and save them.
 js-req-copy = Copying to the clipboard did not work.
 js-week = Week %w %y
@@ -1132,6 +1137,11 @@ js-ed-suggNone = No suggestions
 js-ed-saved = saved
 js-ed-err = Error
 js-ed-del = Delete this event?
+js-ed-del-one = Delete this event? The other events of the series stay.
+js-ed-series-edit = “%t” is a recurring event. What do you want to edit?
+js-ed-series-del = “%t” is a recurring event. What do you want to delete?
+js-ed-series-ask = Recurring event — when editing or deleting you choose: only this event or the whole series.
+js-ed-occ-hint = One occurrence of a series — changes apply to this event only.
 js-ed-delRule = Delete this rule? Events keep their values.
 js-ed-series = This is a recurring event; the whole series is changed.
 js-ed-newEv = New event

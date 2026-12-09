@@ -204,6 +204,7 @@
   ],
   "location": "Kulturpalast, Schloßstraße 2, 01067 Dresden",
   "object_id": "demo",
+  "occurrence": null,
   "organizer": {
     "cutype": "",
     "email": "thomas@example.org",

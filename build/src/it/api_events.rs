@@ -380,3 +380,67 @@ async fn category_search_rename_delete() {
     assert_eq!(find(&c.get_json("/api/categories?scope=event").await.ok().json()), None);
     assert_eq!(c.json(Method::POST, "/api/categories/new", json!({ "scope": "event", "name": "a,b" })).await.status, StatusCode::BAD_REQUEST);
 }
+
+/// One occurrence of a series on its own (`?at=` / `occurrence`): read, changed, deleted; then the whole series
+/// changed: each changed occurrence keeps what it changed itself and takes the rest from the series; a pattern change
+/// that leaves one without its day asks first.
+#[tokio::test]
+async fn series_occurrence_alone_and_series_follow() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let series = json!({
+        "principal": "alice", "cal_id": s.privat, "summary": "Yoga", "location": "Halle",
+        "start": "2026-10-05T18:00:00", "end": "2026-10-05T19:00:00", "rrule": "FREQ=WEEKLY;COUNT=5", "alarms": [{ "minutes": 15 }]
+    });
+    let id = c.json(Method::POST, "/api/events", series.clone()).await.ok().json()["id"].as_str().unwrap().to_string();
+    let path = format!("/api/events/alice/{}/{id}", s.privat);
+    let one = |at: &str| format!("{path}?at={at}");
+    // read one occurrence: itself, no rule, the stored object's version
+    let etag0 = c.get_json(&path).await.ok().json()["etag"].clone();
+    let d = c.get_json(&one("2026-10-12T18:00:00")).await.ok().json();
+    assert_eq!((d["summary"].as_str(), d["start"].as_str(), d["rrule"].is_null(), d["occurrence"].as_str()), (Some("Yoga"), Some("2026-10-12T18:00:00"), true, Some("2026-10-12T18:00:00")));
+    assert_eq!(d["etag"], etag0);
+    assert_eq!(c.get_json(&one("2026-10-13T18:00:00")).await.status, StatusCode::CONFLICT, "no occurrence starts then");
+    // change it alone: another title; another one an hour later
+    let mut o = d.clone();
+    o["summary"] = json!("Yoga extra");
+    c.json(Method::PUT, &path, o).await.ok();
+    let mut o = c.get_json(&one("2026-10-19T18:00:00")).await.ok().json();
+    (o["start"], o["end"]) = (json!("2026-10-19T20:00:00"), json!("2026-10-19T21:00:00"));
+    c.json(Method::PUT, &path, o.clone()).await.ok();
+    // another calendar for one occurrence alone: refused
+    o["cal_id"] = json!(s.arbeit);
+    o["etag"] = c.get_json(&path).await.json()["etag"].clone();
+    assert_eq!(c.json(Method::PUT, &path, o).await.status, StatusCode::BAD_REQUEST);
+    // delete one alone (the version shown: a stale one is a conflict)
+    let etag = c.get_json(&path).await.json()["etag"].as_str().unwrap().replace('"', "%22");
+    assert_eq!(c.delete(&format!("{}&etag={}", one("2026-10-26T18:00:00"), etag0.as_str().unwrap().replace('"', "%22"))).await.status, StatusCode::CONFLICT);
+    c.delete(&format!("{}&etag={etag}", one("2026-10-26T18:00:00"))).await.ok();
+    assert_eq!(occurrences(&mut c, &id).await, ["2026-10-05T18:00:00 Yoga", "2026-10-12T18:00:00 Yoga extra", "2026-10-19T20:00:00 Yoga", "2026-11-02T18:00:00 Yoga"]);
+    assert_eq!(c.get_json(&one("2026-10-12T18:00:00")).await.ok().json()["location"], "Halle");
+
+    // the series: other title and place, half an hour later — the occurrences keep only what they changed
+    let d = c.get_json(&path).await.ok().json();
+    assert_eq!(d["exdates"], json!(["2026-10-26T18:00:00"]));
+    let mut upd = series.clone();
+    (upd["summary"], upd["location"], upd["start"], upd["end"]) = (json!("Pilates"), json!("Studio"), json!("2026-10-05T18:30:00"), json!("2026-10-05T19:30:00"));
+    (upd["exdates"], upd["etag"]) = (json!(["2026-10-26T18:30:00"]), d["etag"].clone());
+    c.json(Method::PUT, &path, upd.clone()).await.ok();
+    assert_eq!(occurrences(&mut c, &id).await, ["2026-10-05T18:30:00 Pilates", "2026-10-12T18:30:00 Yoga extra", "2026-10-19T20:00:00 Pilates", "2026-11-02T18:30:00 Pilates"]);
+    let extra = c.get_json(&one("2026-10-12T18:30:00")).await.ok().json();
+    assert_eq!((extra["location"].as_str(), extra["alarms"][0]["minutes"].as_i64()), (Some("Studio"), Some(15)));
+    // a pattern without the 12th (every second week from the 5th): asked first, then that occurrence is gone
+    upd["rrule"] = json!("FREQ=WEEKLY;INTERVAL=2;COUNT=3");
+    upd["etag"] = c.get_json(&path).await.json()["etag"].clone();
+    let r = c.json(Method::PUT, &path, upd.clone()).await;
+    assert_eq!((r.status, r.json()), (StatusCode::UNPROCESSABLE_ENTITY, json!({ "code": "confirm-series", "lost": 1 })));
+    upd["confirm_series"] = json!(true);
+    c.json(Method::PUT, &path, upd).await.ok();
+    assert_eq!(occurrences(&mut c, &id).await, ["2026-10-05T18:30:00 Pilates", "2026-10-19T20:00:00 Pilates", "2026-11-02T18:30:00 Pilates"]);
+}
+
+/// Start and title of each occurrence of `id` in October 2026 (and early November).
+async fn occurrences(c: &mut crate::testkit::Client, id: &str) -> Vec<String> {
+    let w = c.get_json("/api/events?start=2026-10-01&end=2026-11-10").await.ok().json();
+    w.as_array().unwrap().iter().filter(|i| i["object_id"] == id).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect()
+}

@@ -226,7 +226,23 @@ The card has a preview calendar that marks every occurrence. You can click in it
 - **Pattern**: a click on a day switches its weekday (or its day of the month) on or off.
 - **Exceptions**: a click on an occurrence skips that date. A click on a free day adds it as an extra date.
 
-A change applies to the whole series.
+A change in this card applies to the whole series.
+
+#### One event of a series
+
+When you open an event of a series from a view and choose Edit or Delete, PractiCal asks whether you mean **only this
+event** or the **whole series**, as Outlook does:
+
+- **Only this event**: you change one date of the series, for example its time, title or place. It stays part of the
+  series, and the other dates stay as they are. It has no Repeat card of its own and stays in the series' calendar.
+  Deleting it removes only this date.
+- **Whole series**: the change applies to every date. A date that you changed on its own keeps what you changed, and
+  takes everything else from the series. For example, the series moves from 10:00 to 11:00: a date with a changed
+  title moves to 11:00 as well, a date that you moved to 14:00 stays at 14:00.
+
+If a new pattern no longer has a date that you changed on its own, for example a weekly series that becomes every
+second week, that change is lost. PractiCal says how many dates this affects and asks before it saves. You can undo
+the save in the history.
 
 ### Reminders
 

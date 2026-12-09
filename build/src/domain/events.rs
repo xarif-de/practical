@@ -36,12 +36,14 @@ mod detail;
 mod props;
 mod alarms;
 mod ics;
+mod occurrence;
 mod shift;
 mod write;
 pub use detail::*;
 pub use props::*;
 pub use alarms::*;
 pub use ics::*;
+pub use occurrence::*;
 pub use shift::*;
 pub use write::*;
 

@@ -387,6 +387,7 @@ err-end-before-start = El final es anterior al inicio.
 err-due-before-start = El vencimiento es anterior al inicio.
 err-changed-contact = El contacto se cambió en otro lugar: vuelve a cargar.
 err-changed-event = El evento se cambió en otro lugar: vuelve a cargar.
+err-occurrence-move = Una sola repetición se queda en el calendario de su serie.
 err-changed-task = La tarea se cambió en otro lugar: vuelve a cargar.
 err-undo-nothing = Deshacer no ha cambiado nada.
 err-attach-base64 = El adjunto no está codificado en base64.
@@ -1120,6 +1121,10 @@ js-req-vis-gone = Después ya no verás esto (la compartición no muestra este n
 js-req-vis-save = Guardar de todos modos
 js-req-vis-back = Volver a editar
 js-req-alarms = Tus recordatorios no se guardan en este calendario compartido: solo guarda los de su propietario. ¿Guardar de todos modos?
+js-req-series-lost = { $n ->
+    [one] Con la nueva repetición se pierde %n evento cambiado por separado. ¿Guardar de todos modos?
+   *[other] Con la nueva repetición se pierden %n eventos cambiados por separado. ¿Guardar de todos modos?
+}
 js-req-restored = Tus cambios sin guardar de antes de iniciar sesión han vuelto: revísalos y guárdalos.
 js-req-copy = No se pudo copiar al portapapeles.
 js-week = Semana %w %y
@@ -1134,6 +1139,11 @@ js-ed-suggNone = Sin sugerencias
 js-ed-saved = guardado
 js-ed-err = Error
 js-ed-del = ¿Eliminar este evento?
+js-ed-del-one = ¿Eliminar este evento? Los demás eventos de la serie se quedan.
+js-ed-series-edit = «%t» es un evento periódico. ¿Qué quieres editar?
+js-ed-series-del = «%t» es un evento periódico. ¿Qué quieres eliminar?
+js-ed-series-ask = Evento periódico: al editar o eliminar eliges solo este evento o toda la serie.
+js-ed-occ-hint = Una repetición de una serie: los cambios solo afectan a este evento.
 js-ed-delRule = ¿Eliminar esta regla? Los eventos conservan sus valores.
 js-ed-series = Es un evento periódico; se modifica toda la serie.
 js-ed-newEv = Nuevo evento

@@ -41,6 +41,11 @@ pub enum AppError {
     /// again with `confirm_alarms`
     #[error("confirm that the reminders are not kept")]
     ConfirmAlarms,
+    /// A series save after which this many occurrences changed on their own have no day left in the series (its
+    /// pattern changed): 422 with `{"code":"confirm-series","lost":n}`, asked like [`Self::ConfirmVisibility`] and sent
+    /// again with `confirm_series`
+    #[error("confirm that {0} changed occurrences are lost")]
+    ConfirmSeries(usize),
 }
 
 /// A message for a user: a Fluent key and its arguments. PractiCal's own errors (BadRequest, Conflict) carry
@@ -96,7 +101,7 @@ impl AppError {
         let key = match self {
             Self::BadRequest(m) | Self::Conflict(m) | Self::Rejected(_, m) => return Some(m.clone()),
             // a question, not a message: its JSON body must reach the editor unchanged (`ctx::localize_errors`)
-            Self::ConfirmVisibility(_) | Self::ConfirmAlarms => return None,
+            Self::ConfirmVisibility(_) | Self::ConfirmAlarms | Self::ConfirmSeries(_) => return None,
             Self::NotFound | Self::Store(rustical_store::Error::NotFound) => "flash-not-found",
             Self::Forbidden | Self::Store(rustical_store::Error::ReadOnly) => "flash-forbidden",
             Self::Store(rustical_store::Error::AlreadyExists) => "flash-exists",
@@ -139,6 +144,9 @@ impl IntoResponse for AppError {
         }
         if let Self::ConfirmAlarms = self {
             return (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(serde_json::json!({ "code": "confirm-alarms" }))).into_response();
+        }
+        if let Self::ConfirmSeries(lost) = self {
+            return (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(serde_json::json!({ "code": "confirm-series", "lost": lost }))).into_response();
         }
         let status = match &self {
             Self::NotFound | Self::Store(rustical_store::Error::NotFound) => StatusCode::NOT_FOUND,

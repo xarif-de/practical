@@ -54,14 +54,16 @@ export async function createApi(page, input) {
   return `${principal}/${cal_id}/${r.id}`;
 }
 
-/** Opens `key` on `date` from the day view's document and unlocks it. */
-export async function openEdit(page, key, date, { edit = true } = {}) {
+/** Opens `key` on `date` from the day view's document and unlocks it; a series asks first which one: `scope`
+ *  'one' (this occurrence alone) or 'all' (the whole series). */
+export async function openEdit(page, key, date, { edit = true, scope = null } = {}) {
   await page.goto(`/calendar?view=day&date=${date}`);
   await page.locator(`article.lnk[data-key="${key}"][data-date="${date}"] h3`).click();
   await page.locator('#ed:not([hidden])').waitFor();
   await settle(page);
   if (edit) {
     await page.locator('#ed-lock').click();
+    if (scope) await page.locator(`.ask [data-a="${scope}"]`).click();
     await expect(page.locator('#edform')).toHaveClass(/mode-edit/);
   }
 }

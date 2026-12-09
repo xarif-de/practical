@@ -387,6 +387,7 @@ err-end-before-start = Das Ende liegt vor dem Beginn.
 err-due-before-start = Die Fälligkeit liegt vor dem Beginn.
 err-changed-contact = Der Kontakt wurde anderswo geändert – bitte neu laden.
 err-changed-event = Der Termin wurde anderswo geändert – bitte neu laden.
+err-occurrence-move = Ein einzelner Termin einer Serie bleibt im Kalender seiner Serie.
 err-changed-task = Die Aufgabe wurde anderswo geändert – bitte neu laden.
 err-undo-nothing = Das Rückgängigmachen hat nichts geändert.
 err-attach-base64 = Der Anhang ist nicht Base64-kodiert.
@@ -1115,6 +1116,10 @@ js-req-vis-gone = Danach siehst du das gar nicht mehr (die Freigabe zeigt diese 
 js-req-vis-save = Trotzdem speichern
 js-req-vis-back = Zurück zum Bearbeiten
 js-req-alarms = In diesem geteilten Kalender werden deine Erinnerungen nicht gespeichert: Es bleiben nur die seines Besitzers. Trotzdem speichern?
+js-req-series-lost = { $n ->
+    [one] Mit dem neuen Wiederholungsmuster fällt %n einzeln geänderter Termin weg. Trotzdem speichern?
+   *[other] Mit dem neuen Wiederholungsmuster fallen %n einzeln geänderte Termine weg. Trotzdem speichern?
+}
 js-req-restored = Deine ungespeicherten Änderungen von vor der Anmeldung sind wieder da – bitte prüfen und speichern.
 js-req-copy = Kopieren in die Zwischenablage ging nicht.
 js-week = KW %w %y
@@ -1129,6 +1134,11 @@ js-ed-suggNone = Keine Vorschläge
 js-ed-saved = gespeichert
 js-ed-err = Fehler
 js-ed-del = Diesen Termin löschen?
+js-ed-del-one = Diesen Termin löschen? Die übrigen Termine der Serie bleiben.
+js-ed-series-edit = „%t“ ist ein Serientermin. Was möchtest du bearbeiten?
+js-ed-series-del = „%t“ ist ein Serientermin. Was möchtest du löschen?
+js-ed-series-ask = Serientermin — beim Bearbeiten oder Löschen wählst du: nur dieser Termin oder die ganze Serie.
+js-ed-occ-hint = Einzelner Termin einer Serie — Änderungen gelten nur für diesen Termin.
 js-ed-delRule = Diese Regel löschen? Termine behalten ihre Werte.
 js-ed-series = Serientermin — Änderungen gelten für die ganze Serie.
 js-ed-newEv = Neuer Termin

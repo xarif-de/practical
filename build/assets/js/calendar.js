@@ -7,7 +7,8 @@
   const MON = MONTHS;
   const DOW = WEEKDAYS;
   const T = trs('js-ed-', ['copied']);
-  const edOpen = (key, date) => window.rusticalEd && window.rusticalEd.open(key, date);
+  // `at`: a series occurrence's local start (data-at on its start day): the editor asks there whether this one alone or the series changes
+  const edOpen = (key, date, at) => window.rusticalEd && window.rusticalEd.open(key, date, false, null, at);
   // date = the picked day, which every view shows as selected; month (YYYY-MM) / week (its Monday) = what the
   // month / week view has on screen once scrolling left the picked day's — scrolling never changes the picked day
   const q0 = new URL(location.href).searchParams;
@@ -470,7 +471,7 @@
     $$('.v-month > .month > .day[data-date], .dayblock[data-date]', scope).forEach(el => el.onclick = e => { if (e.defaultPrevented || e.target.closest('a, button, .ev')) return; if (el.dataset.date !== state.date) pickDay(el.dataset.date); else if (touch()) edOpen(null, el.dataset.date); }); // the date label picks too, it no longer opens the day view
     markPicked();
     $$('[data-key]', scope).forEach(el => {
-      el.onclick = e => { e.stopPropagation(); if (offText(el, e)) { const d = el.closest('.day'); if (d.dataset.date !== state.date) pickDay(d.dataset.date); return; } edOpen(el.dataset.key, (el.closest('[data-date]') || el).dataset.date); }; // a week entry on its start day: the day block's date
+      el.onclick = e => { e.stopPropagation(); if (offText(el, e)) { const d = el.closest('.day'); if (d.dataset.date !== state.date) pickDay(d.dataset.date); return; } edOpen(el.dataset.key, (el.closest('[data-date]') || el).dataset.date, el.dataset.at ? `${startOf(el)}T${el.dataset.at}` : null); }; // a week entry on its start day: the day block's date
       el.tabIndex = 0; if (el.tagName !== 'ARTICLE') el.setAttribute('role', 'button'); // the keyboard opens it too: Enter/Space below (an article holds links: no button role)
     });
     // the day document's details sit inside the clickable entry, so each of them stops the click

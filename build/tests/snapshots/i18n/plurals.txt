@@ -114,6 +114,10 @@ de js-onb-either 0: Die %n Wege sind markiert — nimm den, der dir passt.
 de js-onb-either 1: Ein Weg ist markiert.
 de js-onb-either 2: Die %n Wege sind markiert — nimm den, der dir passt.
 de js-onb-either 5: Die %n Wege sind markiert — nimm den, der dir passt.
+de js-req-series-lost 0: Mit dem neuen Wiederholungsmuster fallen %n einzeln geänderte Termine weg. Trotzdem speichern?
+de js-req-series-lost 1: Mit dem neuen Wiederholungsmuster fällt %n einzeln geänderter Termin weg. Trotzdem speichern?
+de js-req-series-lost 2: Mit dem neuen Wiederholungsmuster fallen %n einzeln geänderte Termine weg. Trotzdem speichern?
+de js-req-series-lost 5: Mit dem neuen Wiederholungsmuster fallen %n einzeln geänderte Termine weg. Trotzdem speichern?
 de js-rm-entry-count 0: 0 Einträge
 de js-rm-entry-count 1: 1 Eintrag
 de js-rm-entry-count 2: 2 Einträge
@@ -362,6 +366,10 @@ en js-onb-either 0: All %n ways are ringed — take the one that suits you.
 en js-onb-either 1: One way is ringed.
 en js-onb-either 2: All %n ways are ringed — take the one that suits you.
 en js-onb-either 5: All %n ways are ringed — take the one that suits you.
+en js-req-series-lost 0: With the new pattern, %n events changed on their own are lost. Save anyway?
+en js-req-series-lost 1: With the new pattern, %n event changed on its own is lost. Save anyway?
+en js-req-series-lost 2: With the new pattern, %n events changed on their own are lost. Save anyway?
+en js-req-series-lost 5: With the new pattern, %n events changed on their own are lost. Save anyway?
 en js-rm-entry-count 0: 0 entries
 en js-rm-entry-count 1: 1 entry
 en js-rm-entry-count 2: 2 entries
@@ -606,6 +614,10 @@ fr js-onb-either 0: Un chemin est entouré.
 fr js-onb-either 1: Un chemin est entouré.
 fr js-onb-either 2: Les %n chemins sont entourés — prenez celui qui vous convient.
 fr js-onb-either 5: Les %n chemins sont entourés — prenez celui qui vous convient.
+fr js-req-series-lost 0: Avec la nouvelle répétition, %n événement modifié seul disparaît. Enregistrer quand même ?
+fr js-req-series-lost 1: Avec la nouvelle répétition, %n événement modifié seul disparaît. Enregistrer quand même ?
+fr js-req-series-lost 2: Avec la nouvelle répétition, %n événements modifiés seuls disparaissent. Enregistrer quand même ?
+fr js-req-series-lost 5: Avec la nouvelle répétition, %n événements modifiés seuls disparaissent. Enregistrer quand même ?
 fr js-rm-entry-count 0: 1 entrée
 fr js-rm-entry-count 1: 1 entrée
 fr js-rm-entry-count 2: 2 entrées
@@ -858,6 +870,10 @@ es js-onb-either 0: Los %n caminos están marcados: toma el que te convenga.
 es js-onb-either 1: Un camino está marcado.
 es js-onb-either 2: Los %n caminos están marcados: toma el que te convenga.
 es js-onb-either 5: Los %n caminos están marcados: toma el que te convenga.
+es js-req-series-lost 0: Con la nueva repetición se pierden %n eventos cambiados por separado. ¿Guardar de todos modos?
+es js-req-series-lost 1: Con la nueva repetición se pierde %n evento cambiado por separado. ¿Guardar de todos modos?
+es js-req-series-lost 2: Con la nueva repetición se pierden %n eventos cambiados por separado. ¿Guardar de todos modos?
+es js-req-series-lost 5: Con la nueva repetición se pierden %n eventos cambiados por separado. ¿Guardar de todos modos?
 es js-rm-entry-count 0: 0 entradas
 es js-rm-entry-count 1: 1 entrada
 es js-rm-entry-count 2: 2 entradas

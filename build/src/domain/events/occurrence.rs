@@ -1,0 +1,369 @@
+//! One occurrence of a series on its own (the editor's "only this one", `?at=` / `occurrence`), and what a change of
+//! the whole series does to the occurrences changed on their own (RFC 5545 RECURRENCE-ID overrides, as Outlook keeps
+//! them: tied to the series).
+//! - Read ([`occurrence_object`]): its override, else the master at that instance without its rule — a standalone
+//!   event, read like any other (`detail_of`).
+//! - Write ([`put_override`]): the override of that instance, RECURRENCE-ID in the master's DTSTART form (`rid_form`).
+//! - Delete ([`exclude_ics`]): an EXDATE in the master's DTSTART form; its override goes.
+//! - A series save ([`merge_overrides`]): per field, an override that still has the old series' value takes the new
+//!   one, one that differs keeps its own; its time follows the series' start (wall clock) unless it was moved on its
+//!   own. An override whose instance the new series no longer has is lost — the editor asks first (`ConfirmSeries`).
+
+use super::*;
+
+/// The RECURRENCE-ID (an instant, `When::instant`) of the occurrence that starts at `at` in the user's zone: an override
+/// first (moved days away from its RECURRENCE-ID, the window below would not reach it: the expansion emits an override
+/// only beside its rule instance, `ical::expand_recurrence`), else as the expansion runs the rule around `at`.
+pub(super) fn occurrence_rid(main: &caldata::IcalEvent, overrides: &[caldata::IcalEvent], at: NaiveDateTime, tz: chrono_tz::Tz) -> Option<When> {
+    let rid_of = |e: &caldata::IcalEvent| ical::prop(e, "RECURRENCE-ID").and_then(|r| When::parse(&r.value).map(|w| w.instant(r.params.get_param("TZID").and_then(|z| ical::parse_tz(z)))));
+    match overrides.iter().find(|o| ical::local(&o.dtstart.0, tz).0 == at) {
+        Some(o) => rid_of(o),
+        None => {
+            let (ws, we) = (ical::to_utc(at, tz) - Duration::days(1), ical::to_utc(at, tz) + Duration::days(1));
+            ical::expand_recurrence(main, Some(ws), Some(we), overrides).iter().find(|e| ical::local(&e.dtstart.0, tz).0 == at).and_then(rid_of)
+        }
+    }
+}
+
+fn is_event(b: &Block) -> bool {
+    b.first().is_some_and(|l| l == "BEGIN:VEVENT")
+}
+
+/// The RECURRENCE-ID instant of a VEVENT block; None for the master.
+pub(super) fn block_rid(b: &Block) -> Option<When> {
+    top(b, "RECURRENCE-ID").and_then(|l| When::parse(head_value(l).1).map(|w| w.instant(tzid_of(l))))
+}
+
+/// The object's VCALENDAR lines and VTIMEZONEs around one VEVENT block: a standalone event.
+fn standalone(parts: &[Result<Block, String>], ev: Block) -> String {
+    let mut out: Vec<Result<Block, String>> = vec![];
+    let mut put = Some(ev);
+    for p in parts {
+        match p {
+            Ok(b) if is_event(b) => {
+                if let Some(e) = put.take() {
+                    out.push(Ok(e));
+                }
+            }
+            Ok(b) if b.first().is_some_and(|l| l.starts_with("BEGIN:VTIMEZONE")) => out.push(Ok(b.clone())),
+            Ok(_) => {}
+            Err(l) => {
+                if l == "END:VCALENDAR"
+                    && let Some(e) = put.take()
+                {
+                    out.push(Ok(e));
+                }
+                out.push(Err(l.clone()));
+            }
+        }
+    }
+    render(&out)
+}
+
+/// The occurrence `rid` of the stored object as a standalone event (module doc), without RECURRENCE-ID.
+pub(super) fn occurrence_ics(ics: &str, rid: When, dur: Duration, tz: chrono_tz::Tz) -> AppResult<String> {
+    let parts = blocks(ics);
+    let events: Vec<&Block> = parts.iter().filter_map(|p| p.as_ref().ok()).filter(|b| is_event(b)).collect();
+    let ev = match events.iter().find(|b| block_rid(b) == Some(rid)) {
+        Some(o) => (*o).clone(),
+        None => {
+            let master = events.iter().find(|b| block_rid(b).is_none()).ok_or(AppError::NotFound)?;
+            new_override(master, rid, 0, dur, tz)?
+        }
+    };
+    let mut depth = 0;
+    let ev: Block = ev
+        .into_iter()
+        .filter(|l| {
+            if l.starts_with("BEGIN:") {
+                depth += 1;
+            }
+            let keep = !(depth == 1 && prop_name(l) == "RECURRENCE-ID");
+            if l.starts_with("END:") {
+                depth -= 1;
+            }
+            keep
+        })
+        .collect();
+    Ok(standalone(&parts, ev))
+}
+
+/// The occurrence that starts at `at` (user's zone) as a standalone object, and its RECURRENCE-ID instant.
+pub fn occurrence_object(obj: &CalendarObject, at: NaiveDateTime, tz: chrono_tz::Tz) -> AppResult<(CalendarObject, When)> {
+    let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else {
+        return Err(AppError::NotFound);
+    };
+    if !ical::has_rules(main) {
+        return Err(AppError::conflict("err-changed-event"));
+    }
+    let rid = occurrence_rid(main, overrides, at, tz).ok_or(AppError::conflict("err-changed-event"))?;
+    let ics = occurrence_ics(&obj.get_ics(), rid, main.get_effective_duration().unwrap_or_default(), tz)?;
+    Ok((CalendarObject::import(&ics, None)?, rid))
+}
+
+/// The VTIMEZONE of `tz` as block lines, unless the object has one for it already.
+fn missing_vtimezone(parts: &[Result<Block, String>], tz: chrono_tz::Tz) -> Option<Block> {
+    let have = parts.iter().filter_map(|p| p.as_ref().ok()).any(|b| b.first().is_some_and(|l| l.starts_with("BEGIN:VTIMEZONE")) && b.iter().any(|l| prop_name(l) == "TZID" && head_value(l).1.trim() == tz.name()));
+    if have {
+        return None;
+    }
+    ical::vtimezone(tz.name()).map(|v| unfold(&v.replace("\r\n", "\n")).into_iter().filter(|l| !l.is_empty()).collect())
+}
+
+/// The stored object with the occurrence `rid`'s override set to the VEVENT `lines` (without BEGIN/END, without
+/// RECURRENCE-ID: written here in the master's DTSTART form): an existing override replaced, else one added after the
+/// master. `tz`: the zone the lines' TZIDs name (its VTIMEZONE is added when missing); None for whole days.
+pub(super) fn put_override(ics: &str, rid: When, lines: Vec<String>, tz: Option<chrono_tz::Tz>) -> AppResult<String> {
+    let mut parts = blocks(ics);
+    let at = parts.iter().position(|p| p.as_ref().is_ok_and(|b| is_event(b) && block_rid(b).is_none())).ok_or(AppError::NotFound)?;
+    let Ok(master) = &parts[at] else { return Err(AppError::NotFound) };
+    let (tail, r) = rid_form(master, rid)?;
+    let mut ev: Block = vec!["BEGIN:VEVENT".into()];
+    for l in lines.into_iter().filter(|l| prop_name(l) != "RECURRENCE-ID") {
+        let uid = prop_name(&l) == "UID";
+        ev.push(l);
+        if uid {
+            ev.push(format!("RECURRENCE-ID{tail}:{}", r.fmt()));
+        }
+    }
+    ev.push("END:VEVENT".into());
+    match parts.iter().position(|p| p.as_ref().is_ok_and(|b| is_event(b) && block_rid(b) == Some(rid))) {
+        Some(i) => parts[i] = Ok(ev),
+        None => parts.insert(at + 1, Ok(ev)),
+    }
+    if let Some(v) = tz.and_then(|z| missing_vtimezone(&parts, z)) {
+        let first = parts.iter().position(|p| p.as_ref().is_ok_and(is_event)).unwrap_or(at);
+        parts.insert(first, Ok(v));
+    }
+    Ok(render(&parts))
+}
+
+/// The stored object without the occurrence `rid`: an EXDATE in the master's DTSTART form (SEQUENCE, DTSTAMP renewed),
+/// its override removed.
+pub fn exclude_ics(ics: &str, rid: When, tz: chrono_tz::Tz) -> AppResult<String> {
+    let mut parts = blocks(ics);
+    parts.retain(|p| !p.as_ref().is_ok_and(|b| is_event(b) && block_rid(b) == Some(rid)));
+    let at = parts.iter().position(|p| p.as_ref().is_ok_and(|b| is_event(b) && block_rid(b).is_none())).ok_or(AppError::NotFound)?;
+    let Ok(master) = &parts[at] else { return Err(AppError::NotFound) };
+    let (tail, r) = rid_form(master, rid)?;
+    let mut m = master.clone();
+    let end = m.iter().position(|l| l.starts_with("BEGIN:VALARM") || l == "END:VEVENT").unwrap_or(m.len());
+    m.insert(end, format!("EXDATE{tail}:{}", r.fmt()));
+    parts[at] = Ok(shift_block(&m, 0, false, tz)?);
+    Ok(render(&parts))
+}
+
+/// The local start (user's zone) of the instance a RECURRENCE-ID instant names.
+fn rid_local(rid: When, tz: chrono_tz::Tz) -> NaiveDateTime {
+    match rid {
+        When::Date(d) => d.and_time(chrono::NaiveTime::MIN),
+        When::Local(t) => t,
+        When::Utc(t) => tz.from_utc_datetime(&t).naive_local(),
+    }
+}
+
+fn js<T: serde::Serialize + ?Sized>(v: &T) -> serde_json::Value {
+    serde_json::to_value(v).unwrap_or_default()
+}
+
+/// A standalone event as a save input: what the editor would send for it unchanged (no rule, note untouched).
+fn input_of(d: &EventDetail, tz: chrono_tz::Tz) -> EventInput {
+    EventInput {
+        principal: d.principal.clone(),
+        cal_id: d.cal_id.clone(),
+        summary: d.summary.clone(),
+        location: d.location.clone(),
+        description: d.description.clone(),
+        description_html: None,
+        start: d.start,
+        end: d.end,
+        all_day: d.all_day,
+        rrule: None,
+        alarms: d.alarms.clone(),
+        exdates: vec![],
+        rdates: vec![],
+        organizer: d.organizer.clone(),
+        attendees: d.attendees.clone(),
+        categories: d.categories.clone(),
+        status: d.status.clone(),
+        transp: d.transp.clone(),
+        class: d.class.clone(),
+        priority: d.priority,
+        color: d.color.clone(),
+        geo: d.geo,
+        links: d.links.clone(),
+        related: d.related.clone(),
+        timezone: Some(tz.name().to_string()),
+        confirm_visibility: true,
+        confirm_alarms: true,
+        occurrence: None,
+        confirm_series: false,
+    }
+}
+
+/// What a series save does to the stored overrides (module doc). `old`: the stored master as the editor reads it;
+/// `input`/`new_master`: the save and the master lines built from it; `overrides`: the stored override blocks
+/// (`split_ics`), each kept verbatim unless something of it changes. Returns the blocks to store and how many were lost
+/// (their instance is gone).
+pub(super) fn merge_overrides(obj: &CalendarObject, auth: &crate::state::Authorized, old: &EventDetail, input: &EventInput, new_master: &[String], tz: chrono_tz::Tz, overrides: Vec<String>) -> AppResult<(Vec<String>, usize)> {
+    if overrides.is_empty() {
+        return Ok((overrides, 0));
+    }
+    let parts = blocks(&obj.get_ics());
+    let new_obj = CalendarObject::import(&ical::assemble(if input.all_day { None } else { ical::vtimezone(tz.name()) }, "VEVENT", new_master.to_vec(), &[]), None)?;
+    let CalendarInnerData::Event(new_main, _) = new_obj.get_inner().get_inner() else {
+        return Err(AppError::NotFound);
+    };
+    let master_block: Block = std::iter::once("BEGIN:VEVENT".to_string()).chain(new_master.iter().cloned()).chain(std::iter::once("END:VEVENT".to_string())).collect();
+    let uid = new_main.get_uid().to_string();
+    let delta = input.start - old.start;
+    let (old_len, new_len) = (old.end - old.start, input.end - input.start);
+    let plain = |a: &[Alarm]| a.iter().map(|x| js(&Alarm { idx: None, ..x.clone() })).collect::<Vec<_>>();
+    let (mut out, mut lost) = (vec![], 0usize);
+    for text in overrides {
+        let b: Block = unfold(&text.replace("\r\n", "\n")).into_iter().filter(|l| !l.is_empty()).collect();
+        let Some(rid) = block_rid(&b) else {
+            out.push(text);
+            continue;
+        };
+        // a whole-day series turned timed or back: no instance keeps its RECURRENCE-ID form
+        if input.all_day != old.all_day {
+            lost += 1;
+            continue;
+        }
+        let was = rid_local(rid, tz);
+        let now = was + delta;
+        let (ws, we) = (ical::to_utc(now, tz) - Duration::days(1), ical::to_utc(now, tz) + Duration::days(1));
+        if !ical::expand_recurrence(new_main, Some(ws), Some(we), &[]).iter().any(|e| ical::local(&e.dtstart.0, tz).0 == now) {
+            lost += 1;
+            continue;
+        }
+        let mut depth = 0;
+        let ev: Block = b
+            .iter()
+            .filter(|l| {
+                if l.starts_with("BEGIN:") {
+                    depth += 1;
+                }
+                let keep = !(depth == 1 && prop_name(l) == "RECURRENCE-ID");
+                if l.starts_with("END:") {
+                    depth -= 1;
+                }
+                keep
+            })
+            .cloned()
+            .collect();
+        let one = CalendarObject::import(&standalone(&parts, ev), None)?;
+        let d = detail_of(&one, auth, &old.object_id, tz, false)?;
+        let mut m = input_of(&d, tz);
+        let mut changed = false;
+        // a field the occurrence still shares with the old series takes the new series' value
+        macro_rules! follow {
+            ($($f:ident),*) => { $( if js(&d.$f) == js(&old.$f) { changed |= js(&input.$f) != js(&d.$f); m.$f = input.$f.clone(); } )* };
+        }
+        follow!(summary, location, categories, status, transp, class, priority, color, geo, links, related, organizer, attendees);
+        if d.description == old.description && js(&d.description_rich) == js(&old.description_rich) && (input.description != d.description || input.description_html.is_some()) {
+            changed = true;
+            (m.description, m.description_html) = (input.description.clone(), input.description_html.clone());
+        }
+        // reminders compared without their index into the stored blocks (each block has its own); followed ones are new
+        if plain(&d.alarms) == plain(&old.alarms) && plain(&input.alarms) != plain(&d.alarms) {
+            changed = true;
+            m.alarms = input.alarms.iter().map(|x| Alarm { idx: None, ..x.clone() }).collect();
+        }
+        // its time follows the series unless it was moved (or lengthened) on its own
+        if !(d.all_day != old.all_day || d.start != was || d.end - d.start != old_len) {
+            changed |= now != d.start || new_len != old_len;
+            (m.start, m.end, m.all_day) = (now, now + new_len, input.all_day);
+        }
+        let rid_new = if input.all_day { When::Date(now.date()) } else { When::Utc(ical::to_utc(now, tz).naive_utc()) };
+        let (tail, r) = rid_form(&master_block, rid_new)?;
+        let rid_line = format!("RECURRENCE-ID{tail}:{}", r.fmt());
+        if !changed && top(&b, "RECURRENCE-ID") == Some(&rid_line) {
+            out.push(text);
+            continue;
+        }
+        let seq = top(&b, "SEQUENCE").and_then(|l| head_value(l).1.trim().parse::<i64>().ok()).unwrap_or(0).saturating_add(1);
+        let raw = split_ics(&one.get_ics()).0;
+        let mut ev: Vec<String> = vec!["BEGIN:VEVENT".into()];
+        for l in build_vevent(&uid, seq, &m, tz, Some(&raw))? {
+            let u = prop_name(&l) == "UID";
+            ev.push(l);
+            if u {
+                ev.push(rid_line.clone());
+            }
+        }
+        ev.push("END:VEVENT".into());
+        out.push(ev.iter().map(|l| ical::fold(l)).collect::<Vec<_>>().join("\r\n"));
+    }
+    Ok((out, lost))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BER: chrono_tz::Tz = chrono_tz::Europe::Berlin;
+
+    fn cal(body: &str) -> String {
+        format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//t//EN\r\n{}\r\n{}\r\nEND:VCALENDAR\r\n", ical::vtimezone("Europe/Berlin").unwrap(), body.trim().replace('\n', "\r\n"))
+    }
+
+    /// local start and title of every occurrence in 2026, as caldata expands the object
+    fn shown(ics: &str) -> Vec<String> {
+        let obj = CalendarObject::import(ics, None).expect("parses");
+        let CalendarInnerData::Event(main, ov) = obj.get_inner().get_inner() else { panic!("no event") };
+        let (a, b) = (ical::to_utc(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap(), BER), ical::to_utc(NaiveDate::from_ymd_opt(2027, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap(), BER));
+        ical::expand_recurrence(main, Some(a), Some(b), ov).iter().map(|e| format!("{} {}", ical::local(&e.dtstart.0, BER).0.format("%m-%d %H:%M"), ical::text(e, "SUMMARY").unwrap_or_default())).collect()
+    }
+
+    fn day(d: u32) -> When {
+        When::Date(NaiveDate::from_ymd_opt(2026, 10, d).unwrap())
+    }
+
+    #[test]
+    fn whole_day_occurrence_alone() {
+        let ics = cal("BEGIN:VEVENT\nUID:w\nDTSTAMP:20260101T000000Z\nSUMMARY:W\nDTSTART;VALUE=DATE:20261014\nDTEND;VALUE=DATE:20261015\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VEVENT");
+        let one = occurrence_ics(&ics, day(21), Duration::days(1), BER).unwrap();
+        let ev = &one[one.find("BEGIN:VEVENT").unwrap()..]; // the VTIMEZONE has rules of its own
+        assert!(ev.contains("DTSTART;VALUE=DATE:20261021") && ev.contains("DTEND;VALUE=DATE:20261022") && !ev.contains("RRULE") && !ev.contains("RECURRENCE-ID"), "{one}");
+        let lines = vec!["UID:w".into(), "DTSTAMP:20260101T000000Z".into(), "SUMMARY:W2".into(), "DTSTART;VALUE=DATE:20261021".into(), "DTEND;VALUE=DATE:20261022".into()];
+        let out = put_override(&ics, day(21), lines.clone(), None).unwrap();
+        assert!(out.contains("RECURRENCE-ID;VALUE=DATE:20261021"), "{out}");
+        assert_eq!(shown(&out), ["10-14 00:00 W", "10-21 00:00 W2", "10-28 00:00 W"]);
+        // the same occurrence again: its override replaced, no second one
+        let again = put_override(&out, day(21), lines, None).unwrap();
+        assert_eq!(again.matches("RECURRENCE-ID").count(), 1);
+        // read back alone: the override, without its RECURRENCE-ID
+        assert!(occurrence_ics(&again, day(21), Duration::days(1), BER).unwrap().contains("SUMMARY:W2"));
+        // deleted alone: an EXDATE, the override gone
+        let gone = exclude_ics(&again, day(21), BER).unwrap();
+        assert!(gone.contains("EXDATE;VALUE=DATE:20261021") && !gone.contains("RECURRENCE-ID") && gone.contains("SEQUENCE:1"), "{gone}");
+        assert_eq!(shown(&gone), ["10-14 00:00 W", "10-28 00:00 W"]);
+    }
+
+    /// the RECURRENCE-ID and EXDATE written in the master's DTSTART form (caldata matches no other): a zone, UTC,
+    /// floating; an override in another zone than the object's gets its VTIMEZONE
+    #[test]
+    fn timed_forms_follow_the_master() {
+        for (start, rid, ex) in [
+            ("DTSTART;TZID=Europe/Berlin:20261005T180000\nDTEND;TZID=Europe/Berlin:20261005T190000", "RECURRENCE-ID;TZID=Europe/Berlin:20261012T180000", "EXDATE;TZID=Europe/Berlin:20261012T180000"),
+            ("DTSTART:20261005T160000Z\nDTEND:20261005T170000Z", "RECURRENCE-ID:20261012T160000Z", "EXDATE:20261012T160000Z"),
+            ("DTSTART:20261005T180000\nDTEND:20261005T190000", "RECURRENCE-ID:20261012T180000", "EXDATE:20261012T180000"),
+        ] {
+            let ics = cal(&format!("BEGIN:VEVENT\nUID:y\nDTSTAMP:20260101T000000Z\nSUMMARY:Y\n{start}\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VEVENT"));
+            let obj = CalendarObject::import(&ics, None).unwrap();
+            let at = NaiveDate::from_ymd_opt(2026, 10, 12).unwrap().and_hms_opt(18, 0, 0).unwrap();
+            let (one, r) = occurrence_object(&obj, at, BER).unwrap();
+            let ics1 = one.get_ics();
+            assert!(!ics1[ics1.find("BEGIN:VEVENT").unwrap()..].contains("RRULE"), "{start}");
+            let lines = vec!["UID:y".into(), "DTSTAMP:20260101T000000Z".into(), "SUMMARY:Y2".into(), "DTSTART;TZID=Europe/London:20261012T180000".into(), "DTEND;TZID=Europe/London:20261012T190000".into()];
+            let out = put_override(&ics, r, lines, Some(chrono_tz::Europe::London)).unwrap();
+            assert!(out.contains(rid) && out.contains("TZID:Europe/London"), "{start}: {out}");
+            assert_eq!(shown(&out)[1], "10-12 19:00 Y2", "{start}");
+            let gone = exclude_ics(&ics, r, BER).unwrap();
+            assert!(gone.contains(ex), "{start}: {gone}");
+            assert_eq!(shown(&gone).len(), 2, "{start}");
+        }
+    }
+}

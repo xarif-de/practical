@@ -7,8 +7,17 @@ pub async fn create_event(State(state): State<SharedState>, user: Principal, Pag
     create_object(&state, &user, Store::Cal, &p, &c, events::create_event(&state, &user, input, vc.tz)).await
 }
 
-pub(super) async fn get_event(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, Path((p, c, id)): Path<(String, String, String)>) -> AppResult<Json<EventDetail>> {
-    let mut d = events::get_event(&state, &user, &p, &c, &id, vc.tz, None).await?;
+/// `?at=`: one occurrence of a series (its local start, as the views carry it: `data-at`), alone.
+#[derive(Deserialize)]
+pub(super) struct AtQ {
+    #[serde(default)]
+    at: Option<chrono::NaiveDateTime>,
+    #[serde(default)]
+    etag: Option<String>,
+}
+
+pub(super) async fn get_event(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, Path((p, c, id)): Path<(String, String, String)>, Query(q): Query<AtQ>) -> AppResult<Json<EventDetail>> {
+    let mut d = events::get_event(&state, &user, &p, &c, &id, vc.tz, None, q.at).await?;
     events::resolve_related(&state, &user, &mut d.related, vc.tz).await?;
     if d.organizer.is_some() || !d.attendees.is_empty() {
         let abs = crate::domain::collections::addressbooks_for(&state, &user, false).await?;
@@ -99,6 +108,9 @@ pub(super) async fn update_event(State(state): State<SharedState>, user: Princip
     let etag = precondition(u.etag.as_deref(), &headers)?;
     let mut g = history::begin(&state, Actor::ui(&user)).await;
     g.object(Store::Cal, &p, &c, &id);
+    if u.input.occurrence.is_some() && (u.input.principal != p || u.input.cal_id != c) {
+        return Err(AppError::bad("err-occurrence-move")); // one occurrence never leaves its series' calendar
+    }
     if u.input.principal != p || u.input.cal_id != c {
         // moving to another calendar = create there, delete here (one change: a move); the source is read
         // only after the owner check, and only in the version the editor showed
@@ -147,8 +159,15 @@ pub(super) async fn move_event(State(state): State<SharedState>, user: Principal
     Ok(Json(Created { id }))
 }
 
-pub(super) async fn delete_event(State(state): State<SharedState>, user: Principal, Path((p, c, id)): Path<(String, String, String)>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
-    delete_object(&state, &user, Store::Cal, &p, &c, id).await
+/// `?at=`: only that occurrence of the series goes (`events::delete_occurrence`, with `etag` the version the editor showed);
+/// without it the whole event.
+pub(super) async fn delete_event(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, Path((p, c, id)): Path<(String, String, String)>, Query(q): Query<AtQ>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
+    let Some(at) = q.at else { return delete_object(&state, &user, Store::Cal, &p, &c, id).await };
+    let mut g = history::begin(&state, Actor::ui(&user)).await;
+    g.object(Store::Cal, &p, &c, &id);
+    events::delete_occurrence(&state, &user, &p, &c, &id, at, q.etag.as_deref(), vc.tz).await?;
+    g.commit().await;
+    Ok(Json(Created { id }))
 }
 
 /// The user's reminder presets (event editor); `null` = not customised yet, the editor shows its defaults.
