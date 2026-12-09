@@ -232,11 +232,44 @@ fn words(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// The text of a cleaned copy: a tag is a break (the words of two blocks stay apart), the entities [`clean`] writes
-/// are no words.
+/// The plain text of a cleaned copy, as js/editor/note.js `ntPlain` reads it after `ntClean`: a line tag (p, div, li,
+/// lists, headings, br) breaks the line, an inline tag (b, span, a, …) none — Outlook splits one address over several
+/// spans, and a break there would leave its tail as words; a link whose text is not its address gets ` <address>`
+/// (which [`words`] drops again, but it ends the text's address); entities decoded as the browser does.
 fn text_of(html: &str) -> String {
-    let t = re!(r"<[^>]*>").replace_all(html, "\n");
-    re!(r"&(amp|lt|gt|quot|nbsp|#\d+);").replace_all(&t, " ").into_owned()
+    let dec = |t: &str| -> String {
+        re!(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);").replace_all(t, |c: &regex::Captures| {
+            let n = &c[1];
+            let num = |s: &str, r: u32| u32::from_str_radix(s, r).ok().and_then(char::from_u32).map(String::from).unwrap_or_default();
+            match n {
+                "amp" => "&".into(), "lt" => "<".into(), "gt" => ">".into(), "quot" => "\"".into(), "apos" => "'".into(), "nbsp" => " ".into(),
+                _ if n.starts_with("#x") || n.starts_with("#X") => num(&n[2..], 16),
+                _ if n.starts_with('#') => num(&n[1..], 10),
+                _ => c[0].to_string(),
+            }
+        }).into_owned()
+    };
+    let (mut out, mut last, mut link) = (String::with_capacity(html.len()), 0, None::<(String, usize)>);
+    for c in re!(r"<(/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>").captures_iter(html) {
+        let m = c.get(0).unwrap();
+        out += &dec(&html[last..m.start()]);
+        last = m.end();
+        match (c[2].to_ascii_lowercase().as_str(), &c[1] == "/") {
+            ("br" | "p" | "div" | "li" | "ul" | "ol" | "h1" | "h2" | "h3", _) => out.push('\n'),
+            ("a", false) => link = Some((re!(r#"href="([^"]*)""#).captures(&c[3]).map(|h| dec(&h[1]).trim().to_string()).unwrap_or_default(), out.len())),
+            ("a", true) => {
+                if let Some((h, at)) = link.take() {
+                    let bare = re!(r"(?i)^(mailto|tel):").replace(&h, "").into_owned();
+                    let x = out[at..].trim().to_string();
+                    if !h.is_empty() && x != h && x != bare && x.trim_end_matches('/') != h.trim_end_matches('/') {
+                        out += &format!(" <{bare}>");
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out + &dec(&html[last..])
 }
 
 /// The formatted copy the day view shows: the first one whose words still are DESCRIPTION's (another app's plain edit
@@ -274,6 +307,12 @@ mod tests {
         // the words of two blocks stay apart: "a</p><p>https://…" is no word "ahttps"
         let two = Copy { kind: "x".into(), html: "<p>a</p><p>https://x.de b</p>".into() };
         assert_eq!(matching("a\nhttps://x.de b", std::slice::from_ref(&two)), Some(&two));
+        // Outlook (Teams invite): an address split over spans, the link to a rewritten address, &amp; inside it — the
+        // editor (ntPlain: inline tags join) takes this copy, so the day view must as well
+        let plain = "Besprechung\nTeilnehmen: https://meet.example/j/123?p=Ab&c=1 <https://safe.example/?url=x&data=y>\nKenncode: 9";
+        let split = Copy { kind: "x-alt-desc".into(), html: "<div><span>Besprechung</span></div><div><span>Teilnehmen: </span><a href=\"https://safe.example/?url=x&amp;data=y\"><span>https://meet.example/j/</span><span>123?p=Ab&amp;c=1</span></a></div><div><span>Kenn</span><span>code: 9</span></div>".into() };
+        assert_eq!(matching(plain, std::slice::from_ref(&split)), Some(&split));
+        assert_eq!(text_of("<p>&#228;&#xE4;&lt;&nbsp;b</p>"), "\nää< b\n");
     }
 
     #[test]
