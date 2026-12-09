@@ -14,10 +14,13 @@ pub(super) struct AtQ {
     at: Option<chrono::NaiveDateTime>,
     #[serde(default)]
     etag: Option<String>,
+    /// with `at`: the series from that occurrence on ("this and all following"), not it alone
+    #[serde(default)]
+    following: bool,
 }
 
 pub(super) async fn get_event(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, Path((p, c, id)): Path<(String, String, String)>, Query(q): Query<AtQ>) -> AppResult<Json<EventDetail>> {
-    let mut d = events::get_event(&state, &user, &p, &c, &id, vc.tz, None, q.at).await?;
+    let mut d = events::get_event(&state, &user, &p, &c, &id, vc.tz, None, q.at, q.following).await?;
     events::resolve_related(&state, &user, &mut d.related, vc.tz).await?;
     if d.organizer.is_some() || !d.attendees.is_empty() {
         let abs = crate::domain::collections::addressbooks_for(&state, &user, false).await?;
@@ -108,7 +111,7 @@ pub(super) async fn update_event(State(state): State<SharedState>, user: Princip
     let etag = precondition(u.etag.as_deref(), &headers)?;
     let mut g = history::begin(&state, Actor::ui(&user)).await;
     g.object(Store::Cal, &p, &c, &id);
-    if u.input.occurrence.is_some() && (u.input.principal != p || u.input.cal_id != c) {
+    if (u.input.occurrence.is_some() || u.input.following.is_some()) && (u.input.principal != p || u.input.cal_id != c) {
         return Err(AppError::bad("err-occurrence-move")); // one occurrence never leaves its series' calendar
     }
     if u.input.principal != p || u.input.cal_id != c {
@@ -133,6 +136,14 @@ pub(super) async fn update_event(State(state): State<SharedState>, user: Princip
         crate::domain::collections::delete_object(&state, &user, Store::Cal, &p, &c, &id).await?;
         g.commit().await;
         return Ok(Json(Created { id: new_id }));
+    }
+    if u.input.following.is_some() {
+        // the series splits: the series from there on is a new object of its own (one change with both)
+        if let Some(new_id) = events::update_following(&state, &user, &id, u.input, Some(&etag), vc.tz).await? {
+            g.object(Store::Cal, &p, &c, &new_id);
+        }
+        g.commit().await;
+        return Ok(Json(Created { id }));
     }
     events::update_event(&state, &user, &id, u.input, Some(&etag), vc.tz).await?;
     g.commit().await;
@@ -159,13 +170,17 @@ pub(super) async fn move_event(State(state): State<SharedState>, user: Principal
     Ok(Json(Created { id }))
 }
 
-/// `?at=`: only that occurrence of the series goes (`events::delete_occurrence`, with `etag` the version the editor showed);
-/// without it the whole event.
+/// `?at=`: only that occurrence of the series goes (`events::delete_occurrence`, with `etag` the version the editor showed),
+/// with `&following=true` it and every later one (`events::delete_following`); without it the whole event.
 pub(super) async fn delete_event(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, Path((p, c, id)): Path<(String, String, String)>, Query(q): Query<AtQ>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
     let Some(at) = q.at else { return delete_object(&state, &user, Store::Cal, &p, &c, id).await };
     let mut g = history::begin(&state, Actor::ui(&user)).await;
     g.object(Store::Cal, &p, &c, &id);
-    events::delete_occurrence(&state, &user, &p, &c, &id, at, q.etag.as_deref(), vc.tz).await?;
+    if q.following {
+        events::delete_following(&state, &user, &p, &c, &id, at, q.etag.as_deref(), vc.tz).await?;
+    } else {
+        events::delete_occurrence(&state, &user, &p, &c, &id, at, q.etag.as_deref(), vc.tz).await?;
+    }
     g.commit().await;
     Ok(Json(Created { id }))
 }

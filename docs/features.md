@@ -231,11 +231,15 @@ A change in this card applies to the whole series.
 #### One event of a series
 
 When you open an event of a series from a view and choose Edit or Delete, PractiCal asks whether you mean **only this
-event** or the **whole series**, as Outlook does:
+event**, **this and all following** or the **whole series**, as Outlook does:
 
 - **Only this event**: you change one date of the series, for example its time, title or place. It stays part of the
   series, and the other dates stay as they are. It has no Repeat card of its own and stays in the series' calendar.
   Deleting it removes only this date.
+- **This and all following**: the series splits at this date. The earlier dates stay as they are; from this date on,
+  a new series continues with your change, and the dates you changed on their own move along with it. Deleting ends
+  the series before this date. On the first date of a series this choice is the same as the whole series, so
+  PractiCal does not offer it there.
 - **Whole series**: the change applies to every date. A date that you changed on its own keeps what you changed, and
   takes everything else from the series. For example, the series moves from 10:00 to 11:00: a date with a changed
   title moves to 11:00 as well, a date that you moved to 14:00 stays at 14:00.

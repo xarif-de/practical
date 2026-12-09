@@ -79,7 +79,7 @@
   function applyLocks() {
     f.summary.readOnly = !ruleMode && RLOCK.has('summary'); f.summary.disabled = !!ruleMode && RLOCK.has('summary'); /* event: a locked title; rule editor: "beliebig" */
     if (f.all_day) f.all_day.disabled = RLOCK.has('all_day');
-    f.calendar.disabled = RLOCK.has('calendar') || !!occOne; // one occurrence of a series stays in its calendar (fill.js occOne)
+    f.calendar.disabled = RLOCK.has('calendar') || !!occOne || !!occFrom; // one occurrence, or the series from one on, stays in its calendar (fill.js)
     f.color.disabled = f.color_cal.disabled = $('#ed-color-btn').disabled = RLOCK.has('color');
     $('.card[data-card="where"]', form).classList.toggle('locked-where', RLOCK.has('location'));
     rrLocked = RLOCK.has('rrule'); $x('#ed-repeat-card').classList.toggle('locked', rrLocked);

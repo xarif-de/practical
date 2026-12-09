@@ -48,6 +48,9 @@ pub struct EventDetail {
     /// read for one occurrence of a series (`?at=`, its local start): that occurrence alone (`occurrence_object`), saved
     /// with `occurrence` set it becomes or changes its override
     pub occurrence: Option<NaiveDateTime>,
+    /// read for "this and all following" (`?at=…&following=true`): the series from this local start on
+    /// (`following_detail`); saved with `following` set the series splits there
+    pub following: Option<NaiveDateTime>,
     pub timezone: String,
     /// its calendar takes no PractiCal writes (`collections::is_read_only`): the editor stays in view mode
     pub read_only: bool,
@@ -55,19 +58,28 @@ pub struct EventDetail {
 
 /// `read_only`: the caller knows it already (`CalInfo::read_only`; the day view reads a detail per entry), else None
 /// and it is looked up (`collections::is_read_only`).
-pub async fn get_event(state: &AppState, user: &Principal, principal: &str, cal_id: &str, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>, at: Option<NaiveDateTime>) -> AppResult<EventDetail> {
+pub async fn get_event(state: &AppState, user: &Principal, principal: &str, cal_id: &str, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>, at: Option<NaiveDateTime>, following: bool) -> AppResult<EventDetail> {
     let auth = collections::ensure_calendar(state, user, principal, cal_id, Need::Read).await?;
-    event_detail(state, &auth, object_id, tz, read_only, at).await
+    event_detail_scoped(state, &auth, object_id, tz, read_only, at, following).await
 }
 
 /// [`get_event`] in a calendar already resolved for this user (the day view holds its `CalInfo`s: one
 /// resolution per page, not one per entry). Both the editor and the day view's document show the note formatted, so the
 /// formatted copies are read too (`richtext::stored`, up to three sanitiser runs).
 pub async fn event_detail(state: &AppState, auth: &crate::state::Authorized, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>, at: Option<NaiveDateTime>) -> AppResult<EventDetail> {
+    event_detail_scoped(state, auth, object_id, tz, read_only, at, false).await
+}
+
+/// [`event_detail`] with `following`: the series from the occurrence at `at` on (`following_detail`), not it alone.
+pub async fn event_detail_scoped(state: &AppState, auth: &crate::state::Authorized, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>, at: Option<NaiveDateTime>, following: bool) -> AppResult<EventDetail> {
     let obj = state.collections().object(auth, object_id).await?;
     // through a share also: read access, or less than full visibility (a sharee changes only what it sees whole)
     let read_only = match read_only { Some(r) => r, None => collections::is_read_only(state, auth.owner(), auth.id()).await? } || !auth.allows(Need::Write) || auth.level(&obj) < crate::state::FULL_LEVEL;
     let Some(at) = at else { return detail_of(&obj, auth, object_id, tz, read_only) };
+    if following {
+        let split = split_point(&obj, at, tz)?;
+        return following_detail(&obj, detail_of(&obj, auth, object_id, tz, read_only)?, split, tz);
+    }
     let (one, _) = occurrence_object(&obj, at, tz)?;
     let mut d = detail_of(&one, auth, object_id, tz, read_only)?;
     (d.etag, d.occurrence) = (obj.get_etag(), Some(at)); // the stored object's version: a save checks that one
@@ -121,6 +133,7 @@ pub(super) fn detail_of(obj: &CalendarObject, auth: &crate::state::Authorized, o
         etag: obj.get_etag(),
         has_overrides: !overrides.is_empty(),
         occurrence: None,
+        following: None,
         timezone,
         read_only,
     })
@@ -186,6 +199,10 @@ pub struct EventInput {
     /// whole event
     #[serde(default)]
     pub occurrence: Option<NaiveDateTime>,
+    /// "this and all following" (`EventDetail::following`): the series splits at this local start, the input becomes the
+    /// series from there on (`update_following`)
+    #[serde(default)]
+    pub following: Option<NaiveDateTime>,
     /// the writer has confirmed that the occurrences changed on their own whose day the series no longer has are lost
     /// (`ConfirmSeries`)
     #[serde(default)]

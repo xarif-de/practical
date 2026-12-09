@@ -162,6 +162,135 @@ fn rid_local(rid: When, tz: chrono_tz::Tz) -> NaiveDateTime {
     }
 }
 
+/// The local start (user's zone) a value of a date line names (its TZID, else floating / UTC / whole day).
+fn when_local(w: When, tzid: Option<chrono_tz::Tz>, tz: chrono_tz::Tz) -> NaiveDateTime {
+    rid_local(w.instant(tzid), tz)
+}
+
+/// The master block of a stored object without its EXDATEs, alone: its rule's occurrences before any exception.
+fn rule_only(ics: &str) -> AppResult<CalendarObject> {
+    let parts = blocks(ics);
+    let master = parts.iter().filter_map(|p| p.as_ref().ok()).find(|b| is_event(b) && block_rid(b).is_none()).ok_or(AppError::NotFound)?;
+    let mut depth = 0;
+    let m: Block = master
+        .iter()
+        .filter(|l| {
+            if l.starts_with("BEGIN:") {
+                depth += 1;
+            }
+            let keep = !(depth == 1 && matches!(prop_name(l).as_str(), "EXDATE" | "EXRULE"));
+            if l.starts_with("END:") {
+                depth -= 1;
+            }
+            keep
+        })
+        .cloned()
+        .collect();
+    Ok(CalendarObject::import(&standalone(&parts, m), None)?)
+}
+
+/// The local starts of the rule's occurrences (EXDATEs ignored) from the series' start up to `to`.
+fn rule_starts(ics: &str, first: NaiveDateTime, to: NaiveDateTime, tz: chrono_tz::Tz) -> AppResult<Vec<NaiveDateTime>> {
+    let obj = rule_only(ics)?;
+    let CalendarInnerData::Event(main, _) = obj.get_inner().get_inner() else {
+        return Err(AppError::NotFound);
+    };
+    Ok(ical::expand_recurrence(main, Some(ical::to_utc(first, tz) - Duration::days(1)), Some(ical::to_utc(to, tz) + Duration::days(1)), &[]).iter().map(|e| ical::local(&e.dtstart.0, tz).0).filter(|t| *t <= to).collect())
+}
+
+/// Where "this and all following" splits the series for the occurrence that starts at `at` (as the views show it): its
+/// instance's own start (a moved occurrence splits where the rule put it).
+pub fn split_point(obj: &CalendarObject, at: NaiveDateTime, tz: chrono_tz::Tz) -> AppResult<NaiveDateTime> {
+    let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else {
+        return Err(AppError::NotFound);
+    };
+    if !ical::has_rules(main) {
+        return Err(AppError::conflict("err-changed-event"));
+    }
+    occurrence_rid(main, overrides, at, tz).map(|r| rid_local(r, tz)).ok_or(AppError::conflict("err-changed-event"))
+}
+
+/// The series from `split` on, as the editor reads it to change "this and all following": the series' values, its
+/// start moved to `split`, a COUNT reduced by the occurrences before it, the exceptions and extra dates from it on.
+pub(super) fn following_detail(obj: &CalendarObject, mut d: EventDetail, split: NaiveDateTime, tz: chrono_tz::Tz) -> AppResult<EventDetail> {
+    let len = d.end - d.start;
+    let before = rule_starts(&obj.get_ics(), d.start, split, tz)?.into_iter().filter(|t| *t < split).count();
+    d.rrule = d.rrule.map(|r| {
+        r.split(';')
+            .map(|p| match p.strip_prefix("COUNT=").and_then(|n| n.parse::<usize>().ok()) {
+                Some(n) => format!("COUNT={}", n.saturating_sub(before).max(1)),
+                None => p.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(";")
+    });
+    let from = |v: &String| v.as_str() >= &split.format(if v.len() == 10 { "%Y-%m-%d" } else { "%Y-%m-%dT%H:%M:%S" }).to_string()[..];
+    d.exdates.retain(from);
+    d.rdates.retain(from);
+    (d.start, d.end, d.following) = (split, split + len, Some(split));
+    Ok(d)
+}
+
+/// The stored object ended before `split` ("this and all following"): its RRULE ends there (UNTIL in the form RFC
+/// 5545 asks for its DTSTART; COUNT replaced), its EXDATEs and RDATEs from `split` on go, and so do the overrides from
+/// there — handed back (folded blocks) for the series that continues.
+pub(super) fn truncate_ics(ics: &str, split: NaiveDateTime, tz: chrono_tz::Tz) -> AppResult<(String, Vec<String>)> {
+    let mut parts = blocks(ics);
+    let mut moved = vec![];
+    parts.retain(|p| match p {
+        Ok(b) if is_event(b) => match top(b, "RECURRENCE-ID") {
+            Some(l) if When::parse(head_value(l).1).is_some_and(|w| when_local(w, tzid_of(l), tz) >= split) => {
+                moved.push(b.iter().map(|l| ical::fold(l)).collect::<Vec<_>>().join("\r\n"));
+                false
+            }
+            _ => true,
+        },
+        _ => true,
+    });
+    let at = parts.iter().position(|p| p.as_ref().is_ok_and(|b| is_event(b) && block_rid(b).is_none())).ok_or(AppError::NotFound)?;
+    let Ok(master) = &parts[at] else { return Err(AppError::NotFound) };
+    let ds = top(master, "DTSTART").ok_or_else(unsupported)?;
+    let until = match When::parse(head_value(ds).1).ok_or_else(unsupported)? {
+        When::Date(_) => ical::fmt_date(split.date().pred_opt().ok_or(AppError::bad("err-date-range"))?),
+        When::Local(_) if tzid_of(ds).is_none() => ical::fmt_dt(split - Duration::seconds(1)),
+        _ => format!("{}Z", ical::fmt_dt((ical::to_utc(split, tz) - Duration::seconds(1)).naive_utc())),
+    };
+    let mut out: Block = vec![];
+    let mut depth = 0;
+    for l in master {
+        if l.starts_with("BEGIN:") {
+            depth += 1;
+        }
+        let name = prop_name(l);
+        match (depth, name.as_str()) {
+            (1, "RRULE") => {
+                let (head, value) = head_value(l);
+                let rest: Vec<&str> = value.split(';').filter(|p| !p.is_empty() && !p.starts_with("COUNT=") && !p.starts_with("UNTIL=")).collect();
+                out.push(format!("{head}:{};UNTIL={until}", rest.join(";")));
+            }
+            (1, "EXDATE" | "RDATE") => {
+                let (head, value) = head_value(l);
+                let z = tzid_of(l);
+                let keep: Vec<&str> = value.split(',').filter(|x| When::parse(x.split('/').next().unwrap_or(x)).is_some_and(|w| when_local(w, z, tz) < split)).collect();
+                if !keep.is_empty() {
+                    out.push(format!("{head}:{}", keep.join(",")));
+                }
+            }
+            _ => out.push(l.clone()),
+        }
+        if l.starts_with("END:") {
+            depth -= 1;
+        }
+    }
+    parts[at] = Ok(shift_block(&out, 0, false, tz)?);
+    Ok((render(&parts), moved))
+}
+
+/// Whether the rule of the stored series has an occurrence starting at `at` (EXDATEs ignored).
+pub(super) fn rule_has(obj: &CalendarObject, first: NaiveDateTime, at: NaiveDateTime, tz: chrono_tz::Tz) -> AppResult<bool> {
+    Ok(rule_starts(&obj.get_ics(), first, at, tz)?.contains(&at))
+}
+
 fn js<T: serde::Serialize + ?Sized>(v: &T) -> serde_json::Value {
     serde_json::to_value(v).unwrap_or_default()
 }
@@ -197,6 +326,7 @@ fn input_of(d: &EventDetail, tz: chrono_tz::Tz) -> EventInput {
         confirm_visibility: true,
         confirm_alarms: true,
         occurrence: None,
+        following: None,
         confirm_series: false,
     }
 }
@@ -340,6 +470,31 @@ mod tests {
         let gone = exclude_ics(&again, day(21), BER).unwrap();
         assert!(gone.contains("EXDATE;VALUE=DATE:20261021") && !gone.contains("RECURRENCE-ID") && gone.contains("SEQUENCE:1"), "{gone}");
         assert_eq!(shown(&gone), ["10-14 00:00 W", "10-28 00:00 W"]);
+    }
+
+    /// "this and all following" ends the series before the split in its DTSTART's UNTIL form (UTC for a zone or UTC,
+    /// floating, a DATE), drops the exceptions and extra dates from there and hands over the overrides from there
+    #[test]
+    fn truncate_ends_the_series_before_the_split() {
+        let split = NaiveDate::from_ymd_opt(2026, 10, 19).unwrap().and_hms_opt(18, 0, 0).unwrap();
+        for (start, until) in [
+            ("DTSTART;TZID=Europe/Berlin:20261005T180000\nDTEND;TZID=Europe/Berlin:20261005T190000\nEXDATE;TZID=Europe/Berlin:20261012T180000,20261026T180000", "UNTIL=20261019T155959Z"),
+            ("DTSTART:20261005T160000Z\nDTEND:20261005T170000Z", "UNTIL=20261019T155959Z"),
+            ("DTSTART:20261005T180000\nDTEND:20261005T190000", "UNTIL=20261019T175959"),
+        ] {
+            let ics = cal(&format!("BEGIN:VEVENT\nUID:k\nDTSTAMP:20260101T000000Z\nSUMMARY:K\n{start}\nRRULE:FREQ=WEEKLY;COUNT=6\nEND:VEVENT\nBEGIN:VEVENT\nUID:k\nDTSTAMP:20260101T000000Z\nRECURRENCE-ID:20261102T170000Z\nSUMMARY:K2\nDTSTART:20261102T170000Z\nDTEND:20261102T180000Z\nEND:VEVENT"));
+            let (cut, moved) = truncate_ics(&ics, split, BER).unwrap();
+            assert!(cut.contains(&format!("RRULE:FREQ=WEEKLY;{until}")) && !cut.contains("COUNT"), "{start}: {cut}");
+            assert_eq!(moved.len(), 1, "{start}");
+            assert_eq!(shown(&cut).len(), if start.contains("EXDATE") { 1 } else { 2 }, "{start}: {cut}");
+            if start.contains("EXDATE") {
+                assert!(cut.contains("EXDATE;TZID=Europe/Berlin:20261012T180000\r\n"), "{cut}");
+            }
+        }
+        let day = cal("BEGIN:VEVENT\nUID:d\nDTSTAMP:20260101T000000Z\nSUMMARY:D\nDTSTART;VALUE=DATE:20261005\nDTEND;VALUE=DATE:20261006\nRRULE:FREQ=WEEKLY\nRDATE;VALUE=DATE:20261007,20261030\nEND:VEVENT");
+        let (cut, _) = truncate_ics(&day, split.date().and_time(chrono::NaiveTime::MIN), BER).unwrap();
+        assert!(cut.contains("RRULE:FREQ=WEEKLY;UNTIL=20261018") && cut.contains("RDATE;VALUE=DATE:20261007\r\n"), "{cut}");
+        assert_eq!(shown(&cut), ["10-05 00:00 D", "10-07 00:00 D", "10-12 00:00 D"]);
     }
 
     /// the RECURRENCE-ID and EXDATE written in the master's DTSTART form (caldata matches no other): a zone, UTC,

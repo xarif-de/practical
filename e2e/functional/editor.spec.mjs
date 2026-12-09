@@ -151,6 +151,34 @@ test('series: one occurrence alone — edited and deleted on its own; a series e
   expect(await instances(page, '2026-11-16', 'F2 Einzel geändert')).toHaveLength(0);
 });
 
+test('series: this and all following — the series splits there, earlier dates stay; deleting from a date on ends it', async ({ page }) => {
+  await page.goto('/calendar?view=day&date=2026-11-09');
+  const key = await createApi(page, { summary: 'F2 Folge', start: '2026-11-09T08:00:00', end: '2026-11-09T08:30:00', rrule: 'FREQ=WEEKLY;COUNT=4' });
+  // the first date offers no "following": that is the whole series
+  await openEdit(page, key, '2026-11-09', { edit: false });
+  await page.locator('#ed-lock').click();
+  await expect(page.locator('.ask [data-a="following"]')).toHaveCount(0);
+  await page.locator('.ask [data-a=""]').click();
+  // from the 23rd on: another title; the repeat card stays, its count is what is left
+  await openEdit(page, key, '2026-11-23', { scope: 'following' });
+  await expect(page.locator('#ed-hint')).toHaveText(await page.evaluate(() => tr('js-ed-following-hint')));
+  await fillWhen(page, { title: 'F2 Folge neu' });
+  await save(page);
+  for (const day of ['2026-11-09', '2026-11-16']) expect(await instances(page, day, 'F2 Folge')).toHaveLength(1);
+  for (const day of ['2026-11-23', '2026-11-30']) expect(await instances(page, day, 'F2 Folge neu')).toHaveLength(1);
+  expect(await instances(page, '2026-12-07', 'F2 Folge neu')).toHaveLength(0);
+  // delete from the 16th on: only the 9th is left of the old series
+  await openEdit(page, key, '2026-11-16', { edit: false });
+  await page.locator('#ed-delete').click();
+  await page.locator('.ask [data-a="following"]').click();
+  await expect(page.locator('#ed')).toBeHidden();
+  expect(await instances(page, '2026-11-09', 'F2 Folge')).toHaveLength(1);
+  expect(await instances(page, '2026-11-16', 'F2 Folge')).toHaveLength(0);
+  const rest = (await instances(page, '2026-11-23', 'F2 Folge neu'))[0];
+  await api(page, 'DELETE', `/api/events/${key}`);
+  await api(page, 'DELETE', `/api/events/${rest.principal}/${rest.cal_id}/${rest.object_id}`);
+});
+
 test('alarms: add, remove, preset star (restored)', async ({ page }) => {
   await page.goto('/calendar?view=month&date=2026-11-10');
   const before = await api(page, 'GET', '/api/alarm-presets');

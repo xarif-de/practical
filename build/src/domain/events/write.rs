@@ -121,6 +121,9 @@ pub async fn update_event(state: &AppState, user: &Principal, object_id: &str, i
     if let Some(at) = input.occurrence {
         return update_occurrence(state, &cal, object_id, &existing, input, at, tz).await;
     }
+    if input.following.is_some() {
+        return Err(AppError::bad("err-occurrence-move")); // a split writes a second object: `update_following`
+    }
     let CalendarInnerData::Event(main, _) = existing.get_inner().get_inner() else {
         return Err(AppError::NotFound);
     };
@@ -174,6 +177,77 @@ pub async fn delete_occurrence(state: &AppState, user: &Principal, p: &str, c: &
     }
     let (_, rid) = occurrence_object(&existing, at, tz)?;
     let obj = CalendarObject::import(&exclude_ics(&existing.get_ics(), rid, tz)?, None)?;
+    state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
+    Ok(())
+}
+
+/// "This and all following" (`input.following`, the local start the series splits at): the stored series ends before
+/// it (`truncate_ics`), a new series (new UID, the unmodelled lines of the old one carried) starts there from the input;
+/// the overrides from there on move into it, merged as a series save merges them (`merge_overrides`). At the series'
+/// first occurrence it is a plain series save. Both objects are checked before either is written; the old one is
+/// written first (its version as the editor showed it), and put back if the new one then fails. Returns the new
+/// object's id (None: a plain save).
+pub async fn update_following(state: &AppState, user: &Principal, object_id: &str, mut input: EventInput, expected_etag: Option<&str>, default_tz: chrono_tz::Tz) -> AppResult<Option<String>> {
+    let Some(split) = input.following.take() else { return Err(AppError::bad("err-occurrence-move")) };
+    let cal = collections::ensure_calendar(state, user, &input.principal, &input.cal_id, Need::Read).await?;
+    collections::ensure_writable(state, &cal).await?;
+    let tz = user_tz(&input, default_tz);
+    let existing = state.collections().object(&cal, object_id).await?;
+    cal.ensure_seen_whole(&existing)?;
+    if let Some(e) = expected_etag
+        && !e.is_empty()
+        && e != existing.get_etag()
+    {
+        return Err(AppError::conflict("err-changed-event"));
+    }
+    confirm_alarms(&cal, !input.alarms.is_empty(), input.confirm_alarms)?;
+    let old = detail_of(&existing, &cal, object_id, tz, false)?;
+    if split <= old.start {
+        update_event(state, user, object_id, input, expected_etag, default_tz).await?;
+        return Ok(None);
+    }
+    if !rule_has(&existing, old.start, split, tz)? {
+        return Err(AppError::conflict("err-changed-event"));
+    }
+    let (cut, moved) = truncate_ics(&existing.get_ics(), split, tz)?;
+    let uid = uuid::Uuid::new_v4().to_string();
+    let lines = build_vevent(&uid, 0, &input, tz, Some(&split_ics(&existing.get_ics()).0))?;
+    let from = EventDetail { start: split, end: split + (old.end - old.start), ..old.clone() };
+    let (extra, lost) = merge_overrides(&existing, &cal, &from, &input, &lines, tz, moved)?;
+    if lost > 0 && !input.confirm_series {
+        return Err(AppError::ConfirmSeries(lost));
+    }
+    let new_obj = CalendarObject::import(&ical::assemble(if input.all_day { None } else { ical::vtimezone(tz.name()) }, "VEVENT", lines, &extra), None)?;
+    let cut_obj = CalendarObject::import(&cut, None)?;
+    confirm_visibility(&cal, &new_obj, input.confirm_visibility)?;
+    state.collections().put_object(&cal, object_id, cut_obj, true, Some(&existing.get_etag())).await?;
+    if let Err(e) = state.collections().put_object(&cal, &uid, new_obj, false, None).await {
+        let back = CalendarObject::import(&existing.get_ics(), None)?;
+        let _ = state.collections().put_object(&cal, object_id, back, true, None).await;
+        return Err(e.into());
+    }
+    Ok(Some(uid))
+}
+
+/// "This and all following" deleted: the series ends before the occurrence that starts at `at` (`truncate_ics`); at its
+/// first occurrence the whole event goes.
+pub async fn delete_following(state: &AppState, user: &Principal, p: &str, c: &str, object_id: &str, at: NaiveDateTime, expected_etag: Option<&str>, tz: chrono_tz::Tz) -> AppResult<()> {
+    let cal = collections::ensure_calendar(state, user, p, c, Need::Read).await?;
+    collections::ensure_writable(state, &cal).await?;
+    let existing = state.collections().object(&cal, object_id).await?;
+    cal.ensure_seen_whole(&existing)?;
+    if let Some(e) = expected_etag
+        && !e.is_empty()
+        && e != existing.get_etag()
+    {
+        return Err(AppError::conflict("err-changed-event"));
+    }
+    let split = split_point(&existing, at, tz)?;
+    let first = detail_of(&existing, &cal, object_id, tz, false)?.start;
+    if split <= first {
+        return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id).await;
+    }
+    let obj = CalendarObject::import(&truncate_ics(&existing.get_ics(), split, tz)?.0, None)?;
     state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
     Ok(())
 }

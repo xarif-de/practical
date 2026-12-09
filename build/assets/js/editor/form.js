@@ -29,7 +29,7 @@
      own version overwrites the other one (the server's ETag of now) or the other one is loaded (practical.writer) */
   const W = practical.writer(form, { buttons: () => [$('#ed-save'), $('#ed-delete')], error: $('#ed-error'), idle: () => updateButtons(),
     conflict: { overwrite: async flags => { const r = await practical.req(API + '/' + f.key.value); if (!r.ok) return r; f.etag.value = r.data.etag; return put(flags); }, /* with what was confirmed already */
-      reload: () => openEditor(f.key.value, openDate, false, null, occAt, occOne) },
+      reload: () => openEditor(f.key.value, openDate, false, null, occAt, occOne, occFrom) },
     confirm: flags => put(flags) });
   $('#ed-close').onclick = requestClose; const noDiscard = () => { $('#ed-confirm').hidden = true; $('#ed-close').focus(); }; $('#ed-back').onclick = noDiscard; $('#ed-discard').onclick = () => { if (!W.busy) { $('#ed-confirm').hidden = true; afterDiscard(); } };
   addEventListener('keydown', e => { if (e.key === 'Escape') { if (!ed.hidden) { if (!$('#ed-confirm').hidden) noDiscard(); else requestClose(); } pk.hidden = true; } }); // Escape on the "discard?" row = No

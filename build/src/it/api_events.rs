@@ -439,6 +439,50 @@ async fn series_occurrence_alone_and_series_follow() {
     assert_eq!(occurrences(&mut c, &id).await, ["2026-10-05T18:30:00 Pilates", "2026-10-19T20:00:00 Pilates", "2026-11-02T18:30:00 Pilates"]);
 }
 
+/// "This and all following": the series splits at an occurrence — the old one ends before it, a new one starts there
+/// with the change and takes the later changed occurrences along (they keep what they changed); deleting from an
+/// occurrence on ends the series there, from its first one deletes it.
+#[tokio::test]
+async fn series_split_this_and_following() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let series = json!({ "principal": "alice", "cal_id": s.privat, "summary": "Kurs", "start": "2026-10-05T18:00:00", "end": "2026-10-05T19:00:00", "rrule": "FREQ=WEEKLY;COUNT=6" });
+    let id = c.json(Method::POST, "/api/events", series.clone()).await.ok().json()["id"].as_str().unwrap().to_string();
+    let path = format!("/api/events/alice/{}/{id}", s.privat);
+    // one changed alone (the 19th), one deleted alone (the 26th)
+    let mut o = c.get_json(&format!("{path}?at=2026-10-19T18:00:00")).await.ok().json();
+    o["summary"] = json!("Kurs extra");
+    c.json(Method::PUT, &path, o).await.ok();
+    let etag = c.get_json(&path).await.json()["etag"].as_str().unwrap().replace('"', "%22");
+    c.delete(&format!("{path}?at=2026-10-26T18:00:00&etag={etag}")).await.ok();
+    // read from the 12th on: its start, the rule's remaining count, the exceptions from there
+    let d = c.get_json(&format!("{path}?at=2026-10-12T18:00:00&following=true")).await.ok().json();
+    assert_eq!((d["start"].as_str(), d["rrule"].as_str(), d["following"].as_str()), (Some("2026-10-12T18:00:00"), Some("FREQ=WEEKLY;COUNT=5"), Some("2026-10-12T18:00:00")));
+    assert_eq!(d["exdates"], json!(["2026-10-26T18:00:00"]));
+    // from the 12th on: another title, an hour later
+    let mut f = d.clone();
+    (f["summary"], f["start"], f["end"], f["exdates"]) = (json!("Kurs neu"), json!("2026-10-12T19:00:00"), json!("2026-10-12T20:00:00"), json!(["2026-10-26T19:00:00"]));
+    c.json(Method::PUT, &path, f).await.ok();
+    let w = c.get_json("/api/events?start=2026-10-01&end=2026-11-30").await.ok().json();
+    let mine: Vec<(String, String, String)> = w.as_array().unwrap().iter().filter(|i| i["summary"].as_str().unwrap().starts_with("Kurs")).map(|i| (i["start"].as_str().unwrap().to_string(), i["summary"].as_str().unwrap().to_string(), i["object_id"].as_str().unwrap().to_string())).collect();
+    let shown: Vec<String> = mine.iter().map(|(a, b, _)| format!("{a} {b}")).collect();
+    assert_eq!(shown, ["2026-10-05T18:00:00 Kurs", "2026-10-12T19:00:00 Kurs neu", "2026-10-19T19:00:00 Kurs extra", "2026-11-02T19:00:00 Kurs neu", "2026-11-09T19:00:00 Kurs neu"]);
+    let new_id = mine[1].2.clone();
+    assert_ne!(new_id, id, "the series from the 12th on is an object of its own");
+    assert_eq!(mine[2].2, new_id, "the changed occurrence moved along");
+    let old = c.get_json(&path).await.ok().json();
+    assert!(old["rrule"].as_str().unwrap().contains("UNTIL=") && !old["rrule"].as_str().unwrap().contains("COUNT"), "{}", old["rrule"]);
+    assert_eq!(old["has_overrides"], false);
+    // delete from the 2nd of November on: the new series ends; from the old one's first: it goes whole
+    let np = format!("/api/events/alice/{}/{new_id}", s.privat);
+    c.delete(&format!("{np}?at=2026-11-02T19:00:00&following=true")).await.ok();
+    c.delete(&format!("{path}?at=2026-10-05T18:00:00&following=true")).await.ok();
+    assert_eq!(c.get_json(&path).await.status, StatusCode::NOT_FOUND);
+    let w = c.get_json("/api/events?start=2026-10-01&end=2026-11-30").await.ok().json();
+    let left: Vec<String> = w.as_array().unwrap().iter().filter(|i| i["summary"].as_str().unwrap().starts_with("Kurs")).map(|i| i["start"].as_str().unwrap().to_string()).collect();
+    assert_eq!(left, ["2026-10-12T19:00:00", "2026-10-19T19:00:00"]);
+}
+
 /// Start and title of each occurrence of `id` in October 2026 (and early November).
 async fn occurrences(c: &mut crate::testkit::Client, id: &str) -> Vec<String> {
     let w = c.get_json("/api/events?start=2026-10-01&end=2026-11-10").await.ok().json();
