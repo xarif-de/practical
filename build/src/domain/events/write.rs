@@ -177,6 +177,9 @@ pub async fn delete_occurrence(state: &AppState, user: &Principal, p: &str, c: &
     }
     let (_, rid) = occurrence_object(&existing, at, tz)?;
     let obj = CalendarObject::import(&exclude_ics(&existing.get_ics(), rid, tz)?, None)?;
+    if no_occurrence_left(&obj) {
+        return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id).await; // its last date: the event goes
+    }
     state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
     Ok(())
 }
@@ -220,6 +223,11 @@ pub async fn update_following(state: &AppState, user: &Principal, object_id: &st
     let new_obj = CalendarObject::import(&ical::assemble(if input.all_day { None } else { ical::vtimezone(tz.name()) }, "VEVENT", lines, &extra), None)?;
     let cut_obj = CalendarObject::import(&cut, None)?;
     confirm_visibility(&cal, &new_obj, input.confirm_visibility)?;
+    // every earlier date excluded: the series from here on is all there is — a plain series save in place
+    if no_occurrence_left(&cut_obj) {
+        update_event(state, user, object_id, input, expected_etag, default_tz).await?;
+        return Ok(None);
+    }
     state.collections().put_object(&cal, object_id, cut_obj, true, Some(&existing.get_etag())).await?;
     if let Err(e) = state.collections().put_object(&cal, &uid, new_obj, false, None).await {
         let back = CalendarObject::import(&existing.get_ics(), None)?;
@@ -248,6 +256,9 @@ pub async fn delete_following(state: &AppState, user: &Principal, p: &str, c: &s
         return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id).await;
     }
     let obj = CalendarObject::import(&truncate_ics(&existing.get_ics(), split, tz)?.0, None)?;
+    if no_occurrence_left(&obj) {
+        return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id).await; // every earlier date excluded
+    }
     state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
     Ok(())
 }

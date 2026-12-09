@@ -153,6 +153,16 @@ pub fn exclude_ics(ics: &str, rid: When, tz: chrono_tz::Tz) -> AppResult<String>
     Ok(render(&parts))
 }
 
+/// Whether a series has no occurrence left (every date excluded or cut off): it is then deleted, not kept as an empty
+/// object no view shows (`delete_occurrence`, `delete_following`, `update_following`). The expansion stops at 2 048
+/// occurrences (`ical::expand_recurrence`), so an endless rule costs no more.
+pub fn no_occurrence_left(obj: &CalendarObject) -> bool {
+    match obj.get_inner().get_inner() {
+        CalendarInnerData::Event(main, overrides) => ical::expand_recurrence(main, None, None, overrides).is_empty(),
+        _ => false,
+    }
+}
+
 /// The local start (user's zone) of the instance a RECURRENCE-ID instant names.
 fn rid_local(rid: When, tz: chrono_tz::Tz) -> NaiveDateTime {
     match rid {

@@ -483,6 +483,25 @@ async fn series_split_this_and_following() {
     assert_eq!(left, ["2026-10-12T19:00:00", "2026-10-19T19:00:00"]);
 }
 
+/// The last date of a series deleted on its own, or every date before a split excluded: no empty object stays behind.
+#[tokio::test]
+async fn a_series_without_dates_left_is_deleted() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let id = c.json(Method::POST, "/api/events", json!({ "principal": "alice", "cal_id": s.privat, "summary": "Zweimal", "start": "2026-10-05T18:00:00", "end": "2026-10-05T19:00:00", "rrule": "FREQ=WEEKLY;COUNT=2" })).await.ok().json()["id"].as_str().unwrap().to_string();
+    let path = format!("/api/events/alice/{}/{id}", s.privat);
+    c.delete(&format!("{path}?at=2026-10-05T18:00:00")).await.ok();
+    assert_eq!(c.get_json(&path).await.ok().json()["exdates"], json!(["2026-10-05T18:00:00"]));
+    c.delete(&format!("{path}?at=2026-10-12T18:00:00")).await.ok();
+    assert_eq!(c.get_json(&path).await.status, StatusCode::NOT_FOUND, "its last date gone: the event is gone");
+    // from the 12th on, with the 5th excluded: nothing before the split is left, so it goes whole
+    let id = c.json(Method::POST, "/api/events", json!({ "principal": "alice", "cal_id": s.privat, "summary": "Dreimal", "start": "2026-10-05T18:00:00", "end": "2026-10-05T19:00:00", "rrule": "FREQ=WEEKLY;COUNT=3" })).await.ok().json()["id"].as_str().unwrap().to_string();
+    let path = format!("/api/events/alice/{}/{id}", s.privat);
+    c.delete(&format!("{path}?at=2026-10-05T18:00:00")).await.ok();
+    c.delete(&format!("{path}?at=2026-10-12T18:00:00&following=true")).await.ok();
+    assert_eq!(c.get_json(&path).await.status, StatusCode::NOT_FOUND);
+}
+
 /// Start and title of each occurrence of `id` in October 2026 (and early November).
 async fn occurrences(c: &mut crate::testkit::Client, id: &str) -> Vec<String> {
     let w = c.get_json("/api/events?start=2026-10-01&end=2026-11-10").await.ok().json();
