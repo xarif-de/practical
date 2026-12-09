@@ -1,6 +1,6 @@
 //! Test support (compiled for `cargo test` only): golden files, and the real router in-process on a
-//! temporary SQLite file that RustiCal's own migrator created (`create_db_pool(.., true)`) plus our
-//! migrations — the same two steps a production start takes, without the network.
+//! temporary SQLite file: a copy of one made per process by RustiCal's own migrator (`create_db_pool(.., true)`)
+//! plus our migrations — the same two steps a production start takes, without the network.
 //!
 //! Golden files live in `tests/snapshots/`; `UPDATE_SNAPSHOTS=1 cargo test` rewrites them. A missing
 //! file fails the test (it never passes silently).
@@ -218,6 +218,58 @@ pub fn config(db_path: &str) -> Config {
     }
 }
 
+/// The database every `TestApp` starts from, made once per test process: RustiCal's migrator first, exactly as
+/// `rustical serve` does on a fresh volume, then ours, then the holiday rows. Built on a thread and runtime of its own
+/// (a pool belongs to the runtime that opened it; each test has one) and kept as bytes, so no file outlives the run.
+fn template() -> &'static [u8] {
+    static T: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        std::thread::spawn(|| {
+            let dir = temp_dir();
+            let path = dir.join("template.sqlite3");
+            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+                let db = rustical_store_sqlite::create_db_pool(&format!("sqlite://{}", path.display()), true).await.expect("rustical migrations");
+                assert!(crate::db::rustical_schema_present(&db).await.unwrap());
+                crate::db::migrate(&db).await.expect("practical migrations");
+                for lang in ["de", "en"] {
+                    for kind in ["public", "school"] {
+                        let list: Vec<serde_json::Value> = HOLIDAYS_SN_2026
+                            .iter()
+                            .filter(|h| h.0 == kind)
+                            .map(|(_, s, e, n)| {
+                                let (de, en) = n.split_once('|').unwrap();
+                                serde_json::json!({ "start": s, "end": e, "name": if lang == "de" { de } else { en }, "kind": kind, "nationwide": kind == "public", "source": "openholidays", "regions": [] })
+                            })
+                            .collect();
+                        sqlx::query("INSERT INTO practical_holidays (country, subdivision, year, kind, json, fetched_at) VALUES ('DE', 'DE-SN', 2026, ?, ?, '2999-01-01 00:00:00')")
+                            .bind(format!("{kind}2-{lang}"))
+                            .bind(serde_json::Value::Array(list).to_string())
+                            .execute(&db)
+                            .await
+                            .unwrap();
+                    }
+                    // the subdivision list behind the settings page's region names
+                    let subs = serde_json::json!([{ "code": "DE-SN", "name": if lang == "de" { "Sachsen" } else { "Saxony" }, "parent": "DE", "depth": 0, "category": "", "school": false }]);
+                    sqlx::query("INSERT INTO practical_holidays (country, subdivision, year, kind, json, fetched_at) VALUES ('DE', '', 0, ?, ?, '2999-01-01 00:00:00')")
+                        .bind(format!("subdivisions2-{lang}"))
+                        .bind(subs.to_string())
+                        .execute(&db)
+                        .await
+                        .unwrap();
+                }
+                // everything into the main file: the copy is that file alone
+                sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&db).await.unwrap();
+                db.close().await;
+            });
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+            bytes
+        })
+        .join()
+        .expect("template database")
+    })
+}
+
 pub struct TestApp {
     pub state: SharedState,
     pub router: axum::Router,
@@ -251,16 +303,20 @@ impl TestApp {
     pub async fn with(tweak: impl FnOnce(&mut Config)) -> Self {
         let dir = temp_dir();
         let db_path = dir.join("db.sqlite3").to_string_lossy().into_owned();
-        // RustiCal's migrator first, exactly as `rustical serve` does on a fresh volume
+        std::fs::write(&db_path, template()).unwrap();
+        // both migrators again, as every production start runs them: on the migrated copy they find nothing to do
         let db = rustical_store_sqlite::create_db_pool(&format!("sqlite://{db_path}"), true).await.expect("rustical migrations");
-        assert!(crate::db::rustical_schema_present(&db).await.unwrap());
         crate::db::migrate(&db).await.expect("practical migrations");
         let mut config = config(&db_path);
         tweak(&mut config);
         let (changes, _) = tokio::sync::broadcast::channel(256);
         let (dev_reload, _) = tokio::sync::broadcast::channel(16);
         let state: SharedState = Arc::new(AppState::new(crate::state::StateParts {
-            i18n: crate::i18n::I18n::load(),
+            // read-only: one load per process (parsing the four locales cost 16 ms of a 64 ms start, 2026-12-09)
+            i18n: {
+                static I18N: std::sync::OnceLock<Arc<crate::i18n::I18n>> = std::sync::OnceLock::new();
+                I18N.get_or_init(crate::i18n::I18n::load).clone()
+            },
             changes,
             dev_reload,
             // every outbound request fails at once: the discard port refuses, nothing leaves the host
@@ -272,32 +328,6 @@ impl TestApp {
             db,
             config,
         }));
-        for lang in ["de", "en"] {
-            for kind in ["public", "school"] {
-                let list: Vec<serde_json::Value> = HOLIDAYS_SN_2026
-                    .iter()
-                    .filter(|h| h.0 == kind)
-                    .map(|(_, s, e, n)| {
-                        let (de, en) = n.split_once('|').unwrap();
-                        serde_json::json!({ "start": s, "end": e, "name": if lang == "de" { de } else { en }, "kind": kind, "nationwide": kind == "public", "source": "openholidays", "regions": [] })
-                    })
-                    .collect();
-                sqlx::query("INSERT INTO practical_holidays (country, subdivision, year, kind, json, fetched_at) VALUES ('DE', 'DE-SN', 2026, ?, ?, '2999-01-01 00:00:00')")
-                    .bind(format!("{kind}2-{lang}"))
-                    .bind(serde_json::Value::Array(list).to_string())
-                    .execute(&state.db)
-                    .await
-                    .unwrap();
-            }
-            // the subdivision list behind the settings page's region names
-            let subs = serde_json::json!([{ "code": "DE-SN", "name": if lang == "de" { "Sachsen" } else { "Saxony" }, "parent": "DE", "depth": 0, "category": "", "school": false }]);
-            sqlx::query("INSERT INTO practical_holidays (country, subdivision, year, kind, json, fetched_at) VALUES ('DE', '', 0, ?, ?, '2999-01-01 00:00:00')")
-                .bind(format!("subdivisions2-{lang}"))
-                .bind(subs.to_string())
-                .execute(&state.db)
-                .await
-                .unwrap();
-        }
         let sessions = crate::sessions::DbStore::new(state.db.clone());
         let router = crate::build_router_with(&state, sessions.clone()).expect("router");
         Self { state, router, sessions, dir }
@@ -623,3 +653,4 @@ pub fn marks(list: &[(&str, &str, &str, bool, &[&str])]) -> crate::render::Hols 
 pub fn lang(l: &str) -> crate::render::L {
     crate::render::L::new(l, crate::i18n::I18n::load())
 }
+

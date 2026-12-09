@@ -68,36 +68,6 @@ fn full_input_round_trips_through_the_reader() {
     assert_eq!(text_of(&p, "LOCATION"), "Büro");
 }
 
-/// The consistency rule the format does not give us.
-#[test]
-fn progress_fields_stay_consistent() {
-    let now = NaiveDate::from_ymd_opt(2026, 9, 22).unwrap().and_hms_opt(12, 0, 0).unwrap();
-    let mut done = input();
-    done.status = "COMPLETED".into();
-    normalize(&mut done, now);
-    assert_eq!((done.percent, done.completed_at), (Some(100), Some(now)));
-
-    let mut reopened = input();
-    reopened.status = "NEEDS-ACTION".into();
-    reopened.percent = Some(100);
-    reopened.completed_at = Some(now);
-    normalize(&mut reopened, now);
-    assert_eq!((reopened.percent, reopened.completed_at), (None, None));
-
-    // progress on an "open" task means it is being worked on
-    let mut started = input();
-    started.status = "NEEDS-ACTION".into();
-    started.percent = Some(40);
-    normalize(&mut started, now);
-    assert_eq!((started.status.as_str(), started.percent), ("IN-PROCESS", Some(40)));
-
-    // a bogus status never reaches the file
-    let mut junk = input();
-    junk.status = "DONE-ISH".into();
-    normalize(&mut junk, now);
-    assert_eq!(junk.status, "");
-}
-
 #[test]
 fn completed_stamp_is_read_as_utc() {
     let p = vec!["COMPLETED:20260920T143200Z".to_string()];

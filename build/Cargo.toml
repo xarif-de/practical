@@ -168,3 +168,10 @@ incremental = true
 opt-level = 3
 [profile.dev.package.brotli]
 opt-level = 3
+
+# Password and device-secret hashes (argon2 over blake2) are slow unoptimized, and every test
+# that logs in pays it: the 23 uploader tests 37.6 → 7.2 s of test time (cargo test, VM, mean of 3, 2026-12-09). Dev builds only.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

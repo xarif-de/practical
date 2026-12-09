@@ -1,7 +1,9 @@
 //! The reminder loop's fire set over a simulated day: which reminders go out in which minute, with
 //! edits from devices and the UI in between. The loop computes its reminders only when the database
-//! moved (`Plan`); a second app that computes them afresh every minute — the loop as it was — must
-//! fire exactly the same, and both must fire the pinned list.
+//! moved (`Plan`); a second app that computes them afresh — the loop as it was — must fire exactly the
+//! same, and both must fire the pinned list. The second app runs every minute the first fires in and
+//! every third minute between: a reminder is due in at least three consecutive rounds (`tick`'s window,
+//! 2 minutes back to 1 ahead), so one it would fire and the first misses still meets a round of its own.
 
 use super::*;
 use crate::testkit::{TestApp, ics, vevent, vtodo};
@@ -80,20 +82,23 @@ async fn the_same_reminders_fire_in_the_same_minutes() {
     let berlin = chrono_tz::Europe::Berlin;
     // 26 hours of rounds, at second 17 of every minute, from 00:00 local on 2026-10-14
     let start = chrono::DateTime::parse_from_rfc3339("2026-10-13T22:00:17Z").unwrap().with_timezone(&Utc);
-    let mut log: Vec<String> = vec![];
+    let (mut log, mut fresh_rounds): (Vec<String>, usize) = (vec![], 0);
     for m in 0..26 * 60 {
         let now = start + Duration::minutes(m);
         let hm = now.with_timezone(&berlin).format("%H:%M").to_string();
         edit(&cached, &hm).await;
         edit(&fresh, &hm).await;
         let (fired_c, _) = tick(&cached.state, &mut plan_c, watch_c.stamp().await, now).await.unwrap();
-        // the loop of before: everything computed again, nothing cached
-        plan_f = Plan { builds: plan_f.builds, ..Plan::default() };
-        fresh.state.task_cache.clear();
-        let (fired_f, _) = tick(&fresh.state, &mut plan_f, watch_f.stamp().await, now).await.unwrap();
         let at = now.with_timezone(&berlin).format("%d. %H:%M").to_string();
-        let (lc, lf) = (lines(&cached, &at, fired_c).await, lines(&fresh, &at, fired_f).await);
-        assert_eq!(lc, lf, "round at {hm}");
+        let lc = lines(&cached, &at, fired_c).await;
+        if !lc.is_empty() || m % 3 == 0 {
+            // the loop of before: everything computed again, nothing cached
+            plan_f = Plan { builds: plan_f.builds, ..Plan::default() };
+            fresh.state.task_cache.clear();
+            let (fired_f, _) = tick(&fresh.state, &mut plan_f, watch_f.stamp().await, now).await.unwrap();
+            assert_eq!(lc, lines(&fresh, &at, fired_f).await, "round at {hm}");
+            fresh_rounds += 1;
+        }
         log.extend(lc);
     }
     let expected: Vec<String> = [
@@ -114,10 +119,10 @@ async fn the_same_reminders_fire_in_the_same_minutes() {
     .map(|l| l.to_string())
     .collect();
     assert_eq!(log, expected, "\n{}", log.join("\n"));
-    // the fresh app computed every minute; the cached one only after a write (the 5 edits, its own
+    // the fresh app computed in each of its rounds; the cached one only after a write (the 5 edits, its own
     // sent-log rows in the 9 minutes after a fire) or a subscriber's new day (bob's in London at
     // 01:00, alice's at midnight), plus the first round
-    assert_eq!(plan_f.builds, 26 * 60);
+    assert_eq!(plan_f.builds, fresh_rounds);
     assert_eq!(plan_c.builds, 1 + 5 + 9 + 2, "rounds that computed the reminders");
 }
 
