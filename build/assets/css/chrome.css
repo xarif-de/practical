@@ -140,7 +140,7 @@ html[data-scheme=dark] .dayblock { --la: 30%; }
 .dtl .hl, .dtl .hh, .dtl .seam, .dtl .blk, .dtl .now { position: absolute; top: calc(var(--y) * var(--ppm) + var(--z) * var(--seam)); }
 .dtl .hl { left: var(--lbl); right: 0; border-top: 1px solid var(--line); }
 .dtl .hh { left: 0; margin-top: -7px; font-size: 11px; line-height: 14px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.dtl .seam { left: calc(var(--lbl) + 8px); height: calc(var(--g) * var(--seam)); display: flex; align-items: center; font-size: 11px; color: var(--fg-3); white-space: nowrap; }
+.dtl .seam { left: calc(var(--lbl) + 8px); height: calc(var(--g) * var(--seam)); }
 .dtl .blks { position: absolute; left: calc(var(--lbl) + 4px); right: 0; top: 0; bottom: 0; }
 .dtl .ev.blk { box-sizing: border-box; display: block; height: max(calc(var(--d) * var(--ppm) - 2px), 15px); left: calc(var(--l) * 100% + 1px); width: calc(var(--w) * 100% - 3px); margin: 0; padding: 1px 5px; border-radius: 4px; border-left: 3px solid var(--c, var(--c1)); background: color-mix(in srgb, var(--c, var(--c1)) 22%, var(--bg)) !important; font-size: 12px; line-height: 1.25; white-space: normal; text-overflow: clip; overflow: hidden; z-index: 1; } /* !important: grid.css `.ev` clears every chip's background */
 .dtl .blk b { font-weight: 600; } .dtl .blk small { font-size: 11px; } .dtl .blk.long small { display: block; } /* the time in the text colour: --fg-2 on the tint stayed under 4.5:1 (axe color-contrast, 3.8-4.1) */

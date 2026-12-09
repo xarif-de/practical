@@ -10,15 +10,16 @@
 .lrow.we { background: var(--tile-weekend); } .lrow.today { background: color-mix(in srgb, var(--today-tint) 8%, transparent); } .lrow.today b { color: var(--today); }
 .lrow.sel { box-shadow: inset 3px 0 0 var(--accent); }
 .doc { padding: 28px 40px; max-width: 720px; } .doc .sub { color: var(--fg-3); margin-bottom: 24px; }
-.doc article { display: grid; grid-template-columns: 90px 1fr; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+.doc article { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); } /* minmax: a long address in a note widened the column under the day's axis */
 .doc time { font-size: 15px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
-.doc h3 { margin: 0 0 4px; font-size: 17px; font-weight: 600; } .doc p { margin: 0; color: var(--fg-2); font-size: 14px; }
+.doc h3 { margin: 0 0 4px; font-size: 17px; font-weight: 600; } .doc p { margin: 0; color: var(--fg-2); font-size: 14px; overflow-wrap: anywhere; }
+.doc article p { white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 12; overflow: hidden; } /* a note keeps its lines; a long one shows its start (the entry opens it whole) */
 .doc .meta { display: flex; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--fg-3); flex-wrap: wrap; }
 .doc .meta span { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; display: inline-flex; align-items: center; gap: 4px; }
 /* the entry's details: one row per kind, icon in a column of its own (render.rs `day_facts`) */
 .doc .facts { display: grid; grid-template-columns: 18px 1fr; gap: 6px 9px; margin-top: 10px; align-items: start; }
 .doc .facts > .ico { color: var(--fg-3); margin-top: 2px; }
-.doc .fv { font-size: 13px; color: var(--fg-2); display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.doc .fv { font-size: 13px; color: var(--fg-2); display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; } /* 6px: two rows of links 19px high stay 24px apart (axe target-size) */
 .doc .fv.loc { display: grid; gap: 3px; justify-items: start; }
 .doc .cp { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; font: inherit; font-size: 13px; color: var(--fg-2); text-align: left; cursor: pointer; }
 .doc .cp .ico, .doc .st .ico, .doc .lk .ico { width: 15px; height: 15px; color: var(--fg-3); }
@@ -30,11 +31,14 @@
 .doc .lk { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); }
 .doc .lk .ico { color: var(--accent); }
 /* the day's entries beside its axis (day.rs, js/timelines.js): the metro lines run in the list's left gutter (--mc lanes of
-   14px), the axis stays in sight while the list scrolls; .no-tl = folded away by the toggle between them */
-.doc:has(> .dbody) { max-width: 960px; }
-.dbody { display: grid; grid-template-columns: minmax(0, 1fr) 14px 200px; gap: 8px; align-items: start; }
-.dbody > .dtl.day { --ppm: 40px; --lbl: 40px; position: sticky; top: calc(var(--toolbar-h) + 12px); margin-top: 12px; }
-.dbody.no-tl { grid-template-columns: minmax(0, 1fr) 14px; } .dbody.no-tl > .dtl { display: none; }
+   14px), the axis stays in sight while the list scrolls; .no-tl = folded away by the toggle between them.
+   --vis: the height in sight (js/timelines.js `fit`; this fallback: below the sticky bars); the axis fills it (--ppm from its
+   --ty hours), the toggle spans it */
+.doc:has(> .dbody) { max-width: 1400px; padding-inline: 28px; }
+.dbody { --vis: calc(100dvh - var(--sticky-top) - 28px); display: grid; grid-template-columns: minmax(0, 1fr) 20px clamp(200px, 26%, 340px); column-gap: 12px; align-items: start; }
+.dbody > .dtl.day { --ppm: max(22px, calc((var(--vis) - 4px) / var(--ty))); --lbl: 40px; position: sticky; top: calc(var(--toolbar-h) + 12px); margin: 12px 12px 0 0; }
+.dbody > .dl-bar { position: sticky; top: calc(var(--toolbar-h) + 12px); align-self: start; height: var(--vis); margin-top: 12px; opacity: .8; background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.dbody.no-tl { grid-template-columns: minmax(0, 1fr) 20px; } .dbody.no-tl > .dtl { display: none; }
 .mbox { position: relative; --mw: calc(var(--mc) * 14px + 8px); } .mbox > article { margin-left: var(--mw); }
 .mbox > .metro { position: absolute; left: 0; top: 0; width: var(--mw); height: 100%; overflow: visible; pointer-events: none; }
 .metro line { stroke-width: 3px; stroke-linecap: round; } .metro circle { fill: var(--bg); stroke-width: 3px; } .metro line.cx { opacity: .35; stroke-dasharray: 4 4; } .metro circle.cx { opacity: .4; }

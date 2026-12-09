@@ -177,21 +177,21 @@ fn day_axis_lays_overlaps_side_by_side() {
     assert_eq!(place(&short), [("X".into(), 0, 2, 1), ("Y".into(), 1, 2, 1)]);
 }
 
-/// The week view's axis folds the hours without an entry into a seam that names them; a block's place counts the
+/// The week view's axis folds the hours without an entry into an unlabelled seam; a block's place counts the
 /// hours (--y) and folded hours (--z) above it, and the client reads the folding back from data-u.
 #[test]
 fn week_axis_folds_free_hours() {
-    use crate::testkit::{date, instance, lang};
+    use crate::testkit::{date, instance};
     let evs = [instance("a", "x", "Früh", "2026-10-14T09:00", "2026-10-14T10:00"), instance("a", "y", "Spät", "2026-10-14T13:30", "2026-10-14T14:00")];
     let refs: Vec<&Instance> = evs.iter().collect();
     let d = date("2026-10-14");
-    let html = timeline::day_axis(&timeline::slots(&refs, d), d, true, true, true, "", &lang("de"));
+    let html = timeline::day_axis(&timeline::slots(&refs, d), d, true, true, true, "");
     assert!(html.starts_with("<div class=\"dtl\" data-date=\"2026-10-14\" data-a=\"9\" data-u=\"10001\" style=\"--ty:2;--tz:3\">"), "{html}");
-    assert!(html.contains(">frei 10:00–13:00</span>"), "{html}");
+    assert!(html.contains("<span class=\"seam\" aria-hidden=\"true\" style=\"--y:1;--z:0;--g:3\"></span>") && !html.contains("frei"), "{html}");
     assert!(html.contains("style=\"--c:#0a84ff;--y:1.5;--z:3;--d:0.5;--l:0;--w:1\" title=\"Spät\" data-key=\"alice/a/y\"><b>Spät</b> <small>13:30</small>"), "{html}");
     assert!(html.contains("<span class=\"ev blk long\" style=\"--c:#0a84ff;--y:0;--z:0;--d:1;"), "{html}");
     // the day view's axis keeps every hour, pads one on each side and only mirrors the list (no keys, no times)
-    let day = timeline::day_axis(&timeline::slots(&refs, d), d, false, false, false, " day", &lang("de"));
+    let day = timeline::day_axis(&timeline::slots(&refs, d), d, false, false, false, " day");
     assert!(day.starts_with("<div class=\"dtl day\" data-date=\"2026-10-14\" data-a=\"8\" data-u=\"1111111\" style=\"--ty:7;--tz:0\" aria-hidden=\"true\">"), "{day}");
     assert!(!day.contains("data-key") && day.contains("data-k=\"alice/a/x\"") && !day.contains("<small>"), "{day}");
 }

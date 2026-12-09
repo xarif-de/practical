@@ -134,7 +134,7 @@ pub fn day_view(view_date: NaiveDate, today: NaiveDate, instances: &[Instance], 
     // timed entries (a night shift's part of this day included) carry their place on the axis for the metro lines
     // beside the list (js/timelines.js): data-m = start, end (hours on this day), column, cancelled
     let sl = timeline::slots(&evs, view_date);
-    let axis = timeline::day_axis(&sl, view_date, false, false, false, " day", l);
+    let axis = timeline::day_axis(&sl, view_date, false, false, false, " day");
     let cols = sl.iter().map(|x| x.cols).max().unwrap_or(0);
     if !axis.is_empty() {
         let _ = write!(doc, "<div class=\"dbody\"><div class=\"mbox\" style=\"--mc:{cols}\"><svg class=\"metro\" aria-hidden=\"true\"></svg>");

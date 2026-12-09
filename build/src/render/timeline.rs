@@ -80,12 +80,12 @@ pub(super) fn slots<'a>(evs: &[&'a Instance], d: NaiveDate) -> Vec<Slot<'a>> {
     v
 }
 
-/// The axis of one day. `fold`: hours without an entry shrink to a seam that names the free stretch (the week view);
+/// The axis of one day. `fold`: hours without an entry shrink to an unlabelled seam (the week view);
 /// otherwise every hour keeps its height and one free hour pads either end (the day view). `times`: a block also
 /// names its time. `keys`: the blocks are the entries themselves (the week view: `data-key`, focusable through calendar.js
 /// `wireItems`); otherwise the axis only mirrors a list beside it (the day view): hidden from assistive technology, a
 /// block's `data-k` sends its click to the list's entry (js/timelines.js). Empty when the day has no timed entry.
-pub(super) fn day_axis(sl: &[Slot], d: NaiveDate, fold: bool, times: bool, keys: bool, cls: &str, l: &L) -> String {
+pub(super) fn day_axis(sl: &[Slot], d: NaiveDate, fold: bool, times: bool, keys: bool, cls: &str) -> String {
     if sl.is_empty() {
         return String::new();
     }
@@ -105,7 +105,7 @@ pub(super) fn day_axis(sl: &[Slot], d: NaiveDate, fold: bool, times: bool, keys:
     while k <= b - a {
         if k < b - a && !used[k] {
             let g = (k..b - a).take_while(|&x| !used[x]).count();
-            let _ = write!(out, "<span class=\"seam\" aria-hidden=\"true\" style=\"--y:{};--z:{};--g:{g}\">{}</span>", y[k], z[k], e(&l.ta("v-free-hours", &[("from", format!("{:02}:00", a + k).into()), ("to", format!("{:02}:00", a + k + g).into())])));
+            let _ = write!(out, "<span class=\"seam\" aria-hidden=\"true\" style=\"--y:{};--z:{};--g:{g}\"></span>", y[k], z[k]);
             k += g;
             continue;
         }

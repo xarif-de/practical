@@ -61,7 +61,7 @@ pub fn week_blocks(start: NaiveDate, count: usize, today: NaiveDate, instances: 
             let mut items = String::new();
             // the day's timed entries stand on its axis (timeline.rs), all-day and multi-day ones in the list above it
             let timed: Vec<&Instance> = evs.iter().copied().filter(|i| !i.all_day && !i.multi_day()).collect();
-            let axis = timeline::day_axis(&timeline::slots(&timed, d), d, true, true, true, "", l);
+            let axis = timeline::day_axis(&timeline::slots(&timed, d), d, true, true, true, "");
             for i in evs {
                 if !i.multi_day() && !i.all_day {
                     continue;

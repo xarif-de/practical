@@ -55,7 +55,16 @@
     if (doc && doc.dataset.date === day && h >= T0 && h <= T1) { const y = f(h); svg.append(node('line', { x1: -4, y1: y, x2: (n - 1) * LANE + 12, y2: y }, 'nowl')); }
   }
   const seen = new WeakSet(), ro = 'ResizeObserver' in window ? new ResizeObserver(es => es.forEach(e => metro(e.target))) : null;
+  /* the axis and its toggle fill the window below where they start (--vis, views.css): seen whole without scrolling; once
+     the page scrolls they stick higher up, and the room below stays free */
+  const fit = body => {
+    const m = body.closest('main'); if (!m) return; // the page scrolls in <main> (frame.css), below the top bar
+    const top = body.getBoundingClientRect().top - m.getBoundingClientRect().top + m.scrollTop;
+    body.style.setProperty('--vis', Math.max(240, m.clientHeight - top - 28) + 'px');
+  };
+  addEventListener('resize', () => $$('.dbody').forEach(fit));
   function toggle(body) {
+    fit(body);
     const bar = $(':scope > .dl-bar', body); if (!bar) return;
     const set = on => { body.classList.toggle('no-tl', !on); bar.setAttribute('aria-expanded', on ? 'true' : 'false'); };
     set(localStorage.daytl !== '0');
