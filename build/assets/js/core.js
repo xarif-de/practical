@@ -66,7 +66,7 @@
     // what a note (DESCRIPTION) links and mentions; the editor's note card reads and detects them (noteHtml, ntDetect)
     noteRe: { RE_URL: /\bhttps?:\/\/[^\s<>"')\]]+/gi, RE_MAIL: /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g, RE_TEL: /(?<![\w@.+-])\+?\d[\d ()\/-]{6,}\d(?![\w@])/g, RE_MENTION: /(?<![\w.])([@#!])(\p{L}[\p{L}\p{N}.-]*(?: \p{Lu}[\p{L}\p{N}.-]*){0,2})/gu },
     /* a note as the view's HTML. Each pattern runs over the plain text, in this order: URLs, e-mail addresses,
-       phone numbers, @/#/! mentions; a later one only where no earlier one matched, so a URL that holds
+       phone numbers, rules written as text, @/#/! mentions; a later one only where no earlier one matched, so a URL that holds
        `x@y.de` or `#tag` stays one link. Every piece of the text is escaped once. Shared (not inside the
        editor) so e2e/functional can test it directly. */
     noteHtml: t => {
@@ -75,6 +75,7 @@
       take(R.RE_URL, ([u]) => `<a href="${e(u)}" target="_blank" rel="noopener">${e(u)}</a>`);
       take(R.RE_MAIL, ([m]) => `<a href="mailto:${e(m)}">${e(m)}</a>`);
       take(R.RE_TEL, ([m]) => `<a href="tel:${m.replace(/[^\d+]/g, '')}">${e(m)}</a>`);
+      take(/([_=~*─━—‗-])\1{9,}/gu, () => '<span class="nt-rule"></span>'); // a rule written as text (Teams' ____…): a line, never wrapped (richtext::rules)
       take(R.RE_MENTION, ([, p, v]) => { const name = v.replace(/[.,;:!?]+$/, ''); return `<span class="nt-m" data-k="${p}" data-v="${e(name)}">${e(name)}</span>${e(v.slice(name.length))}`; });
       let h = '', i = 0;
       for (const x of hits.sort((x, y) => x.a - y.a)) { h += e(t.slice(i, x.a)) + x.html; i = x.b; }

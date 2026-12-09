@@ -78,6 +78,11 @@ password-auth = { version = "2.0", features = ["argon2", "pbkdf2"] }
 serde_path_to_error = "0.1"
 serde_urlencoded = "0.7"
 # --- new direct crates (each with its reason)
+# Already linked through RustiCal (rustical_store, caldata; same version): the day view picks the formatted copy of a
+# note whose words match DESCRIPTION (domain/richtext.rs `matching`, as js/editor/note.js `ntWords`); it::assets
+# scans the sources for icon names. unicode-normalization (linked through idna) gives ntWords' NFC.
+regex = "=1.13.2"
+unicode-normalization = "0.1.26"
 # Translations as Fluent .ftl files. fluent-bundle + unic-langid are the
 # minimal pair; fluent-templates would add ignore/flume/walkdir for a feature
 # (runtime directory scanning) we do not use.
@@ -105,8 +110,6 @@ mimalloc = { version = "0.1", default-features = false }
 # Tests only (testkit.rs, it/http.rs: `ServiceExt::oneshot` drives the router without a socket); in axum's graph.
 [dev-dependencies]
 tower = "=0.5.3"
-# tests only: it::assets scans the sources for icon names
-regex = "=1.13.2"
 # its `test` feature: resolved collections for unit tests that need no store (never in a release build)
 rustical_store = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.1", features = ["test"] }
 

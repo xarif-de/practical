@@ -479,6 +479,7 @@
     $$('.doc [data-map]', scope).forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); const q = encodeURIComponent(b.dataset.q);
       window.open(b.dataset.map === 'osm' ? 'https://www.openstreetmap.org/search?query=' + q : 'https://www.google.com/maps/search/?api=1&query=' + q, '_blank', 'noopener'); });
     $$('.doc a.lk', scope).forEach(a => a.onclick = e => e.stopPropagation());
+    $$('.doc .note a', scope).forEach(a => { a.target = '_blank'; a.rel = 'noopener'; a.onclick = e => e.stopPropagation(); }); // a formatted note's links open, not the entry
     $$('.add', scope).forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); const d = b.closest('[data-date]'); edOpen(null, d ? d.dataset.date : state.date); });
   }
   function wire() {

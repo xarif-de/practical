@@ -124,6 +124,8 @@ button.rbadge { cursor: pointer; border: 0; font: inherit; font-size: 10.5px; } 
 .ed .tn-note h1 { font: 700 18px/1.3 var(--font-display); margin: 6px 0 2px; } .ed .tn-note h2 { font: 700 16px/1.3 var(--font-display); margin: 4px 0 2px; } .ed .tn-note h3 { font: 700 14.5px/1.35 var(--font-display); margin: 2px 0; }
 .ed .tn-note ul, .ed .tn-note ol { margin: 2px 0; padding-left: 22px; }
 .ed .tn-note a { color: var(--accent); }
+/* a rule written as text (Teams' ____…, js/core.js noteHtml): a line across the note, never wrapped */
+.nt-rule { display: inline-block; width: 100%; height: 0; border-top: 1px solid var(--line); vertical-align: middle; }
 html[data-scheme=dark] .ed .tn-note span[style*="background"] { color: #1d1d1f; } /* a highlight stays readable in dark mode */
 .ed .tn-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 8px; border-top: 1px solid var(--line); }
 .ed .tn-bar button { all: unset; box-sizing: border-box; width: 30px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--fg-2); cursor: pointer; }

@@ -215,9 +215,73 @@ pub fn save(props: Option<&[String]>, uid: &str, plain: &str, html: Option<&str>
     (lines(plain, html.unwrap_or(""), is_google(props, uid)), false)
 }
 
+macro_rules! re {
+    ($r:expr) => {{
+        static R: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new($r).unwrap());
+        &*R
+    }};
+}
+
+/// The words of a note, as js/editor/note.js `ntWords`: what an app's plain text and our HTML's text share (no link
+/// addresses, no list marks, no spacing — each app writes those its own way).
+fn words(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let s: String = s.nfc().collect();
+    let s = re!(r"(?i)\s*<(https?|mailto|tel):[^>]*>|\s*\((https?|mailto):[^)]*\)|\bhttps?://\S+").replace_all(&s, " ");
+    let s = re!(r"(?m)^[ \t]*([-*•]|\d+[.)])[ \t]+").replace_all(&s, "");
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// The text of a cleaned copy: a tag is a break (the words of two blocks stay apart), the entities [`clean`] writes
+/// are no words.
+fn text_of(html: &str) -> String {
+    let t = re!(r"<[^>]*>").replace_all(html, "\n");
+    re!(r"&(amp|lt|gt|quot|nbsp|#\d+);").replace_all(&t, " ").into_owned()
+}
+
+/// The formatted copy the day view shows: the first one whose words still are DESCRIPTION's (another app's plain edit
+/// leaves the others stale), Google's always — the editor's choice (js/editor/note.js `ntSet`).
+pub fn matching<'a>(plain: &str, rich: &'a [Copy]) -> Option<&'a Copy> {
+    let w = words(plain);
+    rich.iter().find(|c| c.kind == "google" || words(&text_of(&c.html)) == w)
+}
+
+/// A horizontal rule written as text (Teams' `____…` line, `-----`, `=====`): ten or more of one such character,
+/// shown as a line that neither wraps nor overflows (js/core.js `noteHtml` does the same in the editor). Only the
+/// text between tags: an attribute (a link's address) keeps its characters.
+pub fn rules(html: &str) -> String {
+    let rule = |t: &str| re!(r"_{10,}|-{10,}|={10,}|~{10,}|\*{10,}|─{10,}|━{10,}|—{10,}|‗{10,}").replace_all(t, "<span class=\"nt-rule\"></span>").into_owned();
+    let (mut out, mut last) = (String::with_capacity(html.len()), 0);
+    for m in re!(r"<[^>]*>").find_iter(html) {
+        out += &rule(&html[last..m.start()]);
+        out += m.as_str();
+        last = m.end();
+    }
+    out + &rule(&html[last..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_day_view_takes_the_copy_whose_words_match() {
+        let plain = "Agenda\n- Begrüßung <https://x.de/a>\n1. Demo\n\n________________________________________________________________________________\nMicrosoft Teams";
+        let fresh = Copy { kind: "x-alt-desc".into(), html: "<p><b>Agenda</b></p><ul><li><a href=\"https://x.de/a\">Begrüßung</a></li></ul><ol><li>Demo</li></ol><div>________________________________________________________________________________</div><p>Microsoft&nbsp;Teams</p>".into() };
+        let stale = Copy { kind: "altrep".into(), html: "<p><b>Agenda</b> alt</p>".into() };
+        assert_eq!(matching(plain, &[stale.clone(), fresh.clone()]), Some(&fresh));
+        assert_eq!(matching("ganz anders", &[stale, fresh]), None);
+        // the words of two blocks stay apart: "a</p><p>https://…" is no word "ahttps"
+        let two = Copy { kind: "x".into(), html: "<p>a</p><p>https://x.de b</p>".into() };
+        assert_eq!(matching("a\nhttps://x.de b", std::slice::from_ref(&two)), Some(&two));
+    }
+
+    #[test]
+    fn a_rule_written_as_text_becomes_a_line() {
+        assert_eq!(rules("<p>a</p><div>____________</div><a href=\"https://x.de/----------\">l</a>"), "<p>a</p><div><span class=\"nt-rule\"></span></div><a href=\"https://x.de/----------\">l</a>");
+        assert_eq!(rules("x\n=========="), "x\n<span class=\"nt-rule\"></span>");
+        assert_eq!(rules("a -- b ---- c"), "a -- b ---- c");
+    }
 
     #[test]
     fn clean_keeps_the_allowlist_only() {

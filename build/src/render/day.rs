@@ -119,6 +119,23 @@ pub fn day_rows(start: NaiveDate, count: usize, today: NaiveDate, sel: Option<Na
     out
 }
 
+/// An entry's note in the day's document: formatted as the editor shows it when a formatted copy still matches the
+/// plain text (richtext::matching), else the plain text; a rule written as text is a line (richtext::rules). Only
+/// while `left` (bytes of notes per page, `events::NOTES_PER_RESPONSE`) holds it.
+fn day_note(i: &Instance, d: Option<&EventDetail>, left: &mut usize) -> String {
+    let plain: &str = d.map_or(&i.description, |d| &d.description);
+    let note = match d.and_then(|d| crate::domain::richtext::matching(plain, &d.description_rich)) {
+        Some(c) => format!("<div class=\"note\">{}</div>", crate::domain::richtext::rules(&c.html)),
+        None if !plain.trim().is_empty() => format!("<p>{}</p>", crate::domain::richtext::rules(&e(plain))),
+        None => return String::new(),
+    };
+    if note.len() > *left {
+        return String::new();
+    }
+    *left -= note.len();
+    note
+}
+
 pub fn day_view(view_date: NaiveDate, today: NaiveDate, instances: &[Instance], l: &L, cal_names: &str, details: &HashMap<String, EventDetail>, hol: &Hols) -> String {
     let idx = by_day(instances, view_date, view_date + Duration::days(1));
     let (ds, de) = day_window(view_date);
@@ -144,7 +161,7 @@ pub fn day_view(view_date: NaiveDate, today: NaiveDate, instances: &[Instance], 
         let time = if i.all_day { l.t("v-all-day").to_string() } else if i.end > i.start { format!("{}–{}", i.time_label(), i.end_label()) } else { i.time_label() };
         let _ = write!(doc, "<article class=\"lnk\" data-key=\"{}\" data-date=\"{}\"{m}><time>{time}</time><div><h3>{}</h3>{}{}</div></article>",
             e(&i.key()), i.start_date(), e(&i.summary),
-            if i.description.is_empty() || i.description.len() > notes_left { String::new() } else { notes_left -= i.description.len(); format!("<p>{}</p>", e(&i.description)) },
+            day_note(i, details.get(&i.key()), &mut notes_left),
             day_facts(i, details.get(&i.key()), l));
     }
     if !axis.is_empty() {
