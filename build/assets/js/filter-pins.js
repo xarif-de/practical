@@ -6,7 +6,7 @@
    own rows — keep each other's pins). Saves run one after another; when the last one is answered, stars and switches
    show the server's list (a failed save falls back to the last list it answered). */
 (function () {
-  const { $, $$, send, tell } = window.practical, bar = $('.topbar .qsbar');
+  const { $, $$, req, tell } = window.practical, bar = $('.topbar .qsbar');
   if (!bar) return;
   const starOf = k => $$('.filter .pinstar').find(s => s.dataset.pin === k);
   const sync = () => $$('.qs', bar).forEach(b => { const s = starOf(b.dataset.pin); if (s) b.setAttribute('aria-pressed', $('input.eyed', s.closest('.frow')).checked); });
@@ -32,7 +32,7 @@
     show($$('.filter .pinstar').filter(x => x === s ? on : x.getAttribute('aria-pressed') === 'true').map(x => x.dataset.pin));
     pending++;
     queue = queue.then(async () => {
-      const r = await send('/settings/filter-pin', 'POST', { key, on });
+      const r = await req('/settings/filter-pin', { method: 'POST', json: { key, on }, keepalive: true }); // keepalive: a reload or a link right after the click still saves it
       if (r.ok) known = r.data; else tell(r);
       if (!--pending || !r.ok) show(known);
     });

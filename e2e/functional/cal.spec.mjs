@@ -504,8 +504,10 @@ test('a starred filter row is a quick switch left of the filter: it hides and sh
   await expect(page.locator('header .qsbar .qs:not([hidden])')).toHaveAttribute('aria-label', 'Arbeit');
   await open(page, cal('month'));
   await f.locator('> button').click();
+  const saved = page.waitForResponse(r => r.url().endsWith('/settings/filter-pin'));
   await star('Arbeit').click();
   await expect(pins).toHaveCount(0);
+  await saved; // the reload asks the server: once it has the change (under load the reload could overtake the save)
   await page.reload();
   await expect(pins).toHaveCount(0);
   // a double click saves twice, one after the other: star, switch and server agree afterwards (unpinned again)
