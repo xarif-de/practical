@@ -163,8 +163,10 @@ async fn confirm_page(State(state): State<SharedState>, user: Principal, ctx: Pa
 /// "done" with what DAVx⁵ asks next (this user's account and collections), or "gone" for `None`.
 async fn done(state: &SharedState, user: &Principal, ctx: PageCtx, id: String, host: String, confirmed: Option<(String, String)>) -> AppResult<ConfirmPage> {
     let Some((ua, name)) = confirmed else { return Ok(ConfirmPage::new(ctx, id, "gone", host)) };
-    let books: Vec<String> = crate::domain::collections::addressbooks_for(state, user, false).await?.into_iter().map(|a| a.displayname).collect();
-    let calendars = connect::davx5_calendars(crate::domain::collections::calendars_for(state, user, false).await?.into_iter().map(|c| c.displayname), &books);
+    let abs = crate::domain::collections::addressbooks_for(state, user, false).await?;
+    let own: Vec<String> = abs.iter().filter(|a| !a.view.is_copy()).map(|a| a.displayname.clone()).collect();
+    let books: Vec<String> = abs.into_iter().map(|a| a.displayname).collect();
+    let calendars = connect::davx5_calendars(crate::domain::collections::calendars_for(state, user, false).await?.into_iter().map(|c| c.displayname), &own);
     Ok(ConfirmPage { app: app_label(&ua), name, account: user.id.clone(), calendars, addressbooks: books, ..ConfirmPage::new(ctx, id, "done", host) })
 }
 

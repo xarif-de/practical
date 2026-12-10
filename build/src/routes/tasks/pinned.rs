@@ -5,7 +5,7 @@ use crate::testkit::date;
 
 fn task(summary: &str, completed: Option<&str>, due: Option<&str>) -> Task {
     let at = |s: &str| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
-    Task { principal: "p".into(), cal_id: "c".into(), cal_name: String::new(), color: String::new(), object_id: summary.into(), uid: summary.into(), summary: summary.into(), description: String::new(), location: String::new(), start: None, start_all_day: false, due: due.map(at), due_all_day: false, status: "COMPLETED".into(), percent: None, completed_at: completed.map(at), priority: 0, class: String::new(), categories: vec![], alarms: 0, links: 0, created: None, extra: Default::default() }
+    Task { principal: "p".into(), cal_id: "c".into(), cal_name: String::new(), color: String::new(), object_id: summary.into(), uid: summary.into(), summary: summary.into(), description: String::new(), location: String::new(), start: None, start_all_day: false, due: due.map(at), due_all_day: false, status: "COMPLETED".into(), percent: None, completed_at: completed.map(at), priority: 0, class: String::new(), categories: vec![], alarms: 0, links: 0, created: None, ro: false, extra: Default::default() }
 }
 
 #[test]

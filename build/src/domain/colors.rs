@@ -77,9 +77,8 @@ async fn object_sources(state: &AppState, cal: &CalInfo) -> AppResult<Vec<Source
             key: format!("{}/{}/{}", cal.principal, cal.id, o.id),
             cal: Some(cal.displayname.clone()),
             cal_color: Some(cal.color.clone()),
-            // the optimiser recolours only the user's own calendars' objects: a share's are its owner's, a group calendar's
-            // every member's (as a category rule's lock, which holds in the user's own calendars only)
-            editable: !cal.read_only && !cal.view.is_copy() && !cal.is_group,
+            // the optimiser recolours only the user's own calendars' objects, their groups' included: a share's are its owner's
+            editable: !cal.read_only && !cal.view.is_copy(),
             cats: o.categories.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
         });
     }
@@ -97,7 +96,7 @@ pub async fn category_objects(state: &AppState, user: &Principal, scope: &str, n
     for cal in collections::calendars_for(state, user, false).await? {
         let path = format!("{}/{}", cal.principal, cal.id);
         let s = section_of(&cal);
-        if s == Section::Read || !only.map_or(matches!(s, Section::Own | Section::Group), |o| o.contains(&path)) {
+        if s == Section::Read || !only.map_or(s == Section::Own, |o| o.contains(&path)) {
             continue;
         }
         for o in events::object_meta(state, &cal).await?.objs.iter().filter(|o| o.event == (scope == "event") && matches!(scope, "event" | "task")) {

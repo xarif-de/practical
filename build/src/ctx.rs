@@ -69,6 +69,13 @@ impl PageCtx {
     pub fn t1(&self, key: &str, name: &str, value: &str) -> String {
         self.i18n.t1(&self.lang, key, name, FluentValue::from(value.to_string()))
     }
+    /// Message with two named text arguments.
+    pub fn t2(&self, key: &str, name: &str, value: &str, name2: &str, value2: &str) -> String {
+        let mut a = FluentArgs::new();
+        a.set(name.to_string(), FluentValue::from(value.to_string()));
+        a.set(name2.to_string(), FluentValue::from(value2.to_string()));
+        self.i18n.t_args(&self.lang, key, Some(&a))
+    }
     /// A plural message for a data attribute app.js formats (`I18n::plural_json`: its forms, the number as `{n}`).
     pub fn tp(&self, key: &str) -> String {
         self.i18n.plural_json(&self.lang, key)

@@ -489,6 +489,10 @@ pub async fn delete_calendar(state: &AppState, user: &Principal, owner: &str, id
     // a calendar a PractiCalUploader device manages is removed there (deselected) or with the device; one it
     // deselected waits in the trash and may be purged from there
     let in_trash = c.deleted_at.is_some();
+    // purged only from the trash: a group calendar is every member's, so no one member wipes a live one at once
+    if hard && !in_trash {
+        return Err(AppError::bad("err-purge-not-trashed"));
+    }
     if !in_trash && crate::domain::uploader::managed(state).await?.contains(&(a.owner().to_string(), a.id().to_string())) {
         return Err(AppError::bad("err-calendar-managed"));
     }
@@ -549,9 +553,13 @@ pub async fn update_addressbook(state: &AppState, user: &Principal, owner: &str,
 }
 
 pub async fn delete_addressbook(state: &AppState, user: &Principal, owner: &str, id: &str, hard: bool) -> AppResult<()> {
-    let (a, _) = state.collections().ensure_addressbook(user, owner, id, Need::Read, true).await?;
+    let (a, ab) = state.collections().ensure_addressbook(user, owner, id, Need::Read, true).await?;
     if !a.is_own() {
         return state.collections().delete_addressbook(&a, false).await;
+    }
+    // purged only from the trash (as `delete_calendar`)
+    if hard && ab.deleted_at.is_none() {
+        return Err(AppError::bad("err-purge-not-trashed"));
     }
     state.collections().delete_addressbook(&a, hard).await?;
     crate::domain::remote::unlink_collection(state, a.owner(), crate::domain::remote::dav::Kind::Ab, a.id()).await;

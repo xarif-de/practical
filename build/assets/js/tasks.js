@@ -103,7 +103,8 @@
     if (t.status === 'IN-PROCESS') out.push(`<span class="tchip">${ic('dots', 'xs')}${T.doing}</span>`);
     return out.join('');
   }
-  const cbox = t => `<button class="tcb${t.status === 'IN-PROCESS' ? ' pp' : ''}" role="checkbox" aria-checked="${isDone(t)}" data-tog="${esc(key(t))}" title="${T.done}">${ic(t.status === 'IN-PROCESS' ? 'dots' : 'check', 'xs')}</button>`;
+  // a task the user cannot change (`ro`: read-only calendar, or seen shortened through a share) shows its state, inert
+  const cbox = t => `<button class="tcb${t.status === 'IN-PROCESS' ? ' pp' : ''}" role="checkbox" aria-checked="${isDone(t)}" data-tog="${esc(key(t))}" title="${T.done}"${t.ro ? ' disabled' : ''}>${ic(t.status === 'IN-PROCESS' ? 'dots' : 'check', 'xs')}</button>`;
 
   /* sort field and direction live in the page toolbar, between lookback and view switch; the
      direction button always shows the current order. The history lists by completion only, so
@@ -317,7 +318,7 @@
         <h2${isDone(t) ? ' class="off"' : ''}>${esc(t.summary)}</h2>${o ? '' :
         `${t.description ? `<p class="dsc">${esc(t.description)}</p>` : ''}<div class="fx">${chips(t)}<span class="tchip">${ic('calendar', 'xs')}${esc(t.cal_name)}</span></div>
          ${p > 0 && p < 100 ? `<div class="pb"><i style="width:${p}%"></i></div>` : ''}
-         <div class="act"><button class="btn" data-tog="${esc(key(t))}">${isDone(t) ? '↺' : '✓'}</button><button class="btn icon-btn" data-open title="${esc(T.edit)}" aria-label="${esc(T.edit)}">${ic('pencil')}</button><button class="btn" data-next>→</button></div>`}</div>`;
+         <div class="act"><button class="btn" data-tog="${esc(key(t))}"${t.ro ? ' disabled' : ''}>${isDone(t) ? '↺' : '✓'}</button><button class="btn icon-btn" data-open title="${esc(T.edit)}" aria-label="${esc(T.edit)}">${ic('pencil')}</button><button class="btn" data-next>→</button></div>`}</div>`;
     }
     return h + `</div><div class="tkcnt">${list.length ? deckI + 1 : 0} ${T.count} ${list.length}</div><div class="tkkeys">${esc(T.keys)}</div>`;
   }
@@ -431,7 +432,7 @@
   async function put(k, body) { return practical.tell(await practical.send('/api/tasks/' + k, 'PUT', body)).ok; }
   // one click or key press is easily an accident: finishing a task asks first (reopening does not)
   async function toggle(k) {
-    const t = TASKS.find(x => key(x) === k); if (!t) return;
+    const t = TASKS.find(x => key(x) === k); if (!t || t.ro) return;
     if (!isDone(t) && !await askYesNo(T.askDone.replace('%t', t.summary), T.yes, T.no)) return;
     if (await put(k, { principal: t.principal, cal_id: t.cal_id, summary: t.summary, completed: !isDone(t) })) { if (view === 'table') refresh(k); else reload(); }
   }

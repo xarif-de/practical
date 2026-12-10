@@ -59,15 +59,15 @@
   window.askRich = (text, html, yes, no) =>
     askBox(text, practical.dbtn('second', 'x', no, 'data-a="0"', 'Esc') + practical.dbtn('btn-primary', 'check', yes, 'data-a="1"', '↵'), true, html).then(v => v === '1');
   /* a choice of calendars (settings "Kategorien": rename, delete; a category colour's recolour): `rows` [{key, name,
-     by, color, section, count, affects, affects_more}] (GET /api/categories/where) as checkboxes — own and group ones
-     ticked, write shares not, read-only ones shown dimmed and never ticked; `field` (a rename) adds the name field
+     by, color, section, count, affects, affects_more}] (GET /api/categories/where) as checkboxes — own ones (groups'
+     included) ticked, write shares not, read-only ones shown dimmed and never ticked; `field` (a rename) adds the name field
      above; `note(rows ticked)` is the line under the list, followed by the warning that a ticked write share's change
      cannot be undone. Resolves { cals, value } or null (cancel, Escape). "Yes"
      stays off while nothing is ticked or the field is empty or unchanged. */
   window.askCals = ({ text, rows, field, yes, no, danger, note }) => new Promise(done => {
     const h = practical.esc, d = document.createElement('div');
     d.className = 'ask'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', text);
-    const row = r => { const ro = r.section === 'read'; return `<label class="cp-row${ro ? ' ro' : ''}"><input type="checkbox" value="${h(r.key)}"${!ro && (r.section === 'own' || r.section === 'group') ? ' checked' : ''}${ro ? ' disabled' : ''}><i class="cp-dot" style="background:${h(r.color)}"></i><span class="cp-name">${h(r.name)}<small>${h(tr('js-cp-' + r.section, { by: r.by || '' }))}</small></span><span class="cp-n">${r.count}</span></label>`; };
+    const row = r => { const ro = r.section === 'read'; return `<label class="cp-row${ro ? ' ro' : ''}"><input type="checkbox" value="${h(r.key)}"${!ro && r.section === 'own' ? ' checked' : ''}${ro ? ' disabled' : ''}><i class="cp-dot" style="background:${h(r.color)}"></i><span class="cp-name">${h(r.name)}<small>${h(r.section === 'own' && r.by ? tr('js-cp-group', { by: r.by }) : tr('js-cp-' + r.section, { by: r.by || '' }))}</small></span><span class="cp-n">${r.count}</span></label>`; };
     d.innerHTML = `<form class="ask-box cp"><p class="cp-q"></p>${field ? `<label class="ask-type"><span>${h(field.label)}</span><input type="text" autocomplete="off" maxlength="80"></label>` : ''}<div class="cp-list" role="group" aria-label="${h(tr('js-cp-cals'))}">${rows.map(row).join('')}</div><div class="cp-note" aria-live="polite"></div><div class="ask-acts dlg-acts">${practical.dbtn('second', 'x', no, 'data-a="0"', 'Esc')}${practical.dbtn('btn-primary' + (danger ? ' danger' : ''), danger || 'check', yes, 'data-a="1"', '↵')}</div></form>`;
     d.querySelector('.cp-q').textContent = text;
     const inp = d.querySelector('.ask-type input'), ok = d.querySelector('.btn-primary'), prev = document.activeElement;

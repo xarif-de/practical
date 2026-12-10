@@ -142,6 +142,10 @@ de js-rx-min 0: %n Minuten vorher
 de js-rx-min 1: %n Minute vorher
 de js-rx-min 2: %n Minuten vorher
 de js-rx-min 5: %n Minuten vorher
+de js-set-alarms-dropped 0: Die Erinnerungen von %n Einträgen wurden nicht übernommen: In einem geteilten Kalender gelten nur die seines Besitzers.
+de js-set-alarms-dropped 1: Die Erinnerungen von %n Eintrag wurden nicht übernommen: In einem geteilten Kalender gelten nur die seines Besitzers.
+de js-set-alarms-dropped 2: Die Erinnerungen von %n Einträgen wurden nicht übernommen: In einem geteilten Kalender gelten nur die seines Besitzers.
+de js-set-alarms-dropped 5: Die Erinnerungen von %n Einträgen wurden nicht übernommen: In einem geteilten Kalender gelten nur die seines Besitzers.
 de js-set-imported 0: %n Objekte importiert.
 de js-set-imported 1: %n Objekt importiert.
 de js-set-imported 2: %n Objekte importiert.
@@ -406,6 +410,10 @@ en js-rx-min 0: %n minutes before
 en js-rx-min 1: %n minute before
 en js-rx-min 2: %n minutes before
 en js-rx-min 5: %n minutes before
+en js-set-alarms-dropped 0: The reminders of %n entries were not taken over: in a shared calendar only its owner's apply.
+en js-set-alarms-dropped 1: The reminders of %n entry were not taken over: in a shared calendar only its owner's apply.
+en js-set-alarms-dropped 2: The reminders of %n entries were not taken over: in a shared calendar only its owner's apply.
+en js-set-alarms-dropped 5: The reminders of %n entries were not taken over: in a shared calendar only its owner's apply.
 en js-set-imported 0: %n objects imported.
 en js-set-imported 1: %n object imported.
 en js-set-imported 2: %n objects imported.
@@ -666,6 +674,10 @@ fr js-rx-min 0: %n minute avant
 fr js-rx-min 1: %n minute avant
 fr js-rx-min 2: %n minutes avant
 fr js-rx-min 5: %n minutes avant
+fr js-set-alarms-dropped 0: Les rappels de %n entrée n'ont pas été repris : dans un calendrier partagé, seuls ceux de son propriétaire s'appliquent.
+fr js-set-alarms-dropped 1: Les rappels de %n entrée n'ont pas été repris : dans un calendrier partagé, seuls ceux de son propriétaire s'appliquent.
+fr js-set-alarms-dropped 2: Les rappels de %n entrées n'ont pas été repris : dans un calendrier partagé, seuls ceux de son propriétaire s'appliquent.
+fr js-set-alarms-dropped 5: Les rappels de %n entrées n'ont pas été repris : dans un calendrier partagé, seuls ceux de son propriétaire s'appliquent.
 fr js-set-imported 0: %n objet importé.
 fr js-set-imported 1: %n objet importé.
 fr js-set-imported 2: %n objets importés.
@@ -934,6 +946,10 @@ es js-rx-min 0: %n minutos antes
 es js-rx-min 1: %n minuto antes
 es js-rx-min 2: %n minutos antes
 es js-rx-min 5: %n minutos antes
+es js-set-alarms-dropped 0: Los recordatorios de %n entradas no se adoptaron: en un calendario compartido solo valen los de su propietario.
+es js-set-alarms-dropped 1: Los recordatorios de %n entrada no se adoptaron: en un calendario compartido solo valen los de su propietario.
+es js-set-alarms-dropped 2: Los recordatorios de %n entradas no se adoptaron: en un calendario compartido solo valen los de su propietario.
+es js-set-alarms-dropped 5: Los recordatorios de %n entradas no se adoptaron: en un calendario compartido solo valen los de su propietario.
 es js-set-imported 0: %n objetos importados.
 es js-set-imported 1: %n objeto importado.
 es js-set-imported 2: %n objetos importados.

@@ -279,7 +279,9 @@ pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, yea
     // birthdays: the countdown's and the numbers' only
     let birthdays: Vec<Contact> = if cd || view == "numbers" {
         let abs = collections::addressbooks_for(state, user, false).await?;
-        contacts::contacts_for(state, &abs).await?.into_iter().filter(|c| !c.birthday.is_empty()).collect()
+        // one person in several address books (own, a group's, a share) counts once: same name and birthday
+        let mut seen = std::collections::HashSet::new();
+        contacts::contacts_for(state, &abs).await?.into_iter().filter(|c| !c.birthday.is_empty() && seen.insert((c.full_name.trim().to_lowercase(), c.birthday.clone()))).collect()
     } else {
         vec![]
     };

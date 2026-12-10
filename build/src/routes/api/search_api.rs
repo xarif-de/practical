@@ -36,9 +36,28 @@ pub(super) async fn event_suggest(State(state): State<SharedState>, user: Princi
     Ok(Json(search::suggest(&state, &user, &q.q, now, vc.tz, &ctx.lang, 3).await?))
 }
 
+/// The user's search history; a result kept with an entry (`target`: its key "home/collection/…" and title) whose
+/// collection the user no longer sees (a share ended, a group left) goes from the answer: its title stays private and
+/// it could not be opened. The query itself stays.
 pub(super) async fn history_get(State(state): State<SharedState>, user: Principal) -> AppResult<Json<Vec<crate::domain::search_history::Entry>>> {
     let days = prefs::get(&state.db, &user.id).await?.history_days();
-    Ok(Json(crate::domain::search_history::list(&state.db, &user.id, days).await?))
+    let mut list = crate::domain::search_history::list(&state.db, &user.id, days).await?;
+    let cals = crate::domain::collections::calendars_for(&state, &user, false).await?;
+    let abs = crate::domain::collections::addressbooks_for(&state, &user, false).await?;
+    let seen: std::collections::HashSet<String> = cals.iter().map(|c| format!("{}/{}", c.principal, c.id)).chain(abs.iter().map(|a| format!("{}/{}", a.principal, a.id))).collect();
+    for e in &mut list {
+        let gone = e.target.as_ref().and_then(|t| t.get("key")).and_then(|k| k.as_str()).is_some_and(|k| {
+            let mut p = k.splitn(3, '/');
+            match (p.next(), p.next()) {
+                (Some(h), Some(c)) => !seen.contains(&format!("{h}/{c}")),
+                _ => false,
+            }
+        });
+        if gone {
+            e.target = None;
+        }
+    }
+    Ok(Json(list))
 }
 
 #[derive(Deserialize)]

@@ -18,6 +18,7 @@ mod poison;
 pub mod seed;
 mod sessions;
 mod settings;
+mod shares;
 mod sharing;
 mod units;
 mod uploader;

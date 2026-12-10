@@ -22,7 +22,7 @@
 /* the tick circle */
 .tcb { width: 19px; height: 19px; border-radius: 50%; border: 1.7px solid var(--fg-3); background: transparent; cursor: pointer; flex: none;
   display: inline-flex; align-items: center; justify-content: center; padding: 0; color: transparent; }
-.tcb:hover { border-color: var(--accent); }
+.tcb:hover { border-color: var(--accent); } .tcb:disabled { cursor: default; opacity: .5; } .tcb:disabled:hover { border-color: var(--fg-3); }
 .tcb[aria-checked="true"] { background: var(--ok); border-color: var(--ok); color: #fff; }
 .tcb.pp { border-style: dashed; border-color: var(--warn); color: var(--warn); }
 

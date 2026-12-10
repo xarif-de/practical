@@ -273,26 +273,26 @@ rules for tasks. If an event has several categories with rules, the category tha
 You find the rules under **Settings → Categories**.
 
 > [!note]
-> A lock only holds inside PractiCal, and only in your own calendars. In a group calendar or a calendar someone
-> shares with you, other people edit the same events, so there a lock only pre-fills new events, like a template.
-> Other calendar apps can still change any field.
+> A lock only holds inside PractiCal, in your own calendars and your groups' calendars. In a calendar someone shares
+> with you, the events are that person's, so there a lock only pre-fills new events, like a template. In a group
+> calendar every member's locks apply: if two members lock a category to different values, each save changes the
+> event to the saver's. Other calendar apps can still change any field.
 
 #### Categories across shared calendars
 
 A category is its name. "Holiday" and "holiday" are the same category, wherever it comes from.
-**Settings → Categories** lists every category in the calendars you see, in up to four blocks:
+**Settings → Categories** lists every category in the calendars you see, in up to three blocks:
 
 | Block | A category is listed here when it is used in … |
 |---|---|
-| Own | one of your own calendars (or you created it, or keep a rule for it) |
-| Group calendars | a calendar of one of your groups, but none of your own |
-| Shared (write access) | a calendar shared with you for writing, but none of the above |
+| Own | one of your own calendars or your groups' calendars (or you created it, or keep a rule for it) |
+| Shared (write access) | a calendar shared with you for writing, but none of your own |
 | Read-only | only calendars you cannot change: read shares, subscriptions, uploaded calendars |
 
 When you rename or delete a category, PractiCal asks in which calendars. Your own and your groups' calendars are
 ticked, calendars shared with you for writing are not, and read-only calendars cannot be chosen. A category renamed
 in only some calendars keeps its old name in the others, so you then have two categories. The dialog also names the
-people whose rules or views use the category in a group or shared calendar. You can undo a rename or delete in the
+owner of a shared calendar when their rules or views use the category. You can undo a rename or delete in the
 history, together with the rule and view changes it made. Changes in a calendar someone shares with you belong to
 that person's history, so you cannot undo them from yours; the dialog says so when you tick such a calendar.
 
@@ -399,7 +399,7 @@ The optimiser has six levels. Each level does more than the one before it.
 
 Before anything changes, the optimiser lists every change with its reason. You can drag an element to another
 action, or leave it out. Calendars, holidays and colours that someone picked on purpose stay as they are. Entries in
-group calendars and in calendars shared with you stay as they are too: other people see them.
+calendars shared with you stay as they are too: they are their owner's. Your groups' calendars count as your own.
 
 ## Change history
 
@@ -466,6 +466,10 @@ Your former vacation setting became one rule in each view.
 A **group** is a set of people who share calendars and address books, for example a family. A group belongs to its
 members. Every member may add or remove members, create the group's calendars and address books, and delete the
 group. A new member is entered by account name or e-mail address, with the same suggestions as sharing.
+
+A group's calendars and address books are every member's own: whatever one member changes, all members have — events,
+reminders (they reach every member), names and colours, category locks, shares with others, and the change history,
+also from before a member joined. Only calendars that others share with you are treated differently.
 
 <img src="images/32-groups.webp" alt="A group and its members: every member may add or remove members and manage the group's calendars." width="100%">
 
@@ -562,9 +566,10 @@ e-mail address (both on unless you turn them off); anyone who types your whole a
 with you. The switches decide only whether others can find you in suggestions: people who share with you or are in a
 group with you see your name and user name, as in any collaboration. The page also lists what others see of each of your calendars; that is changed on the calendar itself.
 
-A shared calendar appears for its receivers with its own name and colour, which each of them may change; the
-settings show who shared it, and so do the filters and the editor, next to its name. Something shared to read opens
-in view mode only, in calendars and in contacts. **Remove from my list** ends the share for them (the owner's calendar stays). It works in
+A shared calendar appears for its receivers with its own name and colour, which each of them may change (a calendar
+shared with a group has one name and colour for all its members); the settings show who shared it, and so do the filters and the editor, next to its name. Something shared to read opens
+in view mode only, in calendars and in contacts. **Remove from my list** ends the share for them (the owner's calendar stays); for a calendar shared with a group it
+ends the share for every member, and PractiCal says so before. It works in
 PractiCal and in every CalDAV/CardDAV app. Phones and Apple devices see a calendar shared with a group through the
 group's account, as the group's own calendars.
 

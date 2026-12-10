@@ -163,16 +163,28 @@ pub async fn create_contact(state: &AppState, user: &Principal, i: ContactInput)
     create_contact_as(state, user, i, None).await
 }
 
-/// `keep_uid`: a move to another address book keeps the UID (see `events::create_event_as`).
+/// `keep_uid`: a move to another address book keeps the UID (see `events::move_to_calendar`); `old`: the card a move takes
+/// along, whose lines the form does not model (PHOTO, X- properties, …) stay as in `update_contact`.
 pub async fn create_contact_as(state: &AppState, user: &Principal, i: ContactInput, keep_uid: Option<&str>) -> AppResult<String> {
+    create_contact_from(state, user, i, keep_uid, None).await
+}
+
+pub async fn create_contact_from(state: &AppState, user: &Principal, i: ContactInput, keep_uid: Option<&str>, old: Option<&str>) -> AppResult<String> {
     let ab = collections::ensure_addressbook(state, user, &i.principal, &i.ab_id, Need::Read).await?;
     collections::ensure_ab_writable(&ab)?;
     let keep = match keep_uid {
         Some(u) if matches!(stored_card(state, &ab, u).await, Err(AppError::NotFound | AppError::Store(rustical_store::Error::NotFound))) => Some(u.to_string()),
         _ => None,
     };
+    // a live card with the UID under another name: the overwrite below would replace it (RustiCal: REPLACE on the UID)
+    if let Some(u) = &keep
+        && state.collections().address_objects(&ab).await?.iter().any(|(_, o)| parse_vcf(o.get_vcf()).ok().is_some_and(|c| c.get_uid() == Some(u.as_str())))
+    {
+        return Err(AppError::conflict("err-move-uid-contact"));
+    }
     let uid = keep.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let obj = AddressObject::from_vcf(build_vcf(&uid, &i, &[])?)?;
+    let kept = old.map(|o| preserved_lines(&bare_params_as_type(o))).unwrap_or_default();
+    let obj = AddressObject::from_vcf(build_vcf(&uid, &i, &kept)?)?;
     state.collections().put_address_object(&ab, &uid, obj, keep.is_some(), None).await?;
     Ok(uid)
 }

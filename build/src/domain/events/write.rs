@@ -124,25 +124,67 @@ pub async fn update_event(state: &AppState, user: &Principal, object_id: &str, i
     if input.following.is_some() {
         return Err(AppError::bad("err-occurrence-move")); // a split writes a second object: `update_following`
     }
+    let obj = rewritten(&cal, object_id, &existing, &input, tz)?;
+    confirm_visibility(&cal, &obj, input.confirm_visibility)?;
+    // the version the editor showed: through a share checked again in the write's transaction
+    state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
+    Ok(())
+}
+
+/// The stored event rewritten from `input`: the master from the input plus every stored line the editor does not model
+/// (attachments, X- properties, …), the overrides merged (`merge_overrides`). What `update_event` stores, and what a move
+/// carries into the other calendar.
+fn rewritten(cal: &crate::state::Authorized, object_id: &str, existing: &CalendarObject, input: &EventInput, tz: chrono_tz::Tz) -> AppResult<CalendarObject> {
     let CalendarInnerData::Event(main, _) = existing.get_inner().get_inner() else {
         return Err(AppError::NotFound);
     };
     let uid = main.get_uid().to_string();
     let sequence: i64 = ical::prop(main, "SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0).saturating_add(1);
     let (raw, extra) = split_ics(&existing.get_ics());
-    let lines = build_vevent(&uid, sequence, &input, tz, Some(&raw))?;
+    let lines = build_vevent(&uid, sequence, input, tz, Some(&raw))?;
     // the occurrences changed on their own follow the series where they still share its values (`merge_overrides`)
-    let old = detail_of(&existing, &cal, object_id, tz, false)?;
-    let (extra, lost) = merge_overrides(&existing, &cal, &old, &input, &lines, tz, extra)?;
+    let old = detail_of(existing, cal, object_id, tz, false)?;
+    let (extra, lost) = merge_overrides(existing, cal, &old, input, &lines, tz, extra)?;
     if lost > 0 && !input.confirm_series {
         return Err(AppError::ConfirmSeries(lost));
     }
     let ics = ical::assemble(if input.all_day { None } else { ical::vtimezone(tz.name()) }, "VEVENT", lines, &extra);
-    let obj = CalendarObject::import(&ics, None)?;
-    confirm_visibility(&cal, &obj, input.confirm_visibility)?;
-    // the version the editor showed: through a share checked again in the write's transaction
-    state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
-    Ok(())
+    Ok(CalendarObject::import(&ics, None)?)
+}
+
+/// Moves event `(p, c, object_id)` into the calendar `input` names (as a CalDAV MOVE: same UID, object id = UID), saved
+/// from `input` like `update_event` — overrides, attachments and every line the editor does not model go along. Read
+/// in the version the editor showed (`etag`), and deleted at the source only in that version (a change by someone else
+/// in between: refused, nothing deleted). A sharee moves only what it sees in full. A live event with the UID in the
+/// target: `err-move-uid`. Returns the new object id.
+pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_id): (&str, &str, &str), input: EventInput, etag: &str, default_tz: chrono_tz::Tz) -> AppResult<String> {
+    let source = collections::ensure_calendar(state, user, p, c, Need::Read).await?;
+    // before the copy: out of a read-only calendar the delete would fail after it, one more copy per retry
+    collections::ensure_writable(state, &source).await?;
+    let target = collections::ensure_calendar(state, user, &input.principal, &input.cal_id, Need::Read).await?;
+    collections::ensure_writable(state, &target).await?;
+    let existing = state.collections().object(&source, object_id).await?;
+    // a sharee moves only what it sees in full (the delete below would refuse the rest after the copy)
+    source.ensure_seen_whole(&existing)?;
+    if existing.get_etag() != etag {
+        return Err(AppError::conflict("err-changed-event"));
+    }
+    confirm_alarms(&target, !input.alarms.is_empty(), input.confirm_alarms)?;
+    let tz = user_tz(&input, default_tz);
+    let obj = rewritten(&source, object_id, &existing, &input, tz)?;
+    confirm_visibility(&target, &obj, input.confirm_visibility)?;
+    let uid = existing.get_uid().to_string();
+    // a live object with the UID there, under any name: RustiCal's overwrite is a REPLACE on (calendar, UID), which
+    // would silently delete it (calendar_store put_object); a trashed one is not listed and may be replaced
+    if state.collections().objects(&target).await?.iter().any(|(_, o)| o.get_uid() == uid) {
+        return Err(AppError::conflict("err-move-uid"));
+    }
+    match state.collections().put_object(&target, &uid, obj, true, None).await {
+        Err(AppError::Store(rustical_store::Error::AlreadyExists)) => return Err(AppError::conflict("err-move-uid")),
+        r => r?,
+    };
+    state.collections().delete_object(&source, object_id, Some(&existing.get_etag())).await?;
+    Ok(uid)
 }
 
 /// One occurrence of a series saved on its own (`input.occurrence`, its local start): its override is written from the
@@ -234,7 +276,66 @@ pub async fn update_following(state: &AppState, user: &Principal, object_id: &st
         let _ = state.collections().put_object(&cal, object_id, back, true, None).await;
         return Err(e.into());
     }
+    // through a share the new part carries none of the owner's reminders: the series' go along (owner's store)
+    state.collections().carry_owner_alarms(&cal, object_id, &uid).await?;
     Ok(Some(uid))
+}
+
+/// The VALARM blocks of the master component (the VEVENT/VTODO without RECURRENCE-ID), as physical lines.
+pub fn master_alarms(ics: &str) -> Vec<String> {
+    let (mut depth, mut out, mut cur, mut block, mut rid, mut in_alarm) = (0usize, vec![], vec![], vec![], false, false);
+    for l in ics.split('\n').map(|l| l.trim_end_matches('\r')) {
+        let up = l.to_ascii_uppercase();
+        if up.starts_with("BEGIN:") {
+            depth += 1;
+            if depth == 2 {
+                (cur, rid) = (vec![], false);
+            }
+            if depth == 3 && up == "BEGIN:VALARM" {
+                in_alarm = true;
+            }
+        }
+        if in_alarm {
+            block.push(l.to_string());
+        } else if depth == 2 && up.starts_with("RECURRENCE-ID") {
+            rid = true;
+        }
+        if up.starts_with("END:") {
+            if depth == 3 && up == "END:VALARM" {
+                in_alarm = false;
+                cur.append(&mut block);
+            }
+            if depth == 2 && !rid {
+                out.append(&mut cur);
+            }
+            depth = depth.saturating_sub(1);
+        }
+    }
+    out
+}
+
+/// `ics` with `alarms` (whole VALARM blocks) added to its master component, before its END.
+pub fn with_master_alarms(ics: &str, alarms: &[String]) -> String {
+    let (mut depth, mut rid, mut done, mut out) = (0usize, false, false, Vec::new());
+    for l in ics.split('\n').map(|l| l.trim_end_matches('\r')) {
+        let up = l.to_ascii_uppercase();
+        if up.starts_with("BEGIN:") {
+            depth += 1;
+            if depth == 2 {
+                rid = false;
+            }
+        } else if depth == 2 && up.starts_with("RECURRENCE-ID") {
+            rid = true;
+        } else if up.starts_with("END:") {
+            if depth == 2 && !rid && !done && (up == "END:VEVENT" || up == "END:VTODO") {
+                out.extend(alarms.iter().cloned());
+                done = true;
+            }
+            depth = depth.saturating_sub(1);
+        }
+        out.push(l.to_string());
+    }
+    out.join("\r\n")
 }
 
 /// "This and all following" deleted: the series ends before the occurrence that starts at `at` (`truncate_ics`); at its

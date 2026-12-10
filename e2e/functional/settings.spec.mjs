@@ -348,7 +348,7 @@ test('categories page: a rename in one of two calendars keeps the old name in th
 });
 
 // a category in the group calendar: bob's different rule is offered, compared, adopted and undone from the toast; alice's
-// lock shows as not holding there in the editor; a view rule's category nobody carries any more is struck through
+// lock holds there (a group calendar is its members' own); a view rule's category nobody carries any more is struck through
 test('categories page: another person\'s rule adopted and undone; a lock in a group calendar; an unused view category', async ({ page, browser }) => {
   const FAM = 'group.familie/5eed0000-0000-4000-8000-000000000004', cat = 'F4 Geteilt', q = '?scope=event';
   const ruleUrl = `/api/category-rules/${encodeURIComponent(cat)}${q}`;
@@ -371,11 +371,12 @@ test('categories page: another person\'s rule adopted and undone; a lock in a gr
     await expect(page.locator(`#cat-list [data-name="${cat}"] [data-act="adopt"]`)).toHaveCount(0); // alike now
     await page.locator('.toast .toast-act').click();
     await expect.poll(async () => (await api(page, 'GET', `/api/category-rules${q}`))[cat]).toBeUndefined();
-    // alice's own lock: in the group calendar it only prefills, and the editor says so
+    // alice's own lock holds in the group calendar as in her own ones
     await api(page, 'PUT', ruleUrl, { when: { color: { mode: 'lock', value: '#5d4037' } } });
     await openEdit(page, key, '2026-11-27');
-    await expect(page.locator('#edform .rb-x', { hasText: 'Vorgabe gilt hier nicht' })).toHaveCount(1);
-    await page.keyboard.press('Escape');
+    await expect(page.locator('#edform .rbadge.lock').first()).toBeVisible();
+    await expect(page.locator('#edform .rb-x', { hasText: 'Vorgabe gilt hier nicht' })).toHaveCount(0);
+    await page.evaluate(() => { window.practical.leaving = true; }); // the lock changed the open event: leave without the question (req.js), nothing is saved
     // a view rule naming a category no event carries: struck through, kept
     await api(page, 'PUT', '/api/views', { ...views.config, year: { ...views.config.year, rules: [{ id: 'f4gone01', name: '', categories: ['F4 Weg'], cals: null, color: '#32ade6', icon: null }] } });
     await reloadAt(page, '#views-year');

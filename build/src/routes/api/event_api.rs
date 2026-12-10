@@ -115,25 +115,10 @@ pub(super) async fn update_event(State(state): State<SharedState>, user: Princip
         return Err(AppError::bad("err-occurrence-move")); // one occurrence never leaves its series' calendar
     }
     if u.input.principal != p || u.input.cal_id != c {
-        // moving to another calendar = create there, delete here (one change: a move); the source is read
-        // only after the owner check, and only in the version the editor showed
-        let source = crate::domain::collections::ensure_calendar(&state, &user, &p, &c, crate::state::Need::Read).await?;
-        // before the copy: out of a read-only calendar the delete would fail after it, one more copy per retry
-        crate::domain::collections::ensure_writable(&state, &source).await?;
+        // moving to another calendar = create there, delete here (one change: a move), in the version the editor showed
         let (tp, tc) = (u.input.principal.clone(), u.input.cal_id.clone());
-        let target = u.input.clone();
-        let old = state.collections().object(&source, &id).await?;
-        // a sharee moves only what it sees in full (the delete below would refuse the rest after the copy)
-        if source.level(&old) < crate::state::FULL_LEVEL {
-            return Err(AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-share-level", args: vec![] }));
-        }
-        if old.get_etag() != etag {
-            return Err(AppError::conflict("err-changed-event"));
-        }
-        let uid = old.get_uid().to_string();
-        let new_id = events::create_event_as(&state, &user, target, vc.tz, Some(&uid)).await?;
+        let new_id = events::move_to_calendar(&state, &user, (&p, &c, &id), u.input, &etag, vc.tz).await?;
         g.object(Store::Cal, &tp, &tc, &new_id);
-        crate::domain::collections::delete_object(&state, &user, Store::Cal, &p, &c, &id).await?;
         g.commit().await;
         return Ok(Json(Created { id: new_id }));
     }

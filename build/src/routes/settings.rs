@@ -333,7 +333,7 @@ async fn page(State(state): State<SharedState>, user: Principal, session: Sessio
         remote_links,
         davx5_intent: crate::domain::connect::davx5_intent(&state.config.public_url),
         davx5_missing: q.davx5 == "missing",
-        davx5_calendars: crate::domain::connect::davx5_calendars(cals_all.iter().map(|c| c.displayname.clone()), &davx5_books),
+        davx5_calendars: crate::domain::connect::davx5_calendars(cals_all.iter().map(|c| c.displayname.clone()), &abs_all.iter().filter(|a| !a.view.is_copy()).map(|a| a.displayname.clone()).collect::<Vec<_>>()),
         davx5_books,
         stores: &crate::domain::connect::STORES,
         plan_host: crate::domain::connect::host_of(&state.config.public_url),

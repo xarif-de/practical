@@ -32,7 +32,7 @@ tab-groups = Grupos
 tab-collections = Calendarios y libretas
 tab-trash = Papelera
 tab-categories = Categorías
-cat-hint = Una categoría puede rellenar de antemano ajustes de un evento (plantilla, editable en el evento) o fijarlos (bloqueo, no editable en el evento). Con varias categorías gana la que esté más arriba en el evento. Los bloqueos solo se aplican en esta interfaz y solo en tus propios calendarios; en los calendarios de grupo y compartidos solo rellenan de antemano los eventos nuevos. Otras apps de calendario pueden cambiarlos libremente.
+cat-hint = Una categoría puede rellenar de antemano ajustes de un evento (plantilla, editable en el evento) o fijarlos (bloqueo, no editable en el evento). Con varias categorías gana la que esté más arriba en el evento. Los bloqueos solo se aplican en esta interfaz y en tus propios calendarios y los de tus grupos; en los calendarios compartidos solo rellenan de antemano los eventos nuevos. Otras apps de calendario pueden cambiarlos libremente.
 cat-share-label = Compartir reglas
 cat-share = Compartir mis reglas de categoría
 cat-share-hint = Las personas con las que compartes calendarios o un grupo ven tu regla para una categoría que ellas mismas ven y pueden adoptarla. Sus reglas aparecen aquí junto a la categoría cuando difieren de la tuya.
@@ -390,6 +390,9 @@ err-end-before-start = El final es anterior al inicio.
 err-due-before-start = El vencimiento es anterior al inicio.
 err-changed-contact = El contacto se cambió en otro lugar: vuelve a cargar.
 err-changed-event = El evento se cambió en otro lugar: vuelve a cargar.
+err-move-uid = El calendario de destino ya contiene este evento (mismo UID). Se canceló el traslado.
+err-move-uid-contact = La libreta de direcciones de destino ya contiene este contacto (mismo UID). Se canceló el traslado.
+err-purge-not-trashed = Solo se puede eliminar definitivamente lo que está en la papelera.
 err-occurrence-move = Una sola repetición se queda en el calendario de su serie.
 err-changed-task = La tarea se cambió en otro lugar: vuelve a cargar.
 err-undo-nothing = Deshacer no ha cambiado nada.
@@ -1196,6 +1199,10 @@ js-set-refused = { $n ->
     [one] %n elemento omitido: el compartido no lo acepta.
    *[other] %n elementos omitidos: el compartido no los acepta.
 }
+js-set-alarms-dropped = { $n ->
+    [one] Los recordatorios de %n entrada no se adoptaron: en un calendario compartido solo valen los de su propietario.
+   *[other] Los recordatorios de %n entradas no se adoptaron: en un calendario compartido solo valen los de su propietario.
+}
 js-tk-open = Pendiente
 js-tk-doing = En curso
 js-tk-done = Completada
@@ -1637,7 +1644,7 @@ js-cat-failed = { $n ->
    *[other] %n entradas no se pudieron cambiar.
 }
 js-cp-own = calendario propio
-js-cp-group = grupo %by · todos los miembros ven el cambio
+js-cp-group = grupo %by
 js-cp-write = compartido por %by · %by ve el cambio
 js-cp-read = solo lectura · queda sin cambios
 js-cp-cals = Calendarios
@@ -1655,7 +1662,6 @@ js-cat-rest = { $n ->
    *[other] %n entradas conservan el nombre anterior.
 }
 js-cat-sec-own = Propias
-js-cat-sec-group = Calendarios de grupo
 js-cat-sec-write = Compartidas (escritura)
 js-cat-sec-read = Solo lectura
 js-cat-conflict = Dos grafías con reglas distintas: guarda la regla para conservar una.
@@ -1684,8 +1690,8 @@ js-rx-transp = Mostrar como
 js-rx-class = Visibilidad
 js-rx-priority = Prioridad
 js-rx-link = Enlace
-js-ct-shared-lock = el bloqueo no se aplica aquí: no es tu propio calendario
-js-ct-lock-own = Los bloqueos solo se aplican en tus propios calendarios. En los calendarios de grupo y compartidos solo rellenan de antemano las entradas nuevas.
+js-ct-shared-lock = el bloqueo no se aplica aquí: calendario compartido
+js-ct-lock-own = Los bloqueos se aplican en tus propios calendarios y en los de tus grupos. En los calendarios compartidos solo rellenan de antemano las entradas nuevas.
 js-vw-cat-unused = Ningún evento lleva ya esta categoría.
 js-search-only = Solo %what
 js-search-series = %n eventos
@@ -2261,6 +2267,7 @@ share-go = Compartir
 share-uploader-hint = Comparte un calendario del uploader solo para lectura: la próxima subida sobrescribe los cambios.
 share-remove = Quitar de mi lista
 confirm-share-remove = ¿Quitar «{ $name }» de tu lista? El propietario conserva la colección.
+confirm-share-remove-group = ¿Quitar «{ $name }» para todo el grupo «{ $group }»? Todos los miembros pierden el acceso; el propietario conserva la colección.
 js-share-confirm = ¿Compartir con %name?
 js-share-members = Miembros ahora: %list
 vis-title = Lo que ven otros

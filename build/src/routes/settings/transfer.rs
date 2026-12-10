@@ -27,6 +27,9 @@ pub(super) struct Imported {
     /// objects a share refused (only when there were some: settings.js tells their number)
     #[serde(skip_serializing_if = "is_zero")]
     refused: usize,
+    /// objects whose reminders a share dropped (only when there were some)
+    #[serde(skip_serializing_if = "is_zero")]
+    alarms: usize,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -37,9 +40,9 @@ fn is_zero(n: &usize) -> bool {
 pub(super) async fn import_calendar(State(state): State<SharedState>, user: Principal, Path((owner, id)): Path<(String, String)>, _: csrf::Token, body: axum::body::Bytes) -> AppResult<axum::Json<Imported>> {
     let mut g = history::begin(&state, Actor::import(&user, "")).await;
     g.coll(Store::Cal, &owner, &id);
-    let (imported, refused) = crate::domain::transfer::import_calendar(&state, &user, &owner, &id, &body).await?;
+    let (imported, refused, alarms) = crate::domain::transfer::import_calendar(&state, &user, &owner, &id, &body).await?;
     g.commit().await;
-    Ok(axum::Json(Imported { imported, refused }))
+    Ok(axum::Json(Imported { imported, refused, alarms }))
 }
 
 #[derive(serde::Deserialize)]
@@ -109,5 +112,5 @@ pub(super) async fn import_addressbook(State(state): State<SharedState>, user: P
     g.coll(Store::Ab, &owner, &id);
     let imported = crate::domain::transfer::import_addressbook(&state, &user, &owner, &id, &body).await?;
     g.commit().await;
-    Ok(axum::Json(Imported { imported, refused: 0 }))
+    Ok(axum::Json(Imported { imported, refused: 0, alarms: 0 }))
 }

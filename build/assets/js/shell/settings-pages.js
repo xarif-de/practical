@@ -267,7 +267,7 @@
       const edUrl = k => '/editor?kind=' + k;
       const btn = (act, icon, label) => `<button type="button" class="btn icon-btn" data-act="${act}" title="${h(label)}" aria-label="${h(label)}">${ico(icon)}</button>`;
       // `want`: [name, button] to focus afterwards (a renamed or deleted row's), else the focused one found again
-      const SECTIONS = ['own', 'group', 'write', 'read'];
+      const SECTIONS = ['own', 'write', 'read'];
       const load = async want => {
         const first = scope === 'event' && catsFirst; catsFirst = null;
         let d; if (first) d = await first; else { const r = practical.tell(await practical.req('/api/categories?scope=' + scope)); d = r.ok ? r.data : []; }
@@ -284,7 +284,7 @@
             + `<a class="btn icon-btn${c.rule ? ' on' : ''}" data-act="rule" href="${ruleUrl(c.name)}" title="${h(rule)}" aria-label="${h(rule)}">${ico('wand')}</a>`
             + (c.section === 'read' ? '' : btn('delete', 'trash', tr('js-cat-delete'))) + '</span></div>';
         };
-        // one block per section that has a category: own, group calendars, write shares, read-only (domain::categories::Section)
+        // one block per section that has a category: own (groups' included), write shares, read-only (domain::categories::Section)
         list.innerHTML = d.length ? SECTIONS.map(sec => { const rows = d.filter(c => (c.section || 'own') === sec); return rows.length ? `<div class="label">${h(tr('js-cat-sec-' + sec))}</div><div class="group">${rows.map(cell).join('')}</div>` : ''; }).join('')
           : `<div class="group"><div class="cell noic"><span class="muted">${h(t.tNone)}</span></div></div>`;
         if (back) { const r = $$('[data-name]', list).find(x => x.dataset.name === back[0]); const b = r && ($(`[data-act="${back[1]}"]`, r) || $('[data-act]', r)); if (b) b.focus(); }

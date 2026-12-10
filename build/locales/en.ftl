@@ -32,7 +32,7 @@ tab-groups = Groups
 tab-collections = Calendars & address books
 tab-trash = Trash
 tab-categories = Categories
-cat-hint = A category can prefill settings of an event (template, editable in the event) or fix them (lock, not editable in the event). With several categories the one higher up in the event wins. Locks hold in this UI only, and only in your own calendars; in group and shared calendars they only prefill new events. Other calendar apps change freely.
+cat-hint = A category can prefill settings of an event (template, editable in the event) or fix them (lock, not editable in the event). With several categories the one higher up in the event wins. Locks hold in this UI only, and in your own calendars and your groups'; in shared calendars they only prefill new events. Other calendar apps change freely.
 cat-share-label = Share rules
 cat-share = Share my category rules
 cat-share-hint = People you share calendars with or are in a group with see your rule for a category they see themselves, and can adopt it. Their rules show here next to the category when they differ from yours.
@@ -390,6 +390,9 @@ err-end-before-start = end before start
 err-due-before-start = due before start
 err-changed-contact = the contact was changed elsewhere; reload
 err-changed-event = the event was changed elsewhere; reload
+err-move-uid = The target calendar already holds this event (same UID). The move was cancelled.
+err-move-uid-contact = The target address book already holds this contact (same UID). The move was cancelled.
+err-purge-not-trashed = Only items in the trash can be deleted for good.
 err-occurrence-move = A single occurrence stays in its series’ calendar.
 err-changed-task = the task was changed elsewhere; reload
 err-undo-nothing = the undo changed nothing
@@ -1194,6 +1197,10 @@ js-set-refused = { $n ->
     [one] %n entry skipped: the share does not take it.
    *[other] %n entries skipped: the share does not take them.
 }
+js-set-alarms-dropped = { $n ->
+    [one] The reminders of %n entry were not taken over: in a shared calendar only its owner's apply.
+   *[other] The reminders of %n entries were not taken over: in a shared calendar only its owner's apply.
+}
 js-tk-open = Open
 js-tk-doing = In process
 js-tk-done = Completed
@@ -1635,7 +1642,7 @@ js-cat-failed = { $n ->
    *[other] %n entries could not be changed.
 }
 js-cp-own = own calendar
-js-cp-group = group %by · every member sees the change
+js-cp-group = group %by
 js-cp-write = shared by %by · %by sees the change
 js-cp-read = read-only · stays unchanged
 js-cp-cals = Calendars
@@ -1653,7 +1660,6 @@ js-cat-rest = { $n ->
    *[other] %n entries keep the old name.
 }
 js-cat-sec-own = Own
-js-cat-sec-group = Group calendars
 js-cat-sec-write = Shared (write access)
 js-cat-sec-read = Read-only
 js-cat-conflict = Two spellings with different rules – save the rule to keep one.
@@ -1682,8 +1688,8 @@ js-rx-transp = Show time as
 js-rx-class = Visibility
 js-rx-priority = Priority
 js-rx-link = Link
-js-ct-shared-lock = lock does not hold here: not your own calendar
-js-ct-lock-own = Locks hold in your own calendars only. In group and shared calendars they only prefill new entries.
+js-ct-shared-lock = lock does not hold here: shared calendar
+js-ct-lock-own = Locks hold in your own calendars and your groups'. In shared calendars they only prefill new entries.
 js-vw-cat-unused = No event carries this category any more.
 js-search-only = Only %what
 js-search-series = %n events
@@ -2259,6 +2265,7 @@ share-go = Share
 share-uploader-hint = Share an uploader calendar read-only: the next upload overwrites changes.
 share-remove = Remove from my list
 confirm-share-remove = Remove “{ $name }” from your list? The owner keeps the collection.
+confirm-share-remove-group = Remove “{ $name }” for the whole group “{ $group }”? Every member loses access; the owner keeps the collection.
 js-share-confirm = Share with %name?
 js-share-members = Members now: %list
 vis-title = What others see

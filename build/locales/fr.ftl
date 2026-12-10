@@ -32,7 +32,7 @@ tab-groups = Groupes
 tab-collections = Calendriers et carnets d'adresses
 tab-trash = Corbeille
 tab-categories = Catégories
-cat-hint = Une catégorie peut préremplir des réglages d'un événement (modèle, modifiable dans l'événement) ou les imposer (verrou, non modifiable dans l'événement). Avec plusieurs catégories, celle placée le plus haut dans l'événement l'emporte. Les verrous ne s'appliquent que dans cette interface et que dans vos propres calendriers ; dans les calendriers de groupe et partagés, ils ne font que préremplir les nouveaux événements. Les autres apps de calendrier peuvent tout modifier.
+cat-hint = Une catégorie peut préremplir des réglages d'un événement (modèle, modifiable dans l'événement) ou les imposer (verrou, non modifiable dans l'événement). Avec plusieurs catégories, celle placée le plus haut dans l'événement l'emporte. Les verrous ne s'appliquent que dans cette interface, dans vos propres calendriers et ceux de vos groupes ; dans les calendriers partagés, ils ne font que préremplir les nouveaux événements. Les autres apps de calendrier peuvent tout modifier.
 cat-share-label = Partager les règles
 cat-share = Partager mes règles de catégorie
 cat-share-hint = Les personnes avec qui vous partagez des calendriers ou un groupe voient votre règle pour une catégorie qu'elles voient elles-mêmes et peuvent la reprendre. Leurs règles apparaissent ici à côté de la catégorie lorsqu'elles diffèrent des vôtres.
@@ -390,6 +390,9 @@ err-end-before-start = La fin précède le début.
 err-due-before-start = L'échéance précède le début.
 err-changed-contact = Le contact a été modifié ailleurs – rechargez la page.
 err-changed-event = L'événement a été modifié ailleurs – rechargez la page.
+err-move-uid = Le calendrier cible contient déjà cet événement (même UID). Le déplacement a été annulé.
+err-move-uid-contact = Le carnet d'adresses cible contient déjà ce contact (même UID). Le déplacement a été annulé.
+err-purge-not-trashed = Seuls les éléments de la corbeille peuvent être supprimés définitivement.
 err-occurrence-move = Une occurrence seule reste dans l’agenda de sa série.
 err-changed-task = La tâche a été modifiée ailleurs – rechargez la page.
 err-undo-nothing = L'annulation n'a rien changé.
@@ -1196,6 +1199,10 @@ js-set-refused = { $n ->
     [one] %n élément ignoré : le partage ne l'accepte pas.
    *[other] %n éléments ignorés : le partage ne les accepte pas.
 }
+js-set-alarms-dropped = { $n ->
+    [one] Les rappels de %n entrée n'ont pas été repris : dans un calendrier partagé, seuls ceux de son propriétaire s'appliquent.
+   *[other] Les rappels de %n entrées n'ont pas été repris : dans un calendrier partagé, seuls ceux de son propriétaire s'appliquent.
+}
 js-tk-open = À faire
 js-tk-doing = En cours
 js-tk-done = Terminée
@@ -1638,7 +1645,7 @@ js-cat-failed = { $n ->
    *[other] %n entrées n'ont pas pu être modifiées.
 }
 js-cp-own = calendrier personnel
-js-cp-group = groupe %by · tous les membres voient la modification
+js-cp-group = groupe %by
 js-cp-write = partagé par %by · %by voit la modification
 js-cp-read = lecture seule · reste inchangé
 js-cp-cals = Calendriers
@@ -1656,7 +1663,6 @@ js-cat-rest = { $n ->
    *[other] %n entrées gardent l'ancien nom.
 }
 js-cat-sec-own = Personnelles
-js-cat-sec-group = Calendriers de groupe
 js-cat-sec-write = Partagées (écriture)
 js-cat-sec-read = Lecture seule
 js-cat-conflict = Deux graphies avec des règles différentes – enregistrez la règle pour n'en garder qu'une.
@@ -1685,8 +1691,8 @@ js-rx-transp = Afficher comme
 js-rx-class = Visibilité
 js-rx-priority = Priorité
 js-rx-link = Lien
-js-ct-shared-lock = le verrou ne s'applique pas ici : pas votre propre calendrier
-js-ct-lock-own = Les verrous ne s'appliquent que dans vos propres calendriers. Dans les calendriers de groupe et partagés, ils ne font que préremplir les nouvelles entrées.
+js-ct-shared-lock = le verrou ne s'applique pas ici : calendrier partagé
+js-ct-lock-own = Les verrous s'appliquent dans vos propres calendriers et ceux de vos groupes. Dans les calendriers partagés, ils ne font que préremplir les nouvelles entrées.
 js-vw-cat-unused = Plus aucun événement ne porte cette catégorie.
 js-search-only = Seulement %what
 js-search-series = %n événements
@@ -2263,6 +2269,7 @@ share-go = Partager
 share-uploader-hint = Partagez un calendrier de l'uploader en lecture seule : le prochain envoi écrase les modifications.
 share-remove = Retirer de ma liste
 confirm-share-remove = Retirer « { $name } » de votre liste ? Le propriétaire garde la collection.
+confirm-share-remove-group = Retirer « { $name } » pour tout le groupe « { $group } » ? Tous les membres perdent l’accès ; le propriétaire garde la collection.
 js-share-confirm = Partager avec %name ?
 js-share-members = Membres actuels : %list
 vis-title = Ce que voient les autres

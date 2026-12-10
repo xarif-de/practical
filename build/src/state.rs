@@ -656,6 +656,26 @@ impl Collections<'_> {
     }
 
     /// Into the trash bin (always, through a share)
+    /// The owner's reminders of the series `from` onto its new part `to` (both in `a`'s calendar): a series split through a
+    /// share writes the part from the split on as a new object, and the share keeps a write's alarms only from what is
+    /// stored under its id (rustical_ical visibility.rs `with_stored_alarms`) — nothing, so the owner's reminders of the
+    /// series would end at the split. Written to the owner's store directly: alarms only, which a sharee never sees.
+    pub async fn carry_owner_alarms(&self, a: &Authorized, from: &str, to: &str) -> AppResult<()> {
+        if a.is_own() {
+            return Ok(());
+        }
+        let s = self.0;
+        let old = s.calendars.get_object(a.owner(), a.id(), from, false).await?;
+        let alarms = crate::domain::events::master_alarms(&old.get_ics());
+        if alarms.is_empty() {
+            return Ok(());
+        }
+        let new = s.calendars.get_object(a.owner(), a.id(), to, false).await?;
+        let obj = rustical_ical::CalendarObject::import(&crate::domain::events::with_master_alarms(&new.get_ics(), &alarms), None)?;
+        s.calendars.put_object(a.owner(), a.id(), to, obj, true).await?;
+        Ok(())
+    }
+
     pub async fn delete_object(&self, a: &Authorized, object_id: &str, etag: Option<&str>) -> AppResult<()> {
         a.checked(Need::Write)?;
         let if_match = etag.and_then(|e| e.parse::<rustical_store::shared::ETag>().ok()).map(IfMatch::from);
@@ -805,13 +825,17 @@ impl Collections<'_> {
     pub async fn share_calendar(&self, a: &Authorized, sharee: &str, access: Access, actor: &Principal) -> AppResult<CalendarShare> {
         a.checked(Need::Own)?;
         self.0.share_hints.clear();
-        self.0.shares.share_calendar(a.owner(), a.id(), sharee, access, Some(&actor.id)).await.map_err(write_error)
+        let r = self.0.shares.share_calendar(a.owner(), a.id(), sharee, access, Some(&actor.id)).await.map_err(write_error)?;
+        self.access_changed("calendar", a, &r.sharee).await;
+        Ok(r)
     }
 
     pub async fn share_addressbook(&self, a: &Authorized, sharee: &str, access: Access, actor: &Principal) -> AppResult<AddressbookShare> {
         a.checked(Need::Own)?;
         self.0.share_hints.clear();
-        self.0.shares.share_addressbook(a.owner(), a.id(), sharee, access, Some(&actor.id)).await.map_err(write_error)
+        let r = self.0.shares.share_addressbook(a.owner(), a.id(), sharee, access, Some(&actor.id)).await.map_err(write_error)?;
+        self.access_changed("addressbook", a, &r.sharee).await;
+        Ok(r)
     }
 
     /// Changes only the access of an existing share: one its sharee ended meanwhile stays ended (`err-share-gone`).
@@ -837,12 +861,16 @@ impl Collections<'_> {
     /// `data-ro`). No object changed: synctoken 0. A failed lookup only costs the live update.
     async fn access_changed(&self, kind: &'static str, a: &Authorized, sharee: &str) {
         match self.copy_homes(kind, a.owner(), a.id()).await {
-            Ok(homes) => {
-                for (home, name) in homes.into_iter().filter(|(h, _)| h == sharee) {
-                    let _ = self.0.changes.send(ChangeEvent { kind, principal: home, id: name, synctoken: 0 });
-                }
-            }
+            Ok(homes) => self.notify(kind, homes.into_iter().filter(|(h, _)| h == sharee).collect()),
             Err(e) => tracing::warn!("share access change of {}/{}: no live update: {e}", a.owner(), a.id()),
+        }
+    }
+
+    /// A live change (synctoken 0: no object changed) for these copies ((home, name)): their open pages reload — a share
+    /// that ended, or levels that changed, show at once instead of on the next navigation.
+    fn notify(&self, kind: &'static str, homes: Vec<(String, String)>) {
+        for (home, name) in homes {
+            let _ = self.0.changes.send(ChangeEvent { kind, principal: home, id: name, synctoken: 0 });
         }
     }
 
@@ -854,16 +882,23 @@ impl Collections<'_> {
         Ok(self.0.shares.get_addressbook_share(a.home(), a.name()).await?.and_then(|s| s.color))
     }
 
+    /// Ends a share; the sharee's open pages hear of it (the copy's name read before it goes).
     pub async fn unshare_calendar(&self, a: &Authorized, sharee: &str) -> AppResult<()> {
         a.checked(Need::Own)?;
         self.0.share_hints.clear();
-        Ok(self.0.shares.unshare_calendar(a.owner(), a.id(), sharee).await?)
+        let homes = self.copy_homes("calendar", a.owner(), a.id()).await.unwrap_or_default().into_iter().filter(|(h, _)| h == sharee).collect();
+        self.0.shares.unshare_calendar(a.owner(), a.id(), sharee).await?;
+        self.notify("calendar", homes);
+        Ok(())
     }
 
     pub async fn unshare_addressbook(&self, a: &Authorized, sharee: &str) -> AppResult<()> {
         a.checked(Need::Own)?;
         self.0.share_hints.clear();
-        Ok(self.0.shares.unshare_addressbook(a.owner(), a.id(), sharee).await?)
+        let homes = self.copy_homes("addressbook", a.owner(), a.id()).await.unwrap_or_default().into_iter().filter(|(h, _)| h == sharee).collect();
+        self.0.shares.unshare_addressbook(a.owner(), a.id(), sharee).await?;
+        self.notify("addressbook", homes);
+        Ok(())
     }
 
     /// The principal an input names (its id, or an exact e-mail address), as the share store will resolve it.
@@ -893,7 +928,10 @@ impl Collections<'_> {
     pub async fn set_visibility(&self, a: &Authorized, policy: Policy) -> AppResult<()> {
         a.checked(Need::Own)?;
         self.0.share_hints.clear();
-        self.0.shares.set_visibility(a.owner(), a.id(), policy).await.map_err(write_error)
+        self.0.shares.set_visibility(a.owner(), a.id(), policy).await.map_err(write_error)?;
+        // every sharee sees more or less now: their open pages reload
+        self.notify("calendar", self.copy_homes("calendar", a.owner(), a.id()).await.unwrap_or_default());
+        Ok(())
     }
 
     /// [`ShareHints`] of `owner`: its live own calendars that are shared, each with its levels

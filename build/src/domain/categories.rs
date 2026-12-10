@@ -37,14 +37,13 @@ pub fn key(name: &str) -> String {
     name.trim().to_lowercase()
 }
 
-/// How the user reaches a calendar, as far as its categories go; ordered from the strongest.
+/// How the user reaches a calendar, as far as its categories go; ordered from the strongest. A group's calendar is the
+/// user's own (groups belong to their members: what one member changes, all have).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Section {
-    /// the user's own writable calendar
+    /// the user's own writable calendar, their groups' included
     Own,
-    /// a writable calendar of one of the user's groups: every member sees a change
-    Group,
     /// a calendar someone shares with the user for writing: the owner sees a change
     Write,
     /// nothing is written here: a read share, a subscription, a calendar PractiCalUploader fills
@@ -56,8 +55,6 @@ pub fn section_of(c: &CalInfo) -> Section {
         Section::Read
     } else if c.view == View::Write {
         Section::Write
-    } else if c.is_group {
-        Section::Group
     } else {
         Section::Own
     }
@@ -122,8 +119,8 @@ pub struct Carrier {
     pub color: String,
     pub section: Section,
     pub count: usize,
-    /// the other people who see this calendar and keep a rule or a view rule naming the category: their names
-    /// (those who share their category rules) and how many more
+    /// a write share's owner, when they keep a rule or a view rule naming the category: their name (if they share their
+    /// category rules), else counted
     pub affects: Vec<String>,
     pub affects_more: usize,
 }
@@ -138,20 +135,17 @@ pub async fn carriers(state: &AppState, user: &Principal, scope: &str, name: &st
             continue;
         }
         let section = section_of(&cal);
-        let (affects, affects_more) = match section {
-            Section::Group | Section::Write => affected(state, user, &cal, scope, &k).await?,
-            _ => (vec![], 0),
-        };
+        let (affects, affects_more) = if section == Section::Write { affected(state, user, &cal, scope, &k).await? } else { (vec![], 0) };
         out.push(Carrier { key: format!("{}/{}", cal.principal, cal.id), name: cal.displayname.clone(), by: cal.label().map(str::to_string), color: cal.color.clone(), section, count, affects, affects_more });
     }
     out.sort_by(|a, b| a.section.cmp(&b.section).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
 }
 
-/// The people besides the user who see `cal` (a group calendar: the group's members; a share: its owner) and name
-/// category `k` in a rule of theirs: (names of those who share their rules, how many others).
+/// The owner of the write share `cal`, if they name category `k` in a rule of theirs: (their name when they share
+/// their category rules, else counted).
 async fn affected(state: &AppState, user: &Principal, cal: &CalInfo, scope: &str, k: &str) -> AppResult<(Vec<String>, usize)> {
-    let people: Vec<String> = if cal.view.is_copy() { vec![cal.owner.clone()] } else { state.principals().list_members(&cal.owner).await? };
+    let people = vec![cal.owner.clone()];
     let (mut named, mut more) = (vec![], 0);
     for p in people.into_iter().filter(|p| *p != user.id) {
         let Some(who) = state.principals().get_principal(&p).await? else { continue };
@@ -177,7 +171,7 @@ async fn affected(state: &AppState, user: &Principal, cal: &CalInfo, scope: &str
 }
 
 /// What an edit of category `name` would change: the objects ("principal/calendar/object") in the chosen calendars
-/// (`only`; none: every own and group calendar) that can be written, how many carry it in chosen calendars that
+/// (`only`; none: every own calendar, the groups' included) that can be written, how many carry it in chosen calendars that
 /// cannot (read-only), and how many carry it outside the edit (any calendar not chosen, read-only ones included).
 pub async fn objects(state: &AppState, user: &Principal, scope: &str, name: &str, only: Option<&HashSet<String>>) -> AppResult<(Vec<String>, usize, usize)> {
     let k = key(name);
@@ -187,7 +181,7 @@ pub async fn objects(state: &AppState, user: &Principal, scope: &str, name: &str
         let section = section_of(&cal);
         let chosen = match only {
             Some(o) => o.contains(&path),
-            None => matches!(section, Section::Own | Section::Group),
+            None => section == Section::Own,
         };
         for o in events::object_meta(state, &cal).await?.objs.iter().filter(|o| o.event == (scope == "event")) {
             if o.categories.iter().any(|c| key(c) == k) {

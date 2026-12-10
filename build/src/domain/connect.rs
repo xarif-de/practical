@@ -469,10 +469,11 @@ pub fn host_of(url: &str) -> String {
     })).unwrap_or_default()
 }
 
-/// The calendars as DAVx⁵ lists them: the user's calendars, then one birthday calendar per address book
-/// (RustiCal's `birthday_calendar.rs`: "`<address book>` birthdays", v0.16.6).
-pub fn davx5_calendars(calendars: impl Iterator<Item = String>, addressbooks: &[String]) -> Vec<String> {
-    calendars.chain(addressbooks.iter().map(|a| format!("{a} birthdays"))).collect()
+/// The calendars as DAVx⁵ lists them: the user's calendars, then one birthday calendar per address book of the user's
+/// own or their groups' (RustiCal's `birthday_calendar.rs`: "`<address book>` birthdays", v0.16.6, made per owning
+/// principal: a shared book has none in the sharee's account).
+pub fn davx5_calendars(calendars: impl Iterator<Item = String>, own_addressbooks: &[String]) -> Vec<String> {
+    calendars.chain(own_addressbooks.iter().map(|a| format!("{a} birthdays"))).collect()
 }
 
 /// `text` as an SVG QR code (error correction M, 2 modules of quiet zone; the page frames it white).

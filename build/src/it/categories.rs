@@ -1,6 +1,6 @@
 //! Categories across own, group and shared calendars (`domain::categories`): one per name in any case, the section
 //! where it is used, rename and delete in a choice of calendars with rules and views following (and undone with
-//! them), other people's rules (offers, adopt, opt-out), and the colour actions that keep group calendars fixed.
+//! them), other people's rules (offers, adopt, opt-out), and the colour actions (a group's calendars are its members' own).
 
 use crate::testkit::{TestApp, vevent};
 use rustical_store::CalendarReadStore;
@@ -69,13 +69,14 @@ async fn one_category_per_name_in_any_case_in_the_section_of_its_strongest_calen
     let cats = c.get_json("/api/categories?scope=event").await.ok().json();
     // four spellings, one category; "Ausflug" is the most used spelling (a1, a2, c1); dave's calendar is not alice's to see
     assert_eq!(row(&cats, "ausflug").unwrap(), &json!({ "name": "Ausflug", "count": 5, "rule": false, "section": "own" }), "{cats}");
-    for (name, section) in [("Meins", "own"), ("Sport", "group"), ("Rad", "write"), ("Lesen", "read")] {
+    // a group's calendar is the user's own
+    for (name, section) in [("Meins", "own"), ("Sport", "own"), ("Rad", "write"), ("Lesen", "read")] {
         assert_eq!(row(&cats, name).unwrap()["section"], section, "{name}: {cats}");
     }
-    // the calendars carrying it, for the dialog: own first, read-only last
+    // the calendars carrying it, for the dialog: own (by name) first, read-only last
     let at = c.get_json("/api/categories/where?scope=event&name=AUSFLUG").await.ok().json();
     let got: Vec<(String, String, u64)> = at.as_array().unwrap().iter().map(|r| (r["key"].as_str().unwrap().into(), r["section"].as_str().unwrap().into(), r["count"].as_u64().unwrap())).collect();
-    assert_eq!(got, [(format!("alice/{}", w.own), "own".into(), 2), (format!("group.fam/{}", w.group), "group".into(), 1), (w.bob_copy.clone(), "write".into(), 1), (w.carol_copy.clone(), "read".into(), 1)]);
+    assert_eq!(got, [(format!("group.fam/{}", w.group), "own".into(), 1), (format!("alice/{}", w.own), "own".into(), 2), (w.bob_copy.clone(), "write".into(), 1), (w.carol_copy.clone(), "read".into(), 1)]);
     // the mentions index (the note's # suggestions) counts the same way
     let m = c.get_json("/api/mentions?scope=event").await.ok().json();
     assert_eq!(row(&m["categories"], "ausflug").unwrap()["count"], 5);
@@ -153,12 +154,16 @@ async fn the_dialog_names_the_people_whose_rules_a_change_in_a_shared_calendar_t
     let w = world().await;
     let mut c = w.app.login("alice").await;
     let mut b = w.app.login("bob").await;
+    b.json(Method::PUT, "/api/category-rules/Rad?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#00ff00" } } })).await.ok();
     b.json(Method::PUT, "/api/category-rules/Sport?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#00ff00" } } })).await.ok();
+    let at = c.get_json("/api/categories/where?scope=event&name=Rad").await.ok().json();
+    assert_eq!((at[0]["affects"].clone(), at[0]["affects_more"].clone()), (json!(["Bob Muster"]), json!(0)), "the write share's owner: {at}");
+    // a group calendar is the members' own: no one is named
     let at = c.get_json("/api/categories/where?scope=event&name=Sport").await.ok().json();
-    assert_eq!((at[0]["affects"].clone(), at[0]["affects_more"].clone()), (json!(["Bob Muster"]), json!(0)), "{at}");
+    assert_eq!((at[0]["affects"].clone(), at[0]["affects_more"].clone()), (json!([]), json!(0)), "{at}");
     // bob keeps his rules to himself: counted, not named
     b.json(Method::PUT, "/api/category-sharing", json!({ "share": false })).await.ok();
-    let at = c.get_json("/api/categories/where?scope=event&name=Sport").await.ok().json();
+    let at = c.get_json("/api/categories/where?scope=event&name=Rad").await.ok().json();
     assert_eq!((at[0]["affects"].clone(), at[0]["affects_more"].clone()), (json!([]), json!(1)), "{at}");
 }
 
@@ -195,12 +200,13 @@ async fn other_peoples_different_rules_are_offered_and_taken_over_without_their_
 }
 
 #[tokio::test]
-async fn colour_actions_keep_group_calendars_fixed_unless_chosen() {
+async fn colour_actions_treat_group_calendars_as_own_and_shares_as_their_owners() {
     let w = world().await;
     let alice = w.app.principal("alice").await;
     let src = crate::domain::colors::sources(&w.app.state, &alice).await.unwrap();
     let editable = |key: &str| src.iter().find(|s| s.key == key).unwrap().editable;
-    assert!(editable(&format!("alice/{}/a1", w.own)) && !editable(&format!("group.fam/{}/g1", w.group)), "the optimiser leaves a group calendar's entries alone");
+    assert!(editable(&format!("alice/{}/a1", w.own)) && editable(&format!("group.fam/{}/g1", w.group)), "a group's entries are the members' own");
+    assert!(!editable(&format!("{}/b1", w.bob_copy)), "a share's entries are its owner's");
     let only: std::collections::HashSet<String> = [format!("alice/{}", w.own)].into();
     let all = crate::domain::colors::category_objects(&w.app.state, &alice, "event", "ausflug", "tomato", None).await.unwrap();
     assert_eq!(all.len(), 3, "own and group by default: {all:?}");

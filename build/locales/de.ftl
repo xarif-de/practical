@@ -32,7 +32,7 @@ tab-groups = Gruppen
 tab-collections = Kalender & Adressbücher
 tab-trash = Papierkorb
 tab-categories = Kategorien
-cat-hint = Eine Kategorie kann Einstellungen eines Termins vorbelegen (Vorlage, im Termin änderbar) oder festlegen (Vorgabe, im Termin gesperrt). Bei mehreren Kategorien gewinnt die im Termin weiter oben stehende. Vorgaben gelten nur in dieser Oberfläche und nur in deinen eigenen Kalendern; in Gruppenkalendern und geteilten Kalendern belegen sie neue Termine nur vor. Andere Kalender-Apps ändern frei.
+cat-hint = Eine Kategorie kann Einstellungen eines Termins vorbelegen (Vorlage, im Termin änderbar) oder festlegen (Vorgabe, im Termin gesperrt). Bei mehreren Kategorien gewinnt die im Termin weiter oben stehende. Vorgaben gelten nur in dieser Oberfläche und in deinen eigenen Kalendern samt denen deiner Gruppen; in geteilten Kalendern belegen sie neue Termine nur vor. Andere Kalender-Apps ändern frei.
 cat-share-label = Regeln teilen
 cat-share = Meine Kategorie-Regeln teilen
 cat-share-hint = Personen, mit denen du Kalender teilst oder in einer Gruppe bist, sehen deine Regel zu einer Kategorie, die sie selbst sehen, und können sie übernehmen. Ihre Regeln erscheinen hier bei der Kategorie, wenn sie von deiner abweichen.
@@ -390,6 +390,9 @@ err-end-before-start = Das Ende liegt vor dem Beginn.
 err-due-before-start = Die Fälligkeit liegt vor dem Beginn.
 err-changed-contact = Der Kontakt wurde anderswo geändert – bitte neu laden.
 err-changed-event = Der Termin wurde anderswo geändert – bitte neu laden.
+err-move-uid = Im Zielkalender gibt es diesen Termin schon (gleiche UID). Verschieben abgebrochen.
+err-move-uid-contact = Im Ziel-Adressbuch gibt es diesen Kontakt schon (gleiche UID). Verschieben abgebrochen.
+err-purge-not-trashed = Endgültig löschen geht nur aus dem Papierkorb.
 err-occurrence-move = Ein einzelner Termin einer Serie bleibt im Kalender seiner Serie.
 err-changed-task = Die Aufgabe wurde anderswo geändert – bitte neu laden.
 err-undo-nothing = Das Rückgängigmachen hat nichts geändert.
@@ -1191,6 +1194,10 @@ js-set-refused = { $n ->
     [one] %n Eintrag übersprungen: Die Freigabe nimmt ihn nicht an.
    *[other] %n Einträge übersprungen: Die Freigabe nimmt sie nicht an.
 }
+js-set-alarms-dropped = { $n ->
+    [one] Die Erinnerungen von %n Eintrag wurden nicht übernommen: In einem geteilten Kalender gelten nur die seines Besitzers.
+   *[other] Die Erinnerungen von %n Einträgen wurden nicht übernommen: In einem geteilten Kalender gelten nur die seines Besitzers.
+}
 js-tk-open = Offen
 js-tk-doing = In Arbeit
 js-tk-done = Erledigt
@@ -1632,7 +1639,7 @@ js-cat-failed = { $n ->
    *[other] %n Einträge ließen sich nicht ändern.
 }
 js-cp-own = eigener Kalender
-js-cp-group = Gruppe %by · alle Mitglieder sehen die Änderung
+js-cp-group = Gruppe %by
 js-cp-write = geteilt von %by · %by sieht die Änderung
 js-cp-read = nur lesbar · bleibt unverändert
 js-cp-cals = Kalender
@@ -1650,7 +1657,6 @@ js-cat-rest = { $n ->
    *[other] %n Einträge behalten den alten Namen.
 }
 js-cat-sec-own = Eigene
-js-cat-sec-group = Gruppenkalender
 js-cat-sec-write = Geteilt (Schreibberechtigung)
 js-cat-sec-read = Nur lesbar
 js-cat-conflict = Zwei Schreibweisen mit verschiedenen Regeln – speichere die Regel, um eine zu behalten.
@@ -1679,8 +1685,8 @@ js-rx-transp = Zeit anzeigen als
 js-rx-class = Sichtbarkeit
 js-rx-priority = Priorität
 js-rx-link = Link
-js-ct-shared-lock = Vorgabe gilt hier nicht: kein eigener Kalender
-js-ct-lock-own = Vorgaben gelten nur in deinen eigenen Kalendern. In Gruppenkalendern und geteilten Kalendern belegen sie neue Einträge nur vor.
+js-ct-shared-lock = Vorgabe gilt hier nicht: geteilter Kalender
+js-ct-lock-own = Vorgaben gelten in deinen eigenen Kalendern und denen deiner Gruppen. In geteilten Kalendern belegen sie neue Einträge nur vor.
 js-vw-cat-unused = Kein Termin trägt diese Kategorie mehr.
 js-search-only = Nur %what
 js-search-series = %n Termine
@@ -2256,6 +2262,7 @@ share-go = Teilen
 share-uploader-hint = Einen Kalender des Uploaders teilst du am besten nur zum Lesen: Er überschreibt Änderungen beim nächsten Abgleich.
 share-remove = Aus meiner Liste entfernen
 confirm-share-remove = „{ $name }“ aus deiner Liste entfernen? Der Besitzer behält die Sammlung.
+confirm-share-remove-group = „{ $name }“ für die ganze Gruppe „{ $group }“ entfernen? Alle Mitglieder verlieren den Zugriff; der Besitzer behält die Sammlung.
 js-share-confirm = Mit %name teilen?
 js-share-members = Mitglieder jetzt: %list
 vis-title = Was andere sehen

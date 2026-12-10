@@ -11,9 +11,9 @@
   const RULES = JSON.parse(($('#category-rules-data') || {}).textContent || '{}');
   // a category is its name in any case (domain::categories::key): its rule under any spelling
   const ruleFor = c => { if (RULES[c]) return RULES[c]; const k = String(c).toLowerCase(), n = Object.keys(RULES).find(x => x.toLowerCase() === k); return n ? RULES[n] : null; };
-  // a lock holds in the user's own calendars only: in a group calendar or a share every member or the owner sees the event,
-  // and two people's locks would undo each other on every save; there it prefills a new event like a template
-  const personal = () => { const o = f.calendar.selectedOptions && f.calendar.selectedOptions[0]; return !o || !(o.hasAttribute('data-share') || o.hasAttribute('data-group')); };
+  // a lock holds in the user's own calendars, their groups' included (a group calendar is its members' own); in a share
+  // the owner keeps the event and two people's locks would undo each other on every save: there it prefills a new event
+  const personal = () => { const o = f.calendar.selectedOptions && f.calendar.selectedOptions[0]; return !o || !o.hasAttribute('data-share'); };
   let CATS = [], CT_IDX = null, ctPop = null, RFX = {}, RFXL = { alarms: [], links: [] }, RLOCK = new Set(), ruleMode = null, ruleBack = null, ruleReturn = null, RM = {};
   const CTF = CTT.tFields.split('|');
   const FLD = { summary: ['title', 11], all_day: ['when', 0], calendar: ['when', 1], color: ['when', 2], location: ['where', 3], rrule: ['repeat', 5], status: ['status', 6], transp: ['status', 7], class: ['status', 8], priority: ['status', 9] };

@@ -57,6 +57,10 @@ pub struct Task {
     pub alarms: usize,
     pub links: usize,
     pub created: Option<NaiveDateTime>,
+    /// not to be changed here: a read-only calendar (read share, subscription, uploader's) or a task seen shortened
+    /// through a share (the list offers no tick box; the server would refuse the write)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ro: bool,
     /// what only the search needs (domain::search); not sent to the page
     #[serde(skip)]
     pub extra: TaskExtra,
@@ -231,6 +235,7 @@ fn task_of(principal: &str, cal_id: &str, id: String, obj: &CalendarObject, tz: 
         alarms: raw.alarms.len(),
         links: events::links_of(p).len(),
         created: stamp_of(p, "CREATED", tz).0,
+        ro: false,
         extra: TaskExtra { links: events::links_of(p), geo: geo_of(p), related: events::related_of(p).into_iter().map(|r| r.uid).collect() },
     };
     Some((task, seed))
@@ -279,7 +284,7 @@ async fn cal_tasks(state: &AppState, cal: &CalInfo, tz: chrono_tz::Tz) -> AppRes
             for (id, obj) in changed {
                 tasks.remove(&id);
                 seeds.remove(&id);
-                if let Some((t, seed)) = events::per_object(&format!("{}/{}/{id}", cal.principal, cal.id), || task_of(&cal.principal, &cal.id, id.clone(), &obj, tz)).flatten() {
+                if let Some((t, seed)) = events::per_object(&format!("{}/{}/{id}", cal.principal, cal.id), || task_of(&cal.principal, &cal.id, id.clone(), &obj, tz)).flatten().map(|(mut t, seed)| { t.ro = cal.auth.level(&obj) < crate::state::FULL_LEVEL; (t, seed) }) {
                     if let Some(seed) = seed {
                         seeds.insert(id.clone(), seed);
                     }
@@ -294,7 +299,7 @@ async fn cal_tasks(state: &AppState, cal: &CalInfo, tz: chrono_tz::Tz) -> AppRes
             let objects = state.collections().objects(&cal.auth).await?;
             let (mut tasks, mut seeds) = (std::collections::HashMap::new(), std::collections::HashMap::new());
             for (id, obj) in objects {
-                if let Some((t, seed)) = events::per_object(&format!("{}/{}/{id}", cal.principal, cal.id), || task_of(&cal.principal, &cal.id, id.clone(), &obj, tz)).flatten() {
+                if let Some((t, seed)) = events::per_object(&format!("{}/{}/{id}", cal.principal, cal.id), || task_of(&cal.principal, &cal.id, id.clone(), &obj, tz)).flatten().map(|(mut t, seed)| { t.ro = cal.auth.level(&obj) < crate::state::FULL_LEVEL; (t, seed) }) {
                     if let Some(seed) = seed {
                         seeds.insert(id.clone(), seed);
                     }
@@ -321,6 +326,7 @@ pub async fn tasks_for(state: &AppState, cals: &[CalInfo], tz: chrono_tz::Tz) ->
         for t in cal_tasks(state, cal, tz).await?.tasks.values() {
             let mut t = t.clone();
             t.cal_name = cal.displayname.clone();
+            t.ro |= cal.read_only;
             if !events::valid_color(&t.color) {
                 t.color = cal.color.clone();
             }

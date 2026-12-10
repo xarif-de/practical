@@ -38,7 +38,8 @@ pub(super) async fn update_contact(State(state): State<SharedState>, user: Princ
             return Err(AppError::conflict("err-changed-contact"));
         }
         let uid = contacts::parse_vcf(&old)?.get_uid().unwrap_or(&id).to_string();
-        let new_id = contacts::create_contact_as(&state, &user, u.input, Some(&uid)).await?;
+        // the card goes along whole: photo and every line the form does not model (`create_contact_from`)
+        let new_id = contacts::create_contact_from(&state, &user, u.input, Some(&uid), Some(&old)).await?;
         g.object(Store::Ab, &tp, &ta, &new_id);
         crate::domain::collections::delete_object(&state, &user, Store::Ab, &p, &a, &id).await?;
         g.commit().await;
