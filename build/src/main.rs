@@ -92,15 +92,18 @@
 //! | loop | period | work |
 //! |---|---|---|
 //! | [`tasks::spawn_change_poller`] | 2 s (`PRACTICAL__DEV_POLL_MS` in development) | reads the [`db::Watch`] stamp; only after a commit by another connection: [`domain::history::poll`] (ingest), then the calendar and address-book synctokens → [`state::ChangeEvent`] |
-//! | [`domain::push::spawn_reminder_loop`] | 60 s from start, first tick at once; only with a VAPID key | rebuilds its [`domain::push::Plan`] only when the stamp moved, a user's day changed or a retry is due (backoff 1…16 min); fire window [now−2 min, now+1 min], after a start back to its last round (≤ 30 min); stores each round's time through its watch connection |
+//! | [`domain::push::spawn_reminder_loop`] | 60 s from start, first tick at once; only with a VAPID key | rebuilds its [`domain::push::Plan`] only when the stamp moved, a user's day changed or a retry is due (backoff 1…16 min); fire window [now−2 min, now+1 min], after a start back to its last stored round (≤ 30 min); stores a round's time through its watch connection, the first after a start and then every [`domain::push::TICK_EVERY`] |
 //! | [`tasks::spawn_trash_purger`] | 1 h, first round at start | history past `HISTORY_RETENTION_DAYS`, trashed groups past `TRASH_RETENTION_DAYS` (not in the first 15 min after the start: [`tasks::GROUP_PURGE_DELAY`]), push sent-log older than 30 days, expired sessions, app tokens and PractiCalUploader devices that never connected within a day ([`domain::tokens::sweep`], [`domain::uploader::sweep`]) |
 //! | [`domain::remote::sched::spawn`] | 60 s; a link runs when its own interval elapsed, and a local change pushes at once | one `sync-collection` per due link (zero responses when nothing changed), then the two directions |
 //! | [`tasks::spawn_holiday_coverage`] ([`domain::holidays::maintain`]) | 24 h; the first round only reads saved state | country coverage and CLDR release check, weekly (ETag, usually 304) |
 //! | [`tasks::spawn_dev_asset_watcher`] | 300 ms, development only | mtimes of `assets/**` → `dev_reload` → `/dev/reload` ([`routes::dev`]) |
 //!
 //! Idle cost (bench statement log, 1 SSE client and 1 push subscriber, 60 s): 31 × `PRAGMA data_version` (the
-//! poller every 2 s plus the reminder tick's), nothing else. A device in use adds at most one commit per hour and
-//! process (RustiCal records its app token's use, `app_tokens.last_used`): one poll round and one plan rebuild.
+//! poller every 2 s plus the reminder tick's); besides, every [`domain::push::TICK_EVERY`], the reminder loop's
+//! stored round time: a commit the change poller wakes for, one poll round (each round stored it until 0.36.0, so the
+//! poller woke every minute; test `push::tests::the_rounds_time_is_stored_every_five_minutes_not_every_round`). A
+//! device in use adds at most one commit per hour and process (RustiCal records its app token's use,
+//! `app_tokens.last_used`): one poll round and one plan rebuild.
 //!
 //! # Caches
 //!

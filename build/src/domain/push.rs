@@ -7,8 +7,9 @@
 //!   user's day changed or a retry is due (backoff 1…16 min). The fire window is [now−2 min, now+1 min].
 //! - Events are planned by trigger date: each calendar's instances are read around today shifted by every
 //!   reach (anchor − trigger) its alarms use ([`ReachCache`], up to [`MAX_REACH_DAYS`]).
-//! - Catch-up: every completed round stores its time (`practical_push_tick`); the first rounds after a start
-//!   also fire what fell due since then, at most [`CATCH_UP`] back. Older reminders stay dropped.
+//! - Catch-up: a completed round stores its time (`practical_push_tick`): the first one after a start, then one
+//!   every [`TICK_EVERY`]; the first rounds after a start also fire what fell due since then, at most [`CATCH_UP`]
+//!   back. Older reminders stay dropped.
 //! - A push service answering 404 or 410 drops the subscription.
 //! - guard.rs: the push hosts the server may POST to, and per-subscription isolation (one failing
 //!   subscription or calendar does not stop the round).
@@ -616,6 +617,25 @@ async fn catch_up_from(state: &AppState, now: chrono::DateTime<Utc>) -> Option<c
 /// The SQL `spawn_reminder_loop` stores a completed round's time with (RFC 3339 UTC).
 const TICK_SQL: &str = "INSERT INTO practical_push_tick (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at";
 
+/// How often a completed round's time is stored. Every write is a commit the change poller (`tasks::spawn_change_poller`,
+/// its own `db::Watch`) wakes for; a stored time up to this old only makes the catch-up after a start read further back
+/// than the last round, whose reminders the sent-log keeps from going out twice (test
+/// `push::tests::a_tick_stored_minutes_before_the_last_round_repeats_and_misses_nothing`).
+pub const TICK_EVERY: Duration = Duration::minutes(5);
+
+/// Stores a completed round's time when it is due: the first round after a start, then once `TICK_EVERY` passed since
+/// the last stored one (or the clock went back). `stored`: the loop's last stored time. Through the watch's own
+/// connection: its stamp stays, so this write costs the push loop no rebuild.
+async fn store_round(watch: &mut crate::db::Watch, stored: &mut Option<chrono::DateTime<Utc>>, now: chrono::DateTime<Utc>) {
+    if stored.is_some_and(|s| now - s < TICK_EVERY && now >= s) {
+        return;
+    }
+    match watch.write_unseen(TICK_SQL, &now.to_rfc3339()).await {
+        Ok(()) => *stored = Some(now),
+        Err(e) => tracing::warn!("push reminder loop: storing the round's time: {e}"),
+    }
+}
+
 /// Housekeeping of the sent-log (the hourly purger, `tasks::spawn_trash_purger`): a row only guards
 /// its trigger's fire window of minutes, 30 days is a wide margin.
 pub async fn purge_sent(state: &AppState) -> Result<u64, sqlx::Error> {
@@ -632,6 +652,7 @@ pub fn spawn_reminder_loop(state: SharedState) {
         t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut plan = Plan::default();
         let mut watch = crate::db::Watch::new(state.db.clone());
+        let mut stored: Option<chrono::DateTime<Utc>> = None;
         loop {
             t.tick().await;
             // the stamp BEFORE the reads: a commit racing them moves it, so the next round rebuilds
@@ -642,10 +663,7 @@ pub fn spawn_reminder_loop(state: SharedState) {
                     if n > 0 {
                         tracing::info!("push reminders sent: {n}");
                     }
-                    // through the watch's own connection: its stamp stays, so this write costs no rebuild
-                    if let Err(e) = watch.write_unseen(TICK_SQL, &now.to_rfc3339()).await {
-                        tracing::warn!("push reminder loop: storing the round's time: {e}");
-                    }
+                    store_round(&mut watch, &mut stored, now).await;
                 }
                 Some(Err(e)) => tracing::warn!("push reminder loop: {e}"),
                 // half-built after a panic: start over

@@ -175,6 +175,47 @@ async fn the_rounds_own_record_moves_no_stamp() {
     assert_eq!(catch_up_from(&app.state, at("2026-10-14T07:01:00Z")).await, None, "within the normal window");
 }
 
+/// The loop stores its round's time on the first round after a start and then every `TICK_EVERY`, not every minute:
+/// each store is a commit another watch (the change poller's) wakes for.
+#[tokio::test]
+async fn the_rounds_time_is_stored_every_five_minutes_not_every_round() {
+    let app = TestApp::new().await;
+    let mut own = crate::db::Watch::new(app.state.db.clone());
+    let mut poller = crate::db::Watch::new(app.state.db.clone());
+    let mut stored = None;
+    let mut wakes = 0;
+    let mut last = poller.stamp().await;
+    // 11 rounds a minute apart (each reads its stamp first, as the loop does): stored at 07:00, 07:05, 07:10
+    for m in 0..=10 {
+        own.stamp().await;
+        store_round(&mut own, &mut stored, at(&format!("2026-10-14T07:{m:02}:17Z"))).await;
+        let s = poller.stamp().await;
+        wakes += usize::from(s != last);
+        last = s;
+    }
+    assert_eq!(wakes, 3);
+    assert_eq!(stored, Some(at("2026-10-14T07:10:17Z")));
+    assert_eq!(catch_up_from(&app.state, at("2026-10-14T07:20:00Z")).await, Some(at("2026-10-14T07:10:17Z")));
+    // the clock went back: stored at once
+    own.stamp().await;
+    store_round(&mut own, &mut stored, at("2026-10-14T07:08:17Z")).await;
+    assert_eq!(stored, Some(at("2026-10-14T07:08:17Z")));
+}
+
+/// A stored time up to `TICK_EVERY` older than the last round before a downtime: the catch-up reads back to it, and
+/// the sent-log keeps what that round sent from going out again; what fell due in the downtime still fires.
+#[tokio::test]
+async fn a_tick_stored_minutes_before_the_last_round_repeats_and_misses_nothing() {
+    let app = gap_app().await;
+    // the last round before the downtime (07:40:17) sends b (07:40Z); the stored time is from 07:36:17
+    assert_eq!(round(&app, &mut Plan::default(), "2026-10-14T07:40:17Z").await, ["b"]);
+    sqlx::query(TICK_SQL).bind("2026-10-14T07:36:17+00:00").execute(&app.state.db).await.unwrap();
+    // the start after it: b is not repeated, a (08:00Z) fires, c (07:10Z) stays before the stored time
+    let mut plan = Plan::default();
+    assert_eq!(round(&app, &mut plan, "2026-10-14T08:05:17Z").await, ["a"]);
+    assert_eq!(round(&app, &mut plan, "2026-10-14T08:06:17Z").await, Vec::<String>::new());
+}
+
 /// The sent-log row is written before the delivery: a reminder whose row cannot be written is not sent (it was,
 /// and again every round of its window); once the row can be written it goes out once.
 #[tokio::test]
