@@ -340,7 +340,9 @@ pub(super) fn dates_of(props: &[String], name: &str, tz: chrono_tz::Tz) -> Vec<S
     out
 }
 
-pub(super) fn date_lines(name: &str, values: &[String], all_day: bool, tz: chrono_tz::Tz) -> Vec<String> {
+/// EXDATE/RDATE lines from the editor's values (wall clocks in the writer's zone `tz`), each date-time in `form`: the
+/// DTSTART's, which caldata matches an EXDATE against (`TimeForm`).
+pub(super) fn date_lines(name: &str, values: &[String], all_day: bool, tz: chrono_tz::Tz, form: TimeForm) -> Vec<String> {
     let mut out = vec![];
     for v in values {
         let v = v.trim();
@@ -351,7 +353,7 @@ pub(super) fn date_lines(name: &str, values: &[String], all_day: bool, tz: chron
         } else if let Ok(dt) = NaiveDateTime::parse_from_str(v, "%Y-%m-%dT%H:%M:%S").or_else(|_| NaiveDateTime::parse_from_str(v, "%Y-%m-%dT%H:%M"))
             && ical::year_ok(dt.date())
         {
-            out.push(format!("{name};TZID={}:{}", tz.name(), ical::fmt_dt(dt)));
+            out.push(format!("{name}{}", form.write(dt, tz)));
         }
     }
     out
@@ -367,14 +369,15 @@ pub(super) fn rrule_until_local(rrule: &str, tz: chrono_tz::Tz) -> Option<NaiveD
     NaiveDate::parse_from_str(v.get(..v.len().min(8))?, "%Y%m%d").ok()
 }
 
-/// A bare `UNTIL=YYYYMMDD` on a timed event becomes the end of that local day in UTC (RFC 5545
-/// wants UNTIL in the DTSTART value type); on an all-day event a date-time UNTIL becomes a date.
-pub(super) fn normalize_until(rrule: &str, all_day: bool, tz: chrono_tz::Tz) -> String {
+/// A bare `UNTIL=YYYYMMDD` on a timed event becomes the end of that local day in UTC — floating for a floating DTSTART
+/// (RFC 5545 §3.3.10: UNTIL in the DTSTART's form); on an all-day event a date-time UNTIL becomes a date.
+pub(super) fn normalize_until(rrule: &str, all_day: bool, tz: chrono_tz::Tz, form: TimeForm) -> String {
     ical::rrule_canon(rrule).split(';').map(|p| {
         let Some(v) = p.strip_prefix("UNTIL=") else { return p.to_string() };
         let date = rrule_until_local(&format!("UNTIL={v}"), tz);
         match date {
             Some(d) if all_day => format!("UNTIL={}", ical::fmt_date(d)),
+            Some(d) if v.len() <= 8 && ical::year_ok(d) && form == TimeForm::Floating => format!("UNTIL={}", ical::fmt_dt(d.and_hms_opt(23, 59, 59).unwrap())),
             Some(d) if v.len() <= 8 && ical::year_ok(d) => format!("UNTIL={}", ical::to_utc(d.and_hms_opt(23, 59, 59).unwrap(), tz).format("%Y%m%dT%H%M%SZ")),
             _ => p.to_string(),
         }

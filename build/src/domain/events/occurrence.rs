@@ -112,7 +112,7 @@ fn missing_vtimezone(parts: &[Result<Block, String>], tz: chrono_tz::Tz) -> Opti
 
 /// The stored object with the occurrence `rid`'s override set to the VEVENT `lines` (without BEGIN/END, without
 /// RECURRENCE-ID: written here in the master's DTSTART form): an existing override replaced, else one added after the
-/// master. `tz`: the zone the lines' TZIDs name (its VTIMEZONE is added when missing); None for whole days.
+/// master. `tz`: the zone the lines' TZIDs name (its VTIMEZONE is added when missing); None for whole days, UTC, floating.
 pub(super) fn put_override(ics: &str, rid: When, lines: Vec<String>, tz: Option<chrono_tz::Tz>) -> AppResult<String> {
     let mut parts = blocks(ics);
     let at = parts.iter().position(|p| p.as_ref().is_ok_and(|b| is_event(b) && block_rid(b).is_none())).ok_or(AppError::NotFound)?;
@@ -350,7 +350,7 @@ pub(super) fn merge_overrides(obj: &CalendarObject, auth: &crate::state::Authori
         return Ok((overrides, 0));
     }
     let parts = blocks(&obj.get_ics());
-    let new_obj = CalendarObject::import(&ical::assemble(if input.all_day { None } else { ical::vtimezone(tz.name()) }, "VEVENT", new_master.to_vec(), &[]), None)?;
+    let new_obj = CalendarObject::import(&ical::assemble(vtimezones_for(new_master, &[], None), "VEVENT", new_master.to_vec(), &[]), None)?;
     let CalendarInnerData::Event(new_main, _) = new_obj.get_inner().get_inner() else {
         return Err(AppError::NotFound);
     };

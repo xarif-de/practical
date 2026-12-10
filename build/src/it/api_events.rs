@@ -507,3 +507,145 @@ async fn occurrences(c: &mut crate::testkit::Client, id: &str) -> Vec<String> {
     let w = c.get_json("/api/events?start=2026-10-01&end=2026-11-10").await.ok().json();
     w.as_array().unwrap().iter().filter(|i| i["object_id"] == id).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect()
 }
+
+/// Local starts (the user's zone, Europe/Berlin) of every occurrence of `id` from October to early December 2026.
+async fn starts(c: &mut crate::testkit::Client, id: &str) -> Vec<String> {
+    let w = c.get_json("/api/events?start=2026-10-01&end=2026-12-10").await.ok().json();
+    w.as_array().unwrap().iter().filter(|i| i["object_id"] == id).map(|i| i["start"].as_str().unwrap().to_string()).collect()
+}
+
+async fn stored(app: &crate::testkit::TestApp, owner: &str, cal: &str, id: &str) -> String {
+    use rustical_store::CalendarReadStore;
+    app.state.raw().calendars.get_object(owner, cal, id, false).await.unwrap().get_ics().replace("\r\n ", "")
+}
+
+/// A save writes the times in the zone form the event is stored in (a TZID zone, UTC, floating), whatever zone the
+/// editor's times are in: a New York series (Monday 20:00 there = Tuesday 02:00 in Berlin) keeps its Mondays, a UTC
+/// series its UTC hour across the DST change, a floating one its wall clock (with a floating UNTIL). The editor sends
+/// the page's zone, an API client the detail's own `timezone`: neither moves anything.
+#[tokio::test]
+async fn a_save_keeps_the_stored_zone() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    for (id, body, rrule, kept) in [
+        ("ny", "DTSTART;TZID=America/New_York:20261012T200000\nDTEND;TZID=America/New_York:20261012T210000\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=4\nEXDATE;TZID=America/New_York:20261019T200000", None, ["DTSTART;TZID=America/New_York:20261012T200000\r\n", "DTEND;TZID=America/New_York:20261012T210000\r\n", "EXDATE;TZID=America/New_York:20261019T200000\r\n", "TZID:America/New_York\r\n"]),
+        ("utc", "DTSTART:20261014T180000Z\nDTEND:20261014T190000Z\nRRULE:FREQ=WEEKLY;COUNT=4\nEXDATE:20261021T180000Z", None, ["DTSTART:20261014T180000Z\r\n", "DTEND:20261014T190000Z\r\n", "EXDATE:20261021T180000Z\r\n", "RRULE:FREQ=WEEKLY;COUNT=4\r\n"]),
+        ("fl", "DTSTART:20261014T180000\nDTEND:20261014T190000\nRRULE:FREQ=WEEKLY;UNTIL=20261104T235959", Some("FREQ=WEEKLY;UNTIL=20261104"), ["DTSTART:20261014T180000\r\n", "DTEND:20261014T190000\r\n", "RRULE:FREQ=WEEKLY;UNTIL=20261104T235959\r\n", "SUMMARY:fl 2\r\n"]),
+    ] {
+        s.app.put_ics("alice", &s.privat, id, &crate::testkit::vevent(id, id, body)).await;
+        let path = format!("/api/events/alice/{}/{id}", s.privat);
+        let before = starts(&mut c, id).await;
+        assert!(before.len() >= 3, "{id}: {before:?}");
+        let d = c.get_json(&path).await.ok().json();
+        assert_eq!(d["timezone"], "Europe/Berlin", "{id}: the zone of the detail's times");
+        // as the editor sends it: the page's zone; the UNTIL as a bare date
+        let mut b = d.clone();
+        (b["summary"], b["timezone"]) = (json!(format!("{id} 1")), json!("Europe/Berlin"));
+        if let Some(r) = rrule {
+            b["rrule"] = json!(r);
+        }
+        c.json(Method::PUT, &path, b).await.ok();
+        assert_eq!(starts(&mut c, id).await, before, "{id}: an editor save moved the occurrences");
+        // as an API client sends the detail back
+        let mut b = c.get_json(&path).await.ok().json();
+        b["summary"] = json!(format!("{id} 2"));
+        c.json(Method::PUT, &path, b).await.ok();
+        assert_eq!(starts(&mut c, id).await, before, "{id}: the detail sent back moved the occurrences");
+        let ics = stored(&s.app, "alice", &s.privat, id).await;
+        for k in kept {
+            assert!(ics.contains(k), "{id}: {k:?} missing in\n{ics}");
+        }
+    }
+    // a changed time is taken in the editor's zone and written in the stored one: an hour later is 21:00 in New York
+    let path = format!("/api/events/alice/{}/ny", s.privat);
+    let mut b = c.get_json(&path).await.ok().json();
+    (b["start"], b["end"], b["exdates"]) = (json!("2026-10-13T03:00:00"), json!("2026-10-13T04:00:00"), json!([]));
+    c.json(Method::PUT, &path, b).await.ok();
+    let ics = stored(&s.app, "alice", &s.privat, "ny").await;
+    assert!(ics.contains("DTSTART;TZID=America/New_York:20261012T210000\r\n") && ics.contains("DTEND;TZID=America/New_York:20261012T220000\r\n"), "{ics}");
+    assert_eq!(starts(&mut c, "ny").await, ["2026-10-13T03:00:00", "2026-10-20T03:00:00", "2026-10-27T02:00:00", "2026-11-03T03:00:00"], "Mondays in New York");
+}
+
+/// One occurrence alone, "this and all following" and a move to another calendar write in the stored zone too.
+#[tokio::test]
+async fn occurrence_split_and_move_keep_the_stored_zone() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "ny", &crate::testkit::vevent("ny", "NY", "DTSTART;TZID=America/New_York:20261012T200000\nDTEND;TZID=America/New_York:20261012T210000\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=6")).await;
+    let path = format!("/api/events/alice/{}/ny", s.privat);
+    let before = starts(&mut c, "ny").await;
+    // the second one alone, retitled
+    let mut o = c.get_json(&format!("{path}?at={}", before[1])).await.ok().json();
+    (o["summary"], o["timezone"]) = (json!("NY one"), json!("Europe/Berlin"));
+    c.json(Method::PUT, &path, o).await.ok();
+    assert_eq!(starts(&mut c, "ny").await, before);
+    let ics = stored(&s.app, "alice", &s.privat, "ny").await;
+    assert!(ics.contains("RECURRENCE-ID;TZID=America/New_York:20261019T200000\r\n") && ics.contains("DTSTART;TZID=America/New_York:20261019T200000\r\n"), "{ics}");
+    // from the fourth on, retitled: the new series is a New York one as well
+    let mut f = c.get_json(&format!("{path}?at={}&following=true", before[3])).await.ok().json();
+    (f["summary"], f["timezone"]) = (json!("NY later"), json!("Europe/Berlin"));
+    c.json(Method::PUT, &path, f).await.ok();
+    let w = c.get_json("/api/events?start=2026-10-01&end=2026-12-10").await.ok().json();
+    let all: Vec<(String, String)> = w.as_array().unwrap().iter().filter(|i| i["summary"].as_str().unwrap().starts_with("NY")).map(|i| (i["start"].as_str().unwrap().to_string(), i["object_id"].as_str().unwrap().to_string())).collect();
+    assert_eq!(all.iter().map(|x| x.0.clone()).collect::<Vec<_>>(), before, "the split moved occurrences");
+    let new_id = all[3].1.clone();
+    assert_ne!(new_id, "ny");
+    let ics = stored(&s.app, "alice", &s.privat, &new_id).await;
+    assert!(ics.contains("DTSTART;TZID=America/New_York:20261102T200000\r\n") && ics.contains("BYDAY=MO"), "{ics}");
+    // the old part into another calendar
+    let mut m = c.get_json(&path).await.ok().json();
+    (m["cal_id"], m["timezone"]) = (json!(s.arbeit), json!("Europe/Berlin"));
+    let moved = c.json(Method::PUT, &path, m).await.ok().json()["id"].as_str().unwrap().to_string();
+    let ics = stored(&s.app, "alice", &s.arbeit, &moved).await;
+    assert!(ics.contains("DTSTART;TZID=America/New_York:20261012T200000\r\n") && ics.contains("RECURRENCE-ID;TZID=America/New_York:20261019T200000\r\n"), "{ics}");
+    assert_eq!(starts(&mut c, &moved).await, before[..3]);
+}
+
+/// A series of RDATEs alone (no RRULE; PractiCalUploader sends series so): DTSTART is its first date (RFC 5545
+/// §3.8.5.2), and a save keeps its RDATEs and EXDATEs.
+#[tokio::test]
+async fn rdate_only_series_keeps_its_dates() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "rd", &crate::testkit::vevent("rd", "Termine", "DTSTART;TZID=Europe/Berlin:20261005T180000\nDTEND;TZID=Europe/Berlin:20261005T190000\nRDATE;TZID=Europe/Berlin:20261012T180000,20261019T180000,20261026T180000\nEXDATE;TZID=Europe/Berlin:20261019T180000")).await;
+    let path = format!("/api/events/alice/{}/rd", s.privat);
+    let all = ["2026-10-05T18:00:00", "2026-10-12T18:00:00", "2026-10-26T18:00:00"];
+    assert_eq!(starts(&mut c, "rd").await, all, "DTSTART is the first date");
+    let d = c.get_json(&path).await.ok().json();
+    assert_eq!((d["rrule"].is_null(), d["rdates"].as_array().unwrap().len(), d["exdates"].as_array().unwrap().len()), (true, 3, 1));
+    let mut b = d.clone();
+    (b["summary"], b["timezone"]) = (json!("Termine neu"), json!("Europe/Berlin"));
+    c.json(Method::PUT, &path, b).await.ok();
+    assert_eq!(starts(&mut c, "rd").await, all, "a save lost dates");
+    let d2 = c.get_json(&path).await.ok().json();
+    assert_eq!((&d2["rdates"], &d2["exdates"]), (&d["rdates"], &d["exdates"]));
+    // one of them alone, and from the second on
+    let mut o = c.get_json(&format!("{path}?at=2026-10-05T18:00:00")).await.ok().json();
+    o["summary"] = json!("Erster");
+    c.json(Method::PUT, &path, o).await.ok();
+    assert_eq!(starts(&mut c, "rd").await, all);
+    // a plain event's leftover EXDATE is not written: it would exclude its only date
+    let id = c.json(Method::POST, "/api/events", json!({ "principal": "alice", "cal_id": s.privat, "summary": "Einmal", "start": "2026-10-07T10:00:00", "end": "2026-10-07T11:00:00", "exdates": ["2026-10-07T10:00:00"] })).await.ok().json()["id"].as_str().unwrap().to_string();
+    assert!(!stored(&s.app, "alice", &s.privat, &id).await.contains("EXDATE"));
+}
+
+/// An event without length (DTEND = DTSTART, or DTSTART alone) keeps it through a save: no DTEND, zero duration (RFC
+/// 5545 §3.6.1); a new one with end = start through the API as well (the editor gives a new event's empty end an hour).
+#[tokio::test]
+async fn zero_length_event_stays_zero_length() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "z", &crate::testkit::vevent("z", "Marker", "DTSTART;TZID=Europe/Berlin:20261005T180000\nDTEND;TZID=Europe/Berlin:20261005T180000")).await;
+    s.app.put_ics("alice", &s.privat, "z2", &crate::testkit::vevent("z2", "Nur Start", "DTSTART;TZID=Europe/Berlin:20261006T180000")).await;
+    let new = c.json(Method::POST, "/api/events", json!({ "principal": "alice", "cal_id": s.privat, "summary": "Null", "start": "2026-10-07T10:00:00", "end": "2026-10-07T10:00:00" })).await.ok().json()["id"].as_str().unwrap().to_string();
+    for id in ["z", "z2", new.as_str()] {
+        let path = format!("/api/events/alice/{}/{id}", s.privat);
+        let mut d = c.get_json(&path).await.ok().json();
+        assert_eq!(d["end"], d["start"], "{id}");
+        (d["summary"], d["timezone"]) = (json!("neu"), json!("Europe/Berlin"));
+        c.json(Method::PUT, &path, d.clone()).await.ok();
+        let d2 = c.get_json(&path).await.ok().json();
+        assert_eq!((&d2["start"], &d2["end"]), (&d["start"], &d["start"]), "{id}: a save gave it a length");
+        assert!(!stored(&s.app, "alice", &s.privat, id).await.contains("DTEND"), "{id}");
+    }
+}

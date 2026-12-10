@@ -93,6 +93,8 @@
      confirm_visibility once the writer asked) */
   async function put(extra) {
     const body = { ...(TASK ? taskBody() : { ...eventBody(), occurrence: occOne, following: occFrom }), ...extra }, key = f.key.value;
+    // a new event whose end was left empty lasts an hour; a stored one keeps end == start: zero length (RFC 5545 §3.6.1)
+    if (!TASK && !key && !body.all_day && body.end === body.start) body.end = hourLater(body.start);
     const r = await practical.req(key ? API + '/' + key : API, { method: key ? 'PUT' : 'POST', json: body });
     if (!r.ok) return r;
     const res = r.data || {}, saved = key || (res.id && body.principal && body.cal_id ? `${body.principal}/${body.cal_id}/${res.id}` : null);

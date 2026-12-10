@@ -333,13 +333,16 @@ fn snap_point_lists() {
 #[test]
 fn until_forms() {
     let tz: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
-    assert_eq!(normalize_until("FREQ=DAILY;UNTIL=20260930", false, tz), "FREQ=DAILY;UNTIL=20260930T215959Z");
-    assert_eq!(normalize_until("FREQ=DAILY;UNTIL=20260930T215959Z", true, tz), "FREQ=DAILY;UNTIL=20260930");
+    assert_eq!(normalize_until("FREQ=DAILY;UNTIL=20260930", false, tz, TimeForm::Zone(tz)), "FREQ=DAILY;UNTIL=20260930T215959Z");
+    assert_eq!(normalize_until("FREQ=DAILY;UNTIL=20260930", false, tz, TimeForm::Utc), "FREQ=DAILY;UNTIL=20260930T215959Z");
+    // a floating DTSTART takes a floating UNTIL (caldata refuses a UTC one beside it)
+    assert_eq!(normalize_until("FREQ=DAILY;UNTIL=20260930", false, tz, TimeForm::Floating), "FREQ=DAILY;UNTIL=20260930T235959");
+    assert_eq!(normalize_until("FREQ=DAILY;UNTIL=20260930T215959Z", true, tz, TimeForm::Zone(tz)), "FREQ=DAILY;UNTIL=20260930");
     assert_eq!(rrule_until_local("FREQ=DAILY;UNTIL=20260930T215959Z", tz), NaiveDate::from_ymd_opt(2026, 9, 30));
     // multi-byte rule text: no panic, no date
     assert_eq!(rrule_until_local("FREQ=DAILY;UNTIL=2026103€", tz), None);
     assert_eq!(rrule_until_local("FREQ=DAILY;UNTIL=20€", tz), None);
-    assert!(date_lines("EXDATE", &["2026-10-2€x".into(), "ääääää".into(), "+10000-01-01".into()], true, tz).is_empty());
+    assert!(date_lines("EXDATE", &["2026-10-2€x".into(), "ääääää".into(), "+10000-01-01".into()], true, tz, TimeForm::Zone(tz)).is_empty());
 }
 
 /// Both expansions of a series — from the stored master, and from its light copy (`light_master`, taken for

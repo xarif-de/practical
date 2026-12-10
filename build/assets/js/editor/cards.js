@@ -32,6 +32,7 @@
   function mode(m) { if (m === 'edit' && form.classList.contains('ro')) m = 'view'; /* a read-only calendar's entry (d.read_only): view mode only */ form.classList.toggle('mode-view', m === 'view'); form.classList.toggle('mode-edit', m === 'edit'); ed.classList.toggle('mode-edit', m === 'edit'); visRender(); /* the slider is disabled in view mode, hidden there without a CLASS */ cards(); lkRender(); ntMode(m); if (m === 'edit') rrRender(); /* the strip measures itself: it must be visible */ refresh(); requestAnimationFrame(fitAddrLines); }
   // all-day: the API end is the exclusive DTEND; the editor shows the last day (empty = one day)
   const addDays = (s, n) => { const e = new Date(s + 'T00:00:00Z'); e.setUTCDate(e.getUTCDate() + n); return e.toISOString().slice(0, 10); }; // UTC arithmetic: no zone shift
+  const hourLater = s => { const e = new Date(s + 'Z'); e.setUTCHours(e.getUTCHours() + 1); return e.toISOString().slice(0, 19); }; // "YYYY-MM-DDTHH:MM:SS" + 1 h of wall clock
   const lastDay = d => { const s = addDays(d.end.slice(0, 10), -1); return s > d.start.slice(0, 10) ? s : ''; };
   const nextDay = s => addDays(s, 1);
   // a task carries an optional start and an optional due, each with an optional time

@@ -51,6 +51,8 @@ pub struct EventDetail {
     /// read for "this and all following" (`?at=…&following=true`): the series from this local start on
     /// (`following_detail`); saved with `following` set the series splits there
     pub following: Option<NaiveDateTime>,
+    /// the zone `start`, `end`, `exdates`, `rdates` are wall clocks of (the reader's), so the detail sent back as an
+    /// `EventInput` moves nothing; a save writes them in the stored zone again (`TimeForm`)
     pub timezone: String,
     /// its calendar takes no PractiCal writes (`collections::is_read_only`): the editor stays in view mode
     pub read_only: bool,
@@ -96,10 +98,6 @@ pub(super) fn detail_of(obj: &CalendarObject, auth: &crate::state::Authorized, o
     let i = instance_from(main, &cal, object_id, tz, ical::has_rules(main), alarm_offsets(main));
     let (raw, extra) = split_ics(&obj.get_ics());
     let rrule = ical::prop(main, "RRULE").map(|p| ical::rrule_canon(&p.value));
-    let timezone = match &main.dtstart.0 {
-        caldata::types::CalDateOrDateTime::DateTime(d) => ical::tz_of(&d.timezone()).map(|t| t.name().to_string()).unwrap_or_else(|| tz.name().to_string()),
-        _ => tz.name().to_string(),
-    };
     Ok(EventDetail {
         principal: principal.into(),
         cal_id: cal_id.into(),
@@ -134,7 +132,7 @@ pub(super) fn detail_of(obj: &CalendarObject, auth: &crate::state::Authorized, o
         has_overrides: !overrides.is_empty(),
         occurrence: None,
         following: None,
-        timezone,
+        timezone: tz.name().to_string(),
         read_only,
     })
 }
@@ -160,7 +158,7 @@ pub struct EventInput {
     pub rrule: Option<String>,
     #[serde(default)]
     pub alarms: Vec<Alarm>,
-    /// local "YYYY-MM-DD" (all-day) or "YYYY-MM-DDTHH:MM:SS" in the event's zone
+    /// local "YYYY-MM-DD" (all-day) or "YYYY-MM-DDTHH:MM:SS" in `timezone`
     #[serde(default)]
     pub exdates: Vec<String>,
     #[serde(default)]
@@ -187,6 +185,8 @@ pub struct EventInput {
     pub links: Vec<Link>,
     #[serde(default)]
     pub related: Vec<Related>,
+    /// the zone `start`, `end`, `exdates`, `rdates` are wall clocks of; absent: the user's. Not the zone written: an
+    /// update keeps the stored one (`TimeForm`), a new event takes this one
     #[serde(default)]
     pub timezone: Option<String>,
     /// the writer has confirmed that it will see the event only shortened or not at all afterwards (a share)

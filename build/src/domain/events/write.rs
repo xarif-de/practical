@@ -92,7 +92,7 @@ pub async fn create_event_as(state: &AppState, user: &Principal, input: EventInp
     };
     let uid = keep.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let lines = build_vevent(&uid, 0, &input, tz, None)?;
-    let ics = ical::assemble(if input.all_day { None } else { ical::vtimezone(tz.name()) }, "VEVENT", lines, &[]);
+    let ics = ical::assemble(vtimezones_for(&lines, &[], None), "VEVENT", lines, &[]);
     let obj = CalendarObject::import(&ics, None)?;
     confirm_visibility(&cal, &obj, input.confirm_visibility)?;
     let object_id = uid.clone();
@@ -148,7 +148,7 @@ fn rewritten(cal: &crate::state::Authorized, object_id: &str, existing: &Calenda
     if lost > 0 && !input.confirm_series {
         return Err(AppError::ConfirmSeries(lost));
     }
-    let ics = ical::assemble(if input.all_day { None } else { ical::vtimezone(tz.name()) }, "VEVENT", lines, &extra);
+    let ics = ical::assemble(vtimezones_for(&lines, &extra, Some(&existing.get_ics())), "VEVENT", lines, &extra);
     Ok(CalendarObject::import(&ics, None)?)
 }
 
@@ -197,7 +197,8 @@ async fn update_occurrence(state: &AppState, cal: &crate::state::Authorized, obj
     let sequence: i64 = ical::prop(ev, "SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0).saturating_add(1);
     (input.rrule, input.exdates, input.rdates) = (None, vec![], vec![]); // an occurrence has no rule of its own
     let lines = build_vevent(ev.get_uid(), sequence, &input, tz, Some(&split_ics(&one.get_ics()).0))?;
-    let ics = put_override(&existing.get_ics(), rid, lines, (!input.all_day).then_some(tz))?;
+    let zone = lines.iter().find(|l| prop_name(l) == "DTSTART").and_then(|l| tzid_of(l));
+    let ics = put_override(&existing.get_ics(), rid, lines, zone)?;
     let obj = CalendarObject::import(&ics, None)?;
     confirm_visibility(cal, &obj, input.confirm_visibility)?;
     state.collections().put_object(cal, object_id, obj, true, Some(&existing.get_etag())).await?;
@@ -262,7 +263,7 @@ pub async fn update_following(state: &AppState, user: &Principal, object_id: &st
     if lost > 0 && !input.confirm_series {
         return Err(AppError::ConfirmSeries(lost));
     }
-    let new_obj = CalendarObject::import(&ical::assemble(if input.all_day { None } else { ical::vtimezone(tz.name()) }, "VEVENT", lines, &extra), None)?;
+    let new_obj = CalendarObject::import(&ical::assemble(vtimezones_for(&lines, &extra, Some(&existing.get_ics())), "VEVENT", lines, &extra), None)?;
     let cut_obj = CalendarObject::import(&cut, None)?;
     confirm_visibility(&cal, &new_obj, input.confirm_visibility)?;
     // every earlier date excluded: the series from here on is all there is — a plain series save in place

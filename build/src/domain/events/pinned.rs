@@ -110,8 +110,8 @@ fn build_vevent_lines() {
         "UID:uid-1",
         "SEQUENCE:3",
         "SUMMARY:Titel\\; mit\\, Zeichen",
+        // end == start: no DTEND, a zero-length event (RFC 5545 §3.6.1)
         "DTSTART;TZID=Europe/Berlin:20261014T090000",
-        "DTEND;TZID=Europe/Berlin:20261014T100000",
         "LOCATION:Ort\\nzwei",
         "CATEGORIES:A\\,B,C",
         // a lower-case rule (RFC 5545: case-insensitive) gets its DATE UNTIL turned into the UTC end of
@@ -163,9 +163,13 @@ fn build_vevent_lines() {
     let l = build_vevent("u", 0, &a, tz, None).unwrap();
     assert!(l.contains(&"DTSTART;VALUE=DATE:20261014".to_string()) && l.contains(&"DTEND;VALUE=DATE:20261015".to_string()), "{l:?}");
     assert!(l.contains(&"RRULE:FREQ=DAILY;UNTIL=20261031".to_string()) && l.contains(&"EXDATE;VALUE=DATE:20261015".to_string()), "{l:?}");
-    // the RRULE and the dates are dropped without a rule
+    // without a rule: RDATEs alone make a series, its EXDATEs stay; without RDATEs no EXDATE either (it would take
+    // out the only date)
     let mut n = a.clone();
     n.rrule = Some("  ".into());
+    let l = build_vevent("u", 0, &n, tz, None).unwrap();
+    assert!(!l.iter().any(|l| l.starts_with("RRULE")) && l.contains(&"RDATE;VALUE=DATE:20261102".to_string()) && l.contains(&"EXDATE;VALUE=DATE:20261015".to_string()), "{l:?}");
+    n.rdates = vec![];
     assert!(!build_vevent("u", 0, &n, tz, None).unwrap().iter().any(|l| l.starts_with("RRULE") || l.starts_with("EXDATE") || l.starts_with("RDATE")));
     // geo in range, a valid colour, priority 0
     let mut g = a.clone();
@@ -204,8 +208,8 @@ fn date_and_person_lines() {
     ];
     assert_eq!(dates_of(&props, "EXDATE", tz), ["2026-10-21T15:00:00", "2026-10-28T14:00:00", "2026-11-01T09:00:00", "2026-12-24", "2026-12-25"]);
     assert_eq!(dates_of(&props, "RDATE", tz), ["2026-11-02T12:00:00"], "a PERIOD is not modelled");
-    assert_eq!(date_lines("EXDATE", &["2026-10-21T15:00:00".into(), "2026-10-22T08:30".into(), "2026-10-23".into(), "x".into()], false, tz), ["EXDATE;TZID=Europe/Berlin:20261021T150000", "EXDATE;TZID=Europe/Berlin:20261022T083000", "EXDATE;VALUE=DATE:20261023"]);
-    assert_eq!(date_lines("RDATE", &["2026-10-21T15:00:00".into()], true, tz), ["RDATE;VALUE=DATE:20261021"]);
+    assert_eq!(date_lines("EXDATE", &["2026-10-21T15:00:00".into(), "2026-10-22T08:30".into(), "2026-10-23".into(), "x".into()], false, tz, TimeForm::Zone(tz)), ["EXDATE;TZID=Europe/Berlin:20261021T150000", "EXDATE;TZID=Europe/Berlin:20261022T083000", "EXDATE;VALUE=DATE:20261023"]);
+    assert_eq!(date_lines("RDATE", &["2026-10-21T15:00:00".into()], true, tz, TimeForm::Zone(tz)), ["RDATE;VALUE=DATE:20261021"]);
     let people = persons_of(&["ATTENDEE;CN=\"Müller, Anna\";ROLE=opt-participant;PARTSTAT=tentative;CUTYPE=room;X-NUM=1:MAILTO:raum@example.org".to_string(), "ORGANIZER:mailto:o@example.org".into()], "ATTENDEE");
     assert_eq!(people.len(), 1);
     let p = &people[0];
@@ -230,7 +234,7 @@ fn until_and_rrule_validation() {
         ("freq=daily;until=20260130", false, "FREQ=DAILY;UNTIL=20260130T225959Z"),
         ("FREQ=DAILY;COUNT=3", false, "FREQ=DAILY;COUNT=3"),
     ] {
-        assert_eq!(normalize_until(rule, all_day, tz), out, "{rule}");
+        assert_eq!(normalize_until(rule, all_day, tz, TimeForm::Zone(tz)), out, "{rule}");
     }
     assert_eq!(rrule_until_local("FREQ=DAILY;UNTIL=20260130T230000Z", tz), Some(date("2026-01-31")));
     assert_eq!(rrule_until_local("FREQ=DAILY;UNTIL=20260130", tz), Some(date("2026-01-30")));

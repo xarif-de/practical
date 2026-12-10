@@ -282,13 +282,6 @@ pub fn strip_scheme<'a>(v: &'a str, scheme: &str) -> &'a str {
     }
 }
 
-pub fn tz_of(tz: &Tz) -> Option<chrono_tz::Tz> {
-    match tz {
-        Tz::Olson(t) => Some(*t),
-        Tz::Local => None,
-    }
-}
-
 /// VTIMEZONE block for an Olson id, from the vtimezones-rs table RustiCal itself uses.
 pub fn vtimezone(tzid: &str) -> Option<String> {
     let raw = vtimezones_rs::VTIMEZONES.get(tzid).copied()?;
@@ -364,7 +357,8 @@ pub fn has_rules(ev: &caldata::IcalEvent) -> bool {
 /// RECURRENCE-ID and stands nowhere else, a THISANDFUTURE one becomes the template of the occurrences after it;
 /// an occurrence has DTEND = RECURRENCE-ID + the template's duration (a date-time, also for a whole-day series),
 /// DURATION, no VALARM and no rule properties; RECURRENCE-ID and DTSTART in UTC (or floating, or a DATE); at most
-/// 2 048 occurrences. Without a recurrence set: the master and every override (0.18 and 0.19 alike).
+/// 2 048 occurrences. Without a recurrence set: the master and every override (0.18 and 0.19 alike). A set of RDATEs
+/// alone starts with DTSTART.
 pub fn expand_recurrence(main: &caldata::IcalEvent, start: Option<chrono::DateTime<chrono::Utc>>, end: Option<chrono::DateTime<chrono::Utc>>, overrides: &[caldata::IcalEvent]) -> Vec<caldata::IcalEvent> {
     use caldata::property::{IcalDTENDProperty, IcalDTSTARTProperty, IcalDURATIONProperty, IcalRECURIDProperty, RecurIdRange};
     use caldata::types::{CalDate, CalDateTime, Value};
@@ -373,6 +367,14 @@ pub fn expand_recurrence(main: &caldata::IcalEvent, start: Option<chrono::DateTi
     let Some(mut set) = main.rruleset.clone() else {
         return std::iter::once(main).chain(overrides).map(|e| e.clone().to_utc_or_local()).collect();
     };
+    // DTSTART is always the set's first instance (RFC 5545 §3.8.5.2); caldata's set yields it only through an RRULE
+    // (rrule/iter/rruleset_iter.rs: rules from DTSTART, RDATEs as listed), so a set of RDATEs alone lacked it
+    if main.rrule.is_empty() {
+        let first = main.dtstart.0.clone().as_datetime_floor();
+        if !set.get_rdate().contains(&first) {
+            set = set.rdate(first);
+        }
+    }
     if let Some(start) = start {
         set = set.after(start.with_timezone(&Tz::UTC));
     }

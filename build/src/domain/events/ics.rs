@@ -111,6 +111,61 @@ pub fn split_component(ics: &str, comp: &str) -> (RawMaster, Vec<String>) {
     (master, overrides)
 }
 
+/// How a stored DTSTART writes its date-times (RFC 5545 §3.3.5). The editor's times are in the writer's zone; an
+/// update writes them in the stored form again (`write`), so a series kept in another zone or in UTC keeps its wall
+/// clock and with it the days its RRULE's BYDAY names (it/api_events.rs `a_save_keeps_the_stored_zone`). A new event, a
+/// stored DATE and a TZID no Olson zone matches take the writer's zone (TZID).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum TimeForm {
+    Zone(chrono_tz::Tz),
+    Utc,
+    Floating,
+}
+
+impl TimeForm {
+    /// The form of the DTSTART among `props` (a stored master or override); none or a DATE: `Zone(tz)`.
+    pub(super) fn of(props: &[String], tz: chrono_tz::Tz) -> TimeForm {
+        let Some(ds) = props.iter().find(|l| prop_name(l) == "DTSTART") else { return TimeForm::Zone(tz) };
+        match When::parse(head_value(ds).1) {
+            Some(When::Utc(_)) => TimeForm::Utc,
+            Some(When::Local(_)) if !ical::split_line(ds).1.iter().any(|(k, _)| k == "TZID") => TimeForm::Floating,
+            Some(When::Local(_)) => TimeForm::Zone(tzid_of(ds).unwrap_or(tz)),
+            _ => TimeForm::Zone(tz),
+        }
+    }
+
+    /// `t`, a wall clock in `tz` (the writer's zone), as the tail of a property in this form: `;TZID=…:value`,
+    /// `:valueZ`, or `:value` (floating: views read it as the viewer's wall clock, `ical::local`, so it stays as given).
+    pub(super) fn write(self, t: NaiveDateTime, tz: chrono_tz::Tz) -> String {
+        match self {
+            TimeForm::Zone(z) if z == tz => format!(";TZID={}:{}", z.name(), ical::fmt_dt(t)),
+            TimeForm::Zone(z) => format!(";TZID={}:{}", z.name(), ical::fmt_dt(ical::to_utc(t, tz).with_timezone(&z).naive_local())),
+            TimeForm::Utc => format!(":{}Z", ical::fmt_dt(ical::to_utc(t, tz).naive_utc())),
+            TimeForm::Floating => format!(":{}", ical::fmt_dt(t)),
+        }
+    }
+}
+
+/// The VTIMEZONE blocks an object of the master `lines` and the verbatim blocks `extra` (overrides) needs: one per TZID
+/// they name — the Olson one (`ical::vtimezone`) where there is one, else the stored object's own block for it. caldata
+/// refuses a TZID without its VTIMEZONE (caldata 0.19.1 types/datetime.rs `InvalidTZID`, without the rfc7809 option),
+/// and an override may name another zone than the master.
+pub(super) fn vtimezones_for(lines: &[String], extra: &[String], stored: Option<&str>) -> Option<String> {
+    let mut ids: Vec<String> = vec![];
+    let unfolded: Vec<String> = extra.iter().flat_map(|b| unfold(&b.replace("\r\n", "\n"))).collect();
+    for l in lines.iter().chain(&unfolded).filter(|l| l.contains("TZID=")) {
+        for (k, v) in ical::split_line(l).1 {
+            if k == "TZID" && !ids.contains(&v) {
+                ids.push(v);
+            }
+        }
+    }
+    let have = stored.map(vtimezone_blocks).unwrap_or_default();
+    let own = |id: &str| have.iter().find(|b| unfold(&b.replace("\r\n", "\n")).iter().any(|l| prop_name(l) == "TZID" && head_value(l).1.trim() == id)).cloned();
+    let blocks: Vec<String> = ids.iter().filter_map(|id| ical::vtimezone(id).or_else(|| own(id))).collect();
+    (!blocks.is_empty()).then(|| blocks.join("\r\n"))
+}
+
 /// Builds the VEVENT lines (without BEGIN/END) for the master event. With `raw` (an update)
 /// every stored line the editor does not model is carried over verbatim — properties like
 /// ATTENDEE, STATUS, ATTACH, COLOR, EXDATE, X-… and the unmodelled parts of each VALARM.
@@ -128,6 +183,8 @@ pub(super) fn build_vevent(uid: &str, sequence: i64, input: &EventInput, tz: chr
     if input.attendees.len() > MAX_LIST || input.exdates.len() > MAX_LIST || input.rdates.len() > MAX_LIST {
         return Err(AppError::bad("err-too-long"));
     }
+    // the times in the stored form (`TimeForm`); a new event in the writer's zone
+    let form = TimeForm::of(raw.map(|r| r.props.as_slice()).unwrap_or_default(), tz);
     let mut l = vec![
         format!("UID:{uid}"),
         format!("DTSTAMP:{}", ical::fmt_utc_now()),
@@ -143,9 +200,11 @@ pub(super) fn build_vevent(uid: &str, sequence: i64, input: &EventInput, tz: chr
         l.push(format!("DTSTART;VALUE=DATE:{}", ical::fmt_date(s)));
         l.push(format!("DTEND;VALUE=DATE:{}", ical::fmt_date(e)));
     } else {
-        let e = if input.end <= input.start { input.start.checked_add_signed(Duration::hours(1)).unwrap_or(input.start) } else { input.end };
-        l.push(format!("DTSTART;TZID={}:{}", tz.name(), ical::fmt_dt(input.start)));
-        l.push(format!("DTEND;TZID={}:{}", tz.name(), ical::fmt_dt(e)));
+        l.push(format!("DTSTART{}", form.write(input.start, tz)));
+        // end == start: no DTEND, a zero-length event (RFC 5545 §3.6.1); the editor fills a new event's empty end itself
+        if input.end > input.start {
+            l.push(format!("DTEND{}", form.write(input.end, tz)));
+        }
     }
     if !input.location.trim().is_empty() {
         l.push(format!("LOCATION:{}", ical::escape(input.location.trim())));
@@ -157,13 +216,16 @@ pub(super) fn build_vevent(uid: &str, sequence: i64, input: &EventInput, tz: chr
     if !cats.is_empty() {
         l.push(format!("CATEGORIES:{}", cats.join(",")));
     }
-    if let Some(r) = &input.rrule
-        && !r.trim().is_empty()
-    {
-        l.push(format!("RRULE:{}", validate_rrule(&normalize_until(r, input.all_day, tz))?));
-        l.extend(date_lines("EXDATE", &input.exdates, input.all_day, tz));
-        l.extend(date_lines("RDATE", &input.rdates, input.all_day, tz));
+    // a series of RDATEs alone has no RRULE (RFC 5545 §3.8.5.2); EXDATEs only where there is a set beyond DTSTART
+    let rrule = input.rrule.as_deref().filter(|r| !r.trim().is_empty());
+    if let Some(r) = rrule {
+        l.push(format!("RRULE:{}", validate_rrule(&normalize_until(r, input.all_day, tz, form))?));
     }
+    let rdates = date_lines("RDATE", &input.rdates, input.all_day, tz, form);
+    if rrule.is_some() || !rdates.is_empty() {
+        l.extend(date_lines("EXDATE", &input.exdates, input.all_day, tz, form));
+    }
+    l.extend(rdates);
     if let Some(o) = &input.organizer
         && let Some(line) = person_line("ORGANIZER", o)
     {

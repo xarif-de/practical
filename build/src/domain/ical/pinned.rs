@@ -53,7 +53,7 @@ fn local_times_and_component_reads() {
     assert_eq!(text(ev, "LOCATION"), None, "an empty value is none");
     assert_eq!(list(ev, "CATEGORIES"), ["A", "B,C", "D"]);
     if let caldata::types::CalDateOrDateTime::DateTime(d) = &ev.dtstart.0 {
-        assert_eq!(tz_of(&d.timezone()).map(|t| t.name().to_string()).as_deref(), Some("America/New_York"));
+        assert!(matches!(d.timezone(), Tz::Olson(t) if t.name() == "America/New_York"), "{:?}", d.timezone());
     }
 }
 
