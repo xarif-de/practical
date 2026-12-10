@@ -23,6 +23,8 @@ pub struct TaskReminder {
     pub cal_name: String,
     pub object_id: String,
     pub summary: String,
+    /// the moment as the user's wall clock shows it; push fires by `fires` (only the tests read this one)
+    #[cfg_attr(not(test), expect(dead_code, reason = "the tests assert the wall-clock moment; push uses `fires`"))]
     pub at: NaiveDateTime,
     pub fires: chrono::DateTime<chrono::Utc>,
     pub due: Option<NaiveDateTime>,
