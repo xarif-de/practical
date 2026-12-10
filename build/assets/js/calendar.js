@@ -584,7 +584,7 @@
     const d = dragEnd(); if (!d || !d.to) return;
     const s2 = plusDays(d.start, d.to), l2 = plusDays(d.last, d.to), y = s2.slice(0, 4) !== d.start.slice(0, 4) || l2.slice(0, 4) !== d.last.slice(0, 4);
     const title = d.el.title || d.el.textContent.trim(), a = span(d.start, d.last, y), b = span(s2, l2, y);
-    const scope = d.at ? await askChoice(tr('js-cal-move-series', { t: title, a, b }), [['one', tr('js-cal-move-one')], ['all', tr('js-cal-move-all')]], tr('js-cal-move-no'))
+    const scope = d.at ? await askChoice(tr('js-cal-move-series', { t: title, a, b }), [['all', tr('js-cal-move-all')], ['one', tr('js-cal-move-one')]], tr('js-cal-move-no')) // the whole series is the default, as in the editor
       : (await askYesNo(tr('js-cal-move-ask', { t: title, a, b }), tr('js-cal-move-yes'), tr('js-cal-move-no'))) && 'all';
     if (!scope) return;
     const r = await practical.send(`/api/events/${d.key}/move`, 'POST', { days: d.to, at: scope === 'one' ? d.at : null });
@@ -597,7 +597,8 @@
   /* an entry's data for the editor, on the intent to open it: started before the click, the answer is processed before the
      click instead of after the next frame (Chromium defers network tasks after an input until a frame is drawn: a ~9 vs
      ~23 ms bimodal editor open, 2026-10-07 trace, gone with --disable-features=DeferRendererTasksAfterInput) */
-  practical.intentIn(root, '[data-key]', el => ['/api/events/' + el.dataset.key], 'application/json');
+  // a series occurrence (data-at) opens on that date: its own answer is asked for too (editor/fill.js openEditor)
+  practical.intentIn(root, '[data-key]', el => { const u = '/api/events/' + el.dataset.key; return el.dataset.at ? [u, u + '?at=' + encodeURIComponent(`${startOf(el)}T${el.dataset.at}`)] : [u]; }, 'application/json');
   $('#fab').onclick = () => edOpen(null, state.date);
   /* ---- new events from the grid: wherever the + button creates one, a double click on a free spot of a day does too, and
      a press on a free spot swept across several days creates an all-day event over them (from the first to the last day

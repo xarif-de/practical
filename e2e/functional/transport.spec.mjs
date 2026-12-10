@@ -23,7 +23,7 @@ test('week entries name their date once, on the day block; a click still opens t
   };
   for (const day of ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05']) {
     await expect(ev(day, 'T9 Serie')).not.toHaveAttribute('data-date', /./);
-    await opened(day, 'T9 Serie', '2026-11-02');
+    await opened(day, 'T9 Serie', day); // a series opens on the date clicked
   }
   await expect(ev('2026-11-07', 'T9 Messe')).not.toHaveAttribute('data-date', /./);
   for (const day of ['2026-11-08', '2026-11-10']) await expect(ev(day, 'T9 Messe')).toHaveCount(0);

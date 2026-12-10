@@ -85,15 +85,15 @@ test('the question: focus on "yes", named by its text, trapped, Escape gives the
   await page.locator('#ed:not([hidden])').waitFor();
   await page.keyboard.press('Enter'); // the unlock button has the focus: a series asks which one first
   await page.locator('.ask[role=alertdialog]').waitFor();
-  expect(await page.evaluate(() => document.activeElement.dataset.a)).toBe('one'); // the focus on "only this one"
-  await page.keyboard.press('Enter'); // this occurrence alone: edit mode
+  expect(await page.evaluate(() => document.activeElement.dataset.a)).toBe('all'); // the focus on the default: the whole series
+  await page.keyboard.press('Enter'); // the whole series: edit mode
   await page.locator('#edform.mode-edit').waitFor();
   await tabTo(page, '#ed-delete');
   await page.keyboard.press('Enter');
   const ask = page.locator('.ask[role=alertdialog]');
   await ask.waitFor();
   await expect(ask).toHaveAttribute('aria-label', /.+/);
-  expect(await page.evaluate(() => document.activeElement.dataset.a)).toBe('1');
+  expect(await page.evaluate(() => document.activeElement.dataset.a)).toBe('all'); // a series' delete asks which one too
   for (let i = 0; i < 4; i++) { await page.keyboard.press('Tab'); expect(await inDialog(page, '.ask')).toBe(true); }
   await page.keyboard.press('Escape');
   await expect(ask).toHaveCount(0);

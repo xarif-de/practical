@@ -15,18 +15,19 @@
     if (b.dataset.act) { const row = b.closest('.row'); const v = row ? (w(row, 'email') || w(row, 'uri')).value : f.location.value, open_ = u => window.open(u, '_blank', 'noopener'), g = geoOf(); if (b.dataset.act === 'osm') open_(g ? `https://www.openstreetmap.org/?mlat=${g[0]}&mlon=${g[1]}#map=17/${g[0]}/${g[1]}` : 'https://www.openstreetmap.org/search?query=' + encodeURIComponent(v)); else if (b.dataset.act === 'gmaps') open_('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(g ? g.join(',') : v)); else if (b.dataset.act === 'mailto') location.href = 'mailto:' + v; else if (b.dataset.act === 'open') open_(/^[a-z]+:/i.test(v) ? v : 'https://' + v); else practical.copy(v).then(ok => { if (!ok) return; b.title = D.tCopied; b.style.color = 'var(--accent)'; setTimeout(() => b.style.color = '', 800); }); }
   });
   form.addEventListener('click', e => { const x = e.target.closest('.chip b'); if (x && form.contains(x)) { x.closest('.chip').remove(); refresh(); } });
-  /* a series opened on one occurrence: which one Edit or Delete means (`kind` edit | del) — 'one', 'following' (not
-     offered on the series' first occurrence: that is the whole series), 'all', or null (cancelled); 'plain' when there
+  /* a series opened on one occurrence: which one Edit or Delete means (`kind` edit | del) — 'all' (the default), 'one', 'following' (not
+     offered on the series' first occurrence: that is the whole series), or null (cancelled); 'plain' when there
      is nothing to ask (no series, or the dialog holds one occurrence or the series from one already) */
   async function askScope(kind) {
     if (!occAt || occOne || occFrom || ruleMode || TASK || !current || !(current.rrule || (current.rdates || []).length)) return 'plain';
-    const choices = [['one', tr('js-cal-move-one')], ...(occAt > current.start ? [['following', tr('js-ed-scope-following')]] : []), ['all', tr('js-cal-move-all')]];
+    // the whole series is the default (the blue button, Enter); then this one, this and all following
+    const choices = [['all', tr('js-cal-move-all')], ['one', tr('js-cal-move-one')], ...(occAt > (occStart || current.start) ? [['following', tr('js-ed-scope-following')]] : [])];
     return askChoice(tr(kind === 'edit' ? 'js-ed-series-edit' : 'js-ed-series-del', { t: f.summary.value.trim() || f.summary.placeholder }), choices, tr('js-cal-move-no'));
   }
   $('#ed-lock').onclick = async () => {
     const s = await askScope('edit'); if (!s) return;
     if (s === 'one' || s === 'following') { const r = await practical.req(API + '/' + f.key.value + '?at=' + encodeURIComponent(occAt) + (s === 'following' ? '&following=true' : '')); if (!r.ok) { practical.tell(r); if (r.kind === 'conflict') load(false); return; } fill(r.data, openDate); }
-    if (s === 'all') $('#ed-hint').textContent = D.tSeries;
+    if (s === 'all') { if (occStart) { const r = await practical.req(API + '/' + f.key.value); if (!r.ok) { practical.tell(r); return; } fill(r.data, openDate); occStart = null; } $('#ed-hint').textContent = D.tSeries; } // the series itself, not the date it was opened on
     mode('edit'); f.summary.focus(); };
   /* the day line, drawn like a metro map: each timed event of the day is a line in its calendar's colour from its start
      to its end station (.ln); events at the same time take their own track (greedy, at most 5); the titles (.blk, in

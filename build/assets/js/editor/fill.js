@@ -51,6 +51,14 @@
     if (key) {
       const pre = one || from ? null : await practical.prefetched(API + '/' + key); let d = null; try { d = pre && JSON.parse(pre); } catch (_) {} // the calendar's intent (calendar.js)
       if (!d) { const r = await practical.req(API + '/' + key + (one ? '?at=' + encodeURIComponent(one) : from ? `?at=${encodeURIComponent(at)}&following=true` : '')); if (!r.ok) { practical.tell(r); return; } d = r.data; }
+      // a series opened on one of its dates shows that date as it is (its own values when it was changed alone) with
+      // the series' rule; Edit asks which one is meant (askScope), "whole series" then loads the series itself
+      occStart = null;
+      if (occAt && !one && !from && (d.rrule || (d.rdates || []).length)) {
+        const u = API + '/' + key + '?at=' + encodeURIComponent(occAt), p = await practical.prefetched(u); let o = null; try { o = p && JSON.parse(p); } catch (_) {} // prefetched with the series (calendar.js)
+        if (!o) { const r = await practical.req(u); o = r.ok ? r.data : null; }
+        if (o) { occStart = d.start; d = { ...o, rrule: d.rrule, rrule_until: d.rrule_until, exdates: d.exdates, rdates: d.rdates, has_overrides: d.has_overrides, occurrence: null }; }
+      }
       fill(d);
     } else fill(null, date);
     if (key && only) soloStart(only);

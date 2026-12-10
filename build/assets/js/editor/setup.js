@@ -19,7 +19,7 @@
      that one alone or the whole series; `occOne`: the dialog holds that occurrence alone (EventDetail.occurrence), its
      save and delete name it (events::occurrence); `occFrom`: it holds the series from that occurrence on ("this and all
      following": EventDetail.following, its save splits the series there) */
-  let occAt = null, occOne = null, occFrom = null;
+  let occAt = null, occOne = null, occFrom = null, occStart = null; // occStart: the series' first start while the dialog shows one of its dates
   let solo = null, soloSigs = {}; // one-card mode (see soloStart); declared early, cards() reads it from the start
   const root = document.getElementById('viewroot') || document.body;
   const today = root.dataset.today || fmt(new Date());

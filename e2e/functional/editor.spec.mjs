@@ -122,8 +122,15 @@ test('series: one occurrence alone — edited and deleted on its own; a series e
   await openEdit(page, key, '2026-11-16', { scope: 'one' });
   await expect(page.locator('#ed-hint')).toHaveText(await page.evaluate(() => tr('js-ed-occ-hint')));
   await expect(page.locator('#ed-cal')).toBeDisabled();
-  await fillWhen(page, { title: 'F2 Einzel geändert' });
+  await expect(page.locator('[data-card-add="repeat"]')).toBeHidden(); // no rule of its own
+  await fillWhen(page, { title: 'F2 Einzel geändert', from: '09:00', to: '09:30' });
   await save(page);
+  // opened again from the view: the date as it is now, not the series' values
+  await openEdit(page, key, '2026-11-16', { edit: false });
+  await expect(page.locator('#edh')).toHaveValue('F2 Einzel geändert');
+  await expect(page.locator('#edform input[name="from"]')).toHaveValue('09:00');
+  await expect(page.locator('#edform input[name="date"]')).toHaveValue('2026-11-16');
+  await page.locator('#ed-close').click();
   expect(await instances(page, '2026-11-16', 'F2 Einzel geändert')).toHaveLength(1);
   for (const day of ['2026-11-09', '2026-11-23', '2026-11-30']) expect(await instances(page, day, 'F2 Einzel')).toHaveLength(1);
   // delete: the question names both, this one goes

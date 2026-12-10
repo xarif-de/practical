@@ -73,7 +73,7 @@
 .cardform.mode-view #ed-gen-tiles > .st-dyn { display: none !important; }
 /* a read-only calendar's entry or address book's contact (`.ro`, editor/fill.js, contacts.js show): no unlock, no
    delete; its hint replaces the view-mode one */
-.cardform.occ [data-card-add="repeat"] { display: none; } /* one occurrence of a series has no rule of its own (fill.js occOne) */
+.cardform.occ .addmenu .pop [data-card-add="repeat"] { display: none; } /* one occurrence of a series has no rule of its own (fill.js occOne) */
 .cardform.ro #ed-lock, .cardform.ro #ed-delete, .cardform.ro #ct-lock, .cardform.ro #ct-delete, .cardform.ro .vh { display: none; }
 .cardform:not(.ro) .ro-hint { display: none; }
 .cardform.mode-edit .views, .cardform.mode-edit .acts { display: none !important; }
