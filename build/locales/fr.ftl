@@ -35,7 +35,7 @@ tab-categories = Catégories
 cat-hint = Une catégorie peut préremplir des réglages d'un événement (modèle, modifiable dans l'événement) ou les imposer (verrou, non modifiable dans l'événement). Avec plusieurs catégories, celle placée le plus haut dans l'événement l'emporte. Les verrous ne s'appliquent que dans cette interface, dans vos propres calendriers et ceux de vos groupes ; dans les calendriers partagés, ils ne font que préremplir les nouveaux événements. Les autres apps de calendrier peuvent tout modifier.
 cat-share-label = Partager les règles
 cat-share = Partager mes règles de catégorie
-cat-share-hint = Les personnes avec qui vous partagez des calendriers ou un groupe voient votre règle pour une catégorie qu'elles voient elles-mêmes et peuvent la reprendre. Leurs règles apparaissent ici à côté de la catégorie lorsqu'elles diffèrent des vôtres.
+cat-share-hint = Lorsque vous partagez un calendrier avec quelqu'un, cette personne voit votre règle pour une catégorie qu'elle voit elle-même et peut la reprendre. Faire partie du même groupe ne suffit pas. À l'inverse, la règle d'une personne qui partage un calendrier avec vous apparaît ici à côté de la catégorie lorsqu'elle diffère de la vôtre.
 cat-count = { $n ->
     [one] { $n } événement
    *[other] { $n } événements

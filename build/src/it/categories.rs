@@ -183,10 +183,104 @@ async fn the_dialog_names_the_people_whose_rules_a_change_in_a_shared_calendar_t
     // a group calendar is the members' own: no one is named
     let at = c.get_json("/api/categories/where?scope=event&name=Sport").await.ok().json();
     assert_eq!((at[0]["affects"].clone(), at[0]["affects_more"].clone()), (json!([]), json!(0)), "{at}");
-    // bob keeps his rules to himself: counted, not named
+    // bob keeps his rules to himself: counted, not named, and counted alike for a category he keeps no rule for, so
+    // a writer learns nothing of his rules by tagging a guess in his calendar
     b.json(Method::PUT, "/api/category-sharing", json!({ "share": false })).await.ok();
     let at = c.get_json("/api/categories/where?scope=event&name=Rad").await.ok().json();
     assert_eq!((at[0]["affects"].clone(), at[0]["affects_more"].clone()), (json!([]), json!(1)), "{at}");
+    let at = c.get_json("/api/categories/where?scope=event&name=Ausflug").await.ok().json();
+    let bobs = at.as_array().unwrap().iter().find(|r| r["key"] == json!(w.bob_copy)).unwrap();
+    assert_eq!((bobs["affects"].clone(), bobs["affects_more"].clone()), (json!([]), json!(1)), "{at}");
+    // a read share's owner is never counted (nothing is written there)
+    let carols = at.as_array().unwrap().iter().find(|r| r["key"] == json!(w.carol_copy)).unwrap();
+    assert_eq!(carols["affects_more"], json!(0), "{at}");
+    // sharing again: a category he keeps no rule for names no one
+    b.json(Method::PUT, "/api/category-sharing", json!({ "share": true })).await.ok();
+    let at = c.get_json("/api/categories/where?scope=event&name=Ausflug").await.ok().json();
+    let bobs = at.as_array().unwrap().iter().find(|r| r["key"] == json!(w.bob_copy)).unwrap();
+    assert_eq!((bobs["affects"].clone(), bobs["affects_more"].clone()), (json!([]), json!(0)), "{at}");
+}
+
+/// A person's category rules are offered to the viewer only when that person shares a calendar with the viewer
+/// (directly or with a group of the viewer's, to read or to write, and still): a share needs no consent from its
+/// sharee and any group member adds members, so a share the viewer gives or a common group alone would hand the
+/// other's rules (location, title, links) to whoever shares with them or adds them to a group.
+#[tokio::test]
+async fn only_people_sharing_with_the_viewer_offer_their_rules() {
+    let app = TestApp::new().await;
+    app.user("vera", "Vera").await;
+    // ro, rw: share with vera to read / to write; grp: shares with a group vera is in; mate: only in that group;
+    // out: vera shares with out; gone: shared with vera, then ended it; priv: shares with vera, keeps rules private
+    for (id, name) in [("ro", "Ro"), ("rw", "Rw"), ("grp", "Grp"), ("mate", "Mate"), ("out", "Out"), ("gone", "Gone"), ("priv", "Priv")] {
+        app.user(id, name).await;
+    }
+    app.group("group.club", "Club", &["vera", "grp", "mate"]).await;
+    let own = app.calendar("vera", "Vera", "#3478f6", &["VEVENT"]).await;
+    app.put_ics("vera", &own, "v1", &ev("v1", "Kat")).await;
+    let mut v = app.login("vera").await;
+    v.json(Method::PUT, "/api/category-rules/Kat?scope=event", json!({ "where": { "mode": "default", "location": "Veras Ort" } })).await.ok();
+    let share = |who: &'static str, to: &'static str, access: &'static str| {
+        let app = &app;
+        async move {
+            let cal = app.calendar(who, who, "#ff9f0a", &["VEVENT"]).await;
+            app.put_ics(who, &cal, "x", &ev("x", "Kat")).await;
+            let mut s = app.login(who).await;
+            assert_eq!(s.post_form(&format!("/settings/calendars/{who}/{cal}/share"), &[("sharee", to), ("access", access)]).await.status, StatusCode::SEE_OTHER);
+            cal
+        }
+    };
+    share("ro", "vera", "read").await;
+    share("rw", "vera", "write").await;
+    share("grp", "group.club", "read").await;
+    share("priv", "vera", "read").await;
+    let gone = share("gone", "vera", "read").await;
+    let mate = app.calendar("mate", "mate", "#ff9f0a", &["VEVENT"]).await;
+    app.put_ics("mate", &mate, "x", &ev("x", "Kat")).await;
+    let out = app.calendar("out", "out", "#ff9f0a", &["VEVENT"]).await;
+    app.put_ics("out", &out, "x", &ev("x", "Kat")).await;
+    assert_eq!(v.post_form(&format!("/settings/calendars/vera/{own}/share"), &[("sharee", "out"), ("access", "write")]).await.status, StatusCode::SEE_OTHER);
+    for who in ["ro", "rw", "grp", "mate", "out", "gone", "priv"] {
+        let mut o = app.login(who).await;
+        o.json(Method::PUT, "/api/category-rules/Kat?scope=event", json!({ "where": { "mode": "default", "location": format!("{who} Ort") } })).await.ok();
+    }
+    let mut p = app.login("priv").await;
+    p.json(Method::PUT, "/api/category-sharing", json!({ "share": false })).await.ok();
+    let mut g = app.login("gone").await;
+    g.post_form(&format!("/settings/calendars/gone/{gone}/unshare"), &[("sharee", "vera")]).await;
+    let ids = |v: &Value| v.as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let offers = v.get_json("/api/category-offers?scope=event&name=Kat").await.ok().json();
+    assert_eq!(ids(&offers), ["grp", "ro", "rw"], "{offers}");
+    assert_eq!(offers[0]["rule"]["where"]["location"], "grp Ort", "{offers}");
+    let cats = v.get_json("/api/categories?scope=event&others=1").await.ok().json();
+    assert_eq!(row(&cats, "Kat").unwrap()["others"], json!([{ "id": "grp", "label": "Grp" }, { "id": "ro", "label": "Ro" }, { "id": "rw", "label": "Rw" }]), "{cats}");
+    for who in ["mate", "out", "gone", "priv"] {
+        assert_eq!(v.json(Method::POST, "/api/category-offers/adopt", json!({ "scope": "event", "name": "Kat", "from": who })).await.status, StatusCode::NOT_FOUND, "{who}");
+    }
+    // the other way round: vera shares with out, so out is offered vera's rule; mate (group only; offered grp's, who
+    // shares with the group) and ro (vera never shared with ro) are not
+    let mut o = app.login("out").await;
+    assert_eq!(ids(&o.get_json("/api/category-offers?scope=event&name=Kat").await.ok().json()), ["vera"]);
+    let mut o = app.login("mate").await;
+    assert_eq!(ids(&o.get_json("/api/category-offers?scope=event&name=Kat").await.ok().json()), ["grp"]);
+    let mut o = app.login("ro").await;
+    assert_eq!(o.get_json("/api/category-offers?scope=event&name=Kat").await.ok().json(), json!([]));
+}
+
+/// `others` (the offers, most of the call's time) only when asked for with `?others=1`: the editor's category index
+/// and the views settings do not show them.
+#[tokio::test]
+async fn the_category_index_lists_other_peoples_rules_only_when_asked() {
+    let w = world().await;
+    let mut b = w.app.login("bob").await;
+    b.json(Method::PUT, "/api/category-rules/Ausflug?scope=event", json!({ "when": { "color": { "mode": "lock", "value": "#ff0000" } } })).await.ok();
+    let mut c = w.app.login("alice").await;
+    let with = c.get_json("/api/categories?scope=event&others=1").await.ok().json();
+    assert_eq!(row(&with, "Ausflug").unwrap()["others"], json!([{ "id": "bob", "label": "Bob Muster" }]), "{with}");
+    let without = c.get_json("/api/categories?scope=event").await.ok().json();
+    assert!(row(&without, "Ausflug").unwrap().get("others").is_none(), "{without}");
+    // the rest of every row is the same
+    let strip = |v: &Value| v.as_array().unwrap().iter().map(|r| { let mut r = r.clone(); r.as_object_mut().unwrap().remove("others"); r }).collect::<Vec<_>>();
+    assert_eq!(strip(&with), strip(&without));
 }
 
 #[tokio::test]
@@ -200,8 +294,8 @@ async fn other_peoples_different_rules_are_offered_and_taken_over_without_their_
         let mut o = w.app.login(who).await;
         o.json(Method::PUT, "/api/category-rules/ausflug?scope=event", theirs.clone()).await.ok();
     }
-    // bob (group, write share) and carol (read share) are connected to alice; dave is not
-    let cats = c.get_json("/api/categories?scope=event").await.ok().json();
+    // bob (write share) and carol (read share) share with alice; dave does not
+    let cats = c.get_json("/api/categories?scope=event&others=1").await.ok().json();
     assert_eq!(row(&cats, "Ausflug").unwrap()["others"], json!([{ "id": "bob", "label": "Bob Muster" }, { "id": "carol", "label": "Carol Leser" }]), "{cats}");
     let offers = c.get_json("/api/category-offers?scope=event&name=AUSFLUG").await.ok().json();
     assert_eq!(offers[0]["rule"]["when"]["calendar"], Value::Null, "their calendar choice is theirs: {offers}");
@@ -211,14 +305,14 @@ async fn other_peoples_different_rules_are_offered_and_taken_over_without_their_
     let now = c.get_json("/api/category-rules?scope=event").await.ok().json();
     assert_eq!((now["Ausflug"]["when"]["color"]["value"].clone(), now["Ausflug"]["when"]["calendar"]["value"].clone()), (json!("#ff0000"), json!(format!("alice/{}", w.own))), "{now}");
     // alike now: bob is no longer offered; carol's rule is the same, so neither is she
-    assert!(row(&c.get_json("/api/categories?scope=event").await.ok().json(), "Ausflug").unwrap().get("others").is_none());
+    assert!(row(&c.get_json("/api/categories?scope=event&others=1").await.ok().json(), "Ausflug").unwrap().get("others").is_none());
     // carol opts out: nothing of hers is offered
     let mut k = w.app.login("carol").await;
     k.json(Method::PUT, "/api/category-rules/ausflug?scope=event", json!({ "when": { "color": { "mode": "lock", "value": "#123456" } } })).await.ok();
-    assert_eq!(row(&c.get_json("/api/categories?scope=event").await.ok().json(), "Ausflug").unwrap()["others"][0]["id"], "carol");
+    assert_eq!(row(&c.get_json("/api/categories?scope=event&others=1").await.ok().json(), "Ausflug").unwrap()["others"][0]["id"], "carol");
     assert_eq!(k.json(Method::PUT, "/api/category-sharing", json!({ "share": false })).await.ok().json(), json!({ "share": false }));
     assert_eq!(k.get_json("/api/category-sharing").await.ok().json(), json!({ "share": false }));
-    assert!(row(&c.get_json("/api/categories?scope=event").await.ok().json(), "Ausflug").unwrap().get("others").is_none());
+    assert!(row(&c.get_json("/api/categories?scope=event&others=1").await.ok().json(), "Ausflug").unwrap().get("others").is_none());
 }
 
 #[tokio::test]

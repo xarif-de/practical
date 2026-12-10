@@ -272,8 +272,8 @@ pub async fn merge_twins(db: &SqlitePool) -> AppResult<usize> {
     Ok(gone)
 }
 
-/// Whether the user shares their category rules with the people who see the same calendars (the default; a row in
-/// `practical_category_rules_private` = opted out).
+/// Whether the user shares their category rules with the people they share calendars with (`categories::people`; the
+/// default; a row in `practical_category_rules_private` = opted out).
 pub async fn shares(db: &SqlitePool, principal: &str) -> AppResult<bool> {
     Ok(sqlx::query("SELECT 1 FROM practical_category_rules_private WHERE principal = ?").bind(principal).fetch_optional(db).await?.is_none())
 }

@@ -270,7 +270,7 @@
       const SECTIONS = ['own', 'write', 'read'];
       const load = async want => {
         const first = scope === 'event' && catsFirst; catsFirst = null;
-        let d; if (first) d = await first; else { const r = practical.tell(await practical.req('/api/categories?scope=' + scope)); d = r.ok ? r.data : []; }
+        let d; if (first) d = await first; else { const r = practical.tell(await practical.req('/api/categories?others=1&scope=' + scope)); d = r.ok ? r.data : []; }
         cur = d;
         if (scope === 'event') $('#cat-total').textContent = d.length;
         // the button the closed editor or question gave the focus back to, found again in the new rows

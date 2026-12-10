@@ -349,8 +349,10 @@ test('categories page: a rename in one of two calendars keeps the old name in th
 
 // a category in the group calendar: bob's different rule is offered, compared, adopted and undone from the toast; alice's
 // lock holds there (a group calendar is its members' own); a view rule's category nobody carries any more is struck through
+// another person's rules are offered only when they share a calendar with the user (domain/categories.rs `people`):
+// bob and alice share the group Familie only, so bob shares his Team calendar with alice for the test
 test('categories page: another person\'s rule adopted and undone; a lock in a group calendar; an unused view category', async ({ page, browser }) => {
-  const FAM = 'group.familie/5eed0000-0000-4000-8000-000000000004', cat = 'F4 Geteilt', q = '?scope=event';
+  const FAM = 'group.familie/5eed0000-0000-4000-8000-000000000004', TEAM = '/settings/calendars/bob/5eed0000-0000-4000-8000-000000000006', cat = 'F4 Geteilt', q = '?scope=event';
   const ruleUrl = `/api/category-rules/${encodeURIComponent(cat)}${q}`;
   await reloadAt(page, '');
   const views = await api(page, 'GET', '/api/views');
@@ -363,7 +365,14 @@ test('categories page: another person\'s rule adopted and undone; a lock in a gr
     await bob.request.post('/login', { form: { username: 'bob', password: 'devpass', csrf, redirect_uri: '/calendar' }, headers: { Origin: BASE }, maxRedirects: 0 });
     await bob.goto('/calendar');
     await api(bob, 'PUT', ruleUrl, { when: { color: { mode: 'default', value: '#00695c' } } });
+    // a common group alone: not offered
     await reloadAt(page, '#categories');
+    await expect(page.locator(`#cat-list [data-name="${cat}"]`)).toHaveCount(1);
+    await expect(page.locator(`#cat-list [data-name="${cat}"] [data-act="adopt"]`)).toHaveCount(0);
+    await settingsForm(bob, `${TEAM}/share`, { sharee: 'alice', access: 'read' });
+    const asked = page.waitForRequest(r => new URL(r.url()).pathname === '/api/categories');
+    await reloadAt(page, '#categories');
+    expect(new URL((await asked).url()).searchParams.get('others')).toBe('1'); // the page asks for others' rules (the editor's index does not)
     await page.locator(`#cat-list [data-name="${cat}"] [data-act="adopt"]`).click();
     await expect(page.locator('.ask .rx li')).toContainText(['#00695c']);
     await answer(page, true);
@@ -386,6 +395,7 @@ test('categories page: another person\'s rule adopted and undone; a lock in a gr
     await api(page, 'PUT', '/api/views', views.config).catch(() => {});
     await api(page, 'DELETE', ruleUrl).catch(() => {});
     await api(bob, 'DELETE', ruleUrl).catch(() => {});
+    await settingsForm(bob, `${TEAM}/unshare`, { sharee: 'alice' }).catch(() => {});
     if (key) await api(page, 'DELETE', `/api/events/${key}`).catch(() => {});
     await ctx.close();
   }

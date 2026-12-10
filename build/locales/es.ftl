@@ -35,7 +35,7 @@ tab-categories = Categorías
 cat-hint = Una categoría puede rellenar de antemano ajustes de un evento (plantilla, editable en el evento) o fijarlos (bloqueo, no editable en el evento). Con varias categorías gana la que esté más arriba en el evento. Los bloqueos solo se aplican en esta interfaz y en tus propios calendarios y los de tus grupos; en los calendarios compartidos solo rellenan de antemano los eventos nuevos. Otras apps de calendario pueden cambiarlos libremente.
 cat-share-label = Compartir reglas
 cat-share = Compartir mis reglas de categoría
-cat-share-hint = Las personas con las que compartes calendarios o un grupo ven tu regla para una categoría que ellas mismas ven y pueden adoptarla. Sus reglas aparecen aquí junto a la categoría cuando difieren de la tuya.
+cat-share-hint = Cuando compartes un calendario con alguien, esa persona ve tu regla para una categoría que ella misma ve y puede adoptarla. Estar en el mismo grupo no basta. A la inversa, la regla de alguien que comparte un calendario contigo aparece aquí junto a la categoría cuando difiere de la tuya.
 cat-count = { $n ->
     [one] { $n } evento
    *[other] { $n } eventos
