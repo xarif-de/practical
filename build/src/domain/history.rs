@@ -150,6 +150,21 @@ impl Guard<'_> {
     }
 }
 
+/// The settings a change wrote besides its objects (a category rename or delete: `categories::edit_rules`), so that
+/// undoing it puts them back (`undo`, through `categories::restore_settings`, only while they are unchanged since).
+pub async fn record_settings(state: &AppState, change: i64, principal: &str, scope: &str, before: &crate::domain::categories::Settings, after: &crate::domain::categories::Settings) -> AppResult<()> {
+    sqlx::query("INSERT OR REPLACE INTO practical_history_settings (change_id, principal, scope, rules_before, rules_after, views_before, views_after) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(change).bind(principal).bind(scope).bind(&before.rules).bind(&after.rules).bind(&before.views).bind(&after.views).execute(&state.db).await?;
+    Ok(())
+}
+
+/// (principal, scope, before, after) of [`record_settings`] for change `id`
+async fn settings_of(state: &AppState, id: i64) -> AppResult<Option<(String, String, crate::domain::categories::Settings, crate::domain::categories::Settings)>> {
+    use crate::domain::categories::Settings;
+    let r = sqlx::query("SELECT principal, scope, rules_before, rules_after, views_before, views_after FROM practical_history_settings WHERE change_id = ?").bind(id).fetch_optional(&state.db).await?;
+    Ok(r.map(|r| (r.get("principal"), r.get("scope"), Settings { rules: r.get("rules_before"), views: r.get("views_before") }, Settings { rules: r.get("rules_after"), views: r.get("views_after") })))
+}
+
 /// Polls for DAV changes (the change poller's tick); `false` when the read failed.
 pub async fn poll(state: &AppState) -> bool {
     let _lock = state.history.lock.lock().await;

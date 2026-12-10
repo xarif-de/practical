@@ -1,5 +1,5 @@
 // js/shell/base.js — the shell IIFE starts here (src/bundle.rs: its parts share one function scope): dev reload, sticky header, .seg, ask/askYesNo, toast,
-// colour scheme, confirmations, clipboard; window.segPress ask askYesNo askText toast applyScheme
+// colour scheme, confirmations, clipboard; window.segPress ask askYesNo askText askRich askCals toast applyScheme
   const { $, $$, ico } = practical;
 
   // development only (body[data-dev]): reload after a rebuild (new boot id) or an asset edit
@@ -55,10 +55,37 @@
     d.addEventListener('click', e => { if (e.target.closest('[data-a="1"]')) { if (!ok.disabled) end(inp.value.trim()); } else if (e.target.closest('[data-a="0"]') || e.target === d) end(null); });
     document.body.appendChild(d); inp.focus(); inp.select();
   });
-  const askBox = (text, acts, modal) => new Promise(done => {
+  /* the yes/no box with markup under the question (`html`, escaped by the caller): a comparison to confirm */
+  window.askRich = (text, html, yes, no) =>
+    askBox(text, practical.dbtn('second', 'x', no, 'data-a="0"', 'Esc') + practical.dbtn('btn-primary', 'check', yes, 'data-a="1"', '↵'), true, html).then(v => v === '1');
+  /* a choice of calendars (settings "Kategorien": rename, delete; a category colour's recolour): `rows` [{key, name,
+     by, color, section, count, affects, affects_more}] (GET /api/categories/where) as checkboxes — own and group ones
+     ticked, write shares not, read-only ones shown dimmed and never ticked; `field` (a rename) adds the name field
+     above; `note(rows ticked)` is the line under the list. Resolves { cals, value } or null (cancel, Escape). "Yes"
+     stays off while nothing is ticked or the field is empty or unchanged. */
+  window.askCals = ({ text, rows, field, yes, no, danger, note }) => new Promise(done => {
+    const h = practical.esc, d = document.createElement('div');
+    d.className = 'ask'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', text);
+    const row = r => { const ro = r.section === 'read'; return `<label class="cp-row${ro ? ' ro' : ''}"><input type="checkbox" value="${h(r.key)}"${!ro && (r.section === 'own' || r.section === 'group') ? ' checked' : ''}${ro ? ' disabled' : ''}><i class="cp-dot" style="background:${h(r.color)}"></i><span class="cp-name">${h(r.name)}<small>${h(tr('js-cp-' + r.section, { by: r.by || '' }))}</small></span><span class="cp-n">${r.count}</span></label>`; };
+    d.innerHTML = `<form class="ask-box cp"><p class="cp-q"></p>${field ? `<label class="ask-type"><span>${h(field.label)}</span><input type="text" autocomplete="off" maxlength="80"></label>` : ''}<div class="cp-list" role="group" aria-label="${h(tr('js-cp-cals'))}">${rows.map(row).join('')}</div><div class="cp-note" aria-live="polite"></div><div class="ask-acts dlg-acts">${practical.dbtn('second', 'x', no, 'data-a="0"', 'Esc')}${practical.dbtn('btn-primary' + (danger ? ' danger' : ''), danger || 'check', yes, 'data-a="1"', '↵')}</div></form>`;
+    d.querySelector('.cp-q').textContent = text;
+    const inp = d.querySelector('.ask-type input'), ok = d.querySelector('.btn-primary'), prev = document.activeElement;
+    const ticked = () => [...d.querySelectorAll('.cp-row input:checked')].map(i => rows.find(r => r.key === i.value));
+    const sync = () => { const t = ticked(); ok.disabled = !t.length || (inp && (!inp.value.trim() || inp.value.trim() === field.value.trim())); d.querySelector('.cp-note').textContent = note ? note(t) : ''; };
+    if (inp) { inp.value = field.value; inp.oninput = sync; }
+    d.querySelector('.cp-list').onchange = sync; sync();
+    const end = v => { removeEventListener('keydown', key, true); d.remove(); if (prev && prev.focus) prev.focus(); done(v); };
+    const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(null); } };
+    const go = () => { if (!ok.disabled) end({ cals: ticked().map(r => r.key), value: inp ? inp.value.trim() : null }); };
+    addEventListener('keydown', key, true);
+    d.querySelector('form').onsubmit = e => { e.preventDefault(); go(); };
+    d.addEventListener('click', e => { if (e.target.closest('[data-a="1"]')) go(); else if (e.target.closest('[data-a="0"]') || e.target === d) end(null); });
+    document.body.appendChild(d); if (inp) { inp.focus(); inp.select(); } else (ok.disabled ? d.querySelector('.cp-row input:not(:disabled)') || ok : ok).focus();
+  });
+  const askBox = (text, acts, modal, html) => new Promise(done => {
     const d = document.createElement('div');
     d.className = 'ask'; d.setAttribute('role', 'alertdialog'); d.setAttribute('aria-modal', 'true');
-    d.innerHTML = `<div class="ask-box"><p></p><div class="ask-acts dlg-acts">${acts}</div></div>`;
+    d.innerHTML = `<div class="ask-box"><p></p>${html || ''}<div class="ask-acts dlg-acts">${acts}</div></div>`;
     d.querySelector('p').textContent = text; d.setAttribute('aria-label', text); // the question names the dialog
     const prev = document.activeElement;
     const end = v => { removeEventListener('keydown', key, true); d.remove(); if (prev && prev.focus) prev.focus(); done(v); };
@@ -89,12 +116,14 @@
   window.askDelete = text => askYesNo(text, tr('js-ct-delete'), tr('js-ct-cancel'), false, 'trash');
 
   // the bottom toast (layout.html renders the server's one the same way): a success fades, an error stays until closed
-  window.toast = (text, err) => {
+  // `act` { label, run }: a button in the toast (an undo), which then stays 8 s
+  window.toast = (text, err, act) => {
     $$('.toast:not(.net)').forEach(t => t.remove()); // the offline notice stays (practical.online)
     const t = document.createElement('div'); t.className = 'toast' + (err ? ' error' : ''); t.setAttribute('role', err ? 'alert' : 'status');
     t.innerHTML = '<span></span><button type="button" class="toast-x">×</button>'; t.firstChild.textContent = text; t.lastChild.setAttribute('aria-label', tr('js-close'));
     const bye = () => { t.classList.add('gone'); setTimeout(() => t.remove(), 400); };
-    t.lastChild.onclick = bye; if (!err) setTimeout(bye, 3000);
+    if (act) { const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = act.label; b.onclick = () => { bye(); act.run(); }; t.insertBefore(b, t.lastChild); }
+    t.lastChild.onclick = bye; if (!err) setTimeout(bye, act ? 8000 : 3000);
     document.body.appendChild(t);
   };
 

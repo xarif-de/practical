@@ -36,8 +36,8 @@ async fn sources_and_batch() {
     let mut want_objs: Vec<String> = want.as_array().unwrap()[5..].iter().map(|x| x.to_string()).collect();
     want_objs.sort();
     assert_eq!(got, want_objs, "an invalid COLOR is no source");
-    assert_eq!(category_objects(&app.state, &alice, "event", " Sport ", "TOMATO").await.unwrap(), [format!("alice/{cal}/e")]);
-    assert!(category_objects(&app.state, &alice, "task", "Sport", "tomato").await.unwrap().is_empty());
+    assert_eq!(category_objects(&app.state, &alice, "event", " Sport ", "TOMATO", None).await.unwrap(), [format!("alice/{cal}/e")]);
+    assert!(category_objects(&app.state, &alice, "task", "Sport", "tomato", None).await.unwrap().is_empty());
     let ch = |kind: &str, key: &str, color: &str| Change { kind: kind.into(), key: key.into(), color: color.into() };
     let (done, failed) = apply(&app.state, &alice, &[
         ch("calendar", &format!("alice/{cal}"), "#ABCDEF"),
@@ -65,5 +65,5 @@ async fn sources_and_batch() {
     sqlx::query("UPDATE calendars SET subscription_url = 'https://example.org/feed.ics' WHERE id = ?").bind(&cal).execute(&app.state.db).await.unwrap();
     assert!(matches!(set_object_color(&app.state, &alice, "alice", &cal, "t", "#000000").await, Err(AppError::BadRequest(m)) if m == "a subscribed calendar is read-only"));
     assert!(matches!(set_object_color(&app.state, &alice, "alice", &cal, "t", "red").await, Err(AppError::BadRequest(m)) if m == "color must be #rrggbb or empty"));
-    assert!(category_objects(&app.state, &alice, "task", "Haus", "#111111").await.unwrap().is_empty(), "subscribed calendars are skipped");
+    assert!(category_objects(&app.state, &alice, "task", "Haus", "#111111", None).await.unwrap().is_empty(), "subscribed calendars are skipped");
 }

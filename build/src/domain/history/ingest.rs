@@ -380,6 +380,8 @@ pub async fn purge(state: &AppState) -> AppResult<u64> {
         "DELETE FROM practical_history_items WHERE store = 'cal' AND NOT EXISTS (SELECT 1 FROM calendars x WHERE x.principal = practical_history_items.principal AND x.id = practical_history_items.coll)",
         "DELETE FROM practical_history_items WHERE store = 'ab' AND NOT EXISTS (SELECT 1 FROM addressbooks x WHERE x.principal = practical_history_items.principal AND x.id = practical_history_items.coll)",
         "DELETE FROM practical_history_changes WHERE NOT EXISTS (SELECT 1 FROM practical_history_items i WHERE i.change_id = practical_history_changes.id)",
+        // the settings a category edit changed go with its change (`history::settings`)
+        "DELETE FROM practical_history_settings WHERE NOT EXISTS (SELECT 1 FROM practical_history_changes c WHERE c.id = practical_history_settings.change_id)",
     ] {
         gone += sqlx::query(sql).execute(&mut *tx).await?.rows_affected();
     }

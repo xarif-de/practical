@@ -32,7 +32,10 @@ tab-groups = Groups
 tab-collections = Calendars & address books
 tab-trash = Trash
 tab-categories = Categories
-cat-hint = A category can prefill settings of an event (template, editable in the event) or fix them (lock, not editable in the event). With several categories the one higher up in the event wins. Locks hold in this UI only; other calendar apps change freely.
+cat-hint = A category can prefill settings of an event (template, editable in the event) or fix them (lock, not editable in the event). With several categories the one higher up in the event wins. Locks hold in this UI only, and only in your own calendars; in group and shared calendars they only prefill new events. Other calendar apps change freely.
+cat-share-label = Share rules
+cat-share = Share my category rules
+cat-share-hint = People you share calendars with or are in a group with see your rule for a category they see themselves, and can adopt it. Their rules show here next to the category when they differ from yours.
 cat-count = { $n ->
     [one] { $n } event
    *[other] { $n } events
@@ -1631,6 +1634,56 @@ js-cat-failed = { $n ->
     [one] %n entry could not be changed.
    *[other] %n entries could not be changed.
 }
+js-cp-own = own calendar
+js-cp-group = group %by · every member sees the change
+js-cp-write = shared by %by · %by sees the change
+js-cp-read = read-only · stays unchanged
+js-cp-cals = Calendars
+js-cp-affects = Rules or views of %names use this category and stop matching there.
+js-cp-affects-more = { $n ->
+    [one] Rules or views of one more person may be affected.
+   *[other] Rules or views of %n more people may be affected.
+}
+js-cat-rename-where = Rename “%cat” – in which calendars?
+js-cat-delete-where = Remove “%cat” – from which calendars?
+js-cat-rename-to = New name
+js-cat-rest = { $n ->
+    [one] %n entry keeps the old name.
+   *[other] %n entries keep the old name.
+}
+js-cat-sec-own = Own
+js-cat-sec-group = Group calendars
+js-cat-sec-write = Shared (write access)
+js-cat-sec-read = Read-only
+js-cat-conflict = Two spellings with different rules – save the rule to keep one.
+js-cat-others = Different rule:
+js-cat-adopt-q = Adopt %who's rule for “%cat”?
+js-cat-adopt-yes = Adopt
+js-cat-adopt-mine = Your rule
+js-cat-adopt-theirs = %who's rule
+js-cat-adopt-none = none
+js-cat-adopted = Adopted %who's rule.
+js-undo = Undo
+js-rx-lock = lock
+js-rx-default = template
+js-rx-title = Title
+js-rx-allday = All day
+js-rx-color = Colour
+js-rx-where = Location
+js-rx-alarm = Reminder
+js-rx-min = { $n ->
+    [one] %n minute before
+   *[other] %n minutes before
+}
+js-rx-repeat = Repeat
+js-rx-status = Status
+js-rx-transp = Show time as
+js-rx-class = Visibility
+js-rx-priority = Priority
+js-rx-link = Link
+js-ct-shared-lock = lock does not hold here: not your own calendar
+js-ct-lock-own = Locks hold in your own calendars only. In group and shared calendars they only prefill new entries.
+js-vw-cat-unused = No event carries this category any more.
 js-search-only = Only %what
 js-search-series = %n events
 js-search-why = Found in

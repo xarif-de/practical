@@ -61,13 +61,13 @@
     return out;
   };
 
-  // families: categories first (an event joins the first coloured category it carries), then equal titles,
+  // families: categories first (an event joins the first coloured category it carries, the name in any case), then equal titles,
   // then alike titles; two different categories or calendars never become one family
   function families(its, L) {
     const par = new Map(its.map(x => [x.i, x.i])), find = k => { while (par.get(k) !== k) k = par.get(k); return k; };
     const anc = new Map(its.map(x => [x.i, ANCH[x.kind] ? [x] : []]));
     const join = (x, y) => { const a = find(x.i), b = find(y.i); if (a === b || anc.get(a).some(p => anc.get(b).some(q => p.kind === q.kind && p.name !== q.name))) return; par.set(b, a); anc.set(a, [...anc.get(a), ...anc.get(b)]); };
-    for (const x of its) if (x.cats.length) { const c = its.find(k => k.kind === (x.kind === 'task' ? 'category-task' : 'category') && x.cats.includes(k.name)); if (c) join(c, x); }
+    for (const x of its) if (x.cats.length) { const c = its.find(k => k.kind === (x.kind === 'task' ? 'category-task' : 'category') && x.cats.some(n => n.toLowerCase() === k.name.toLowerCase())); if (c) join(c, x); }
     const by = new Map(); for (const x of its) { const k = words(x.name).join(' '); if (!k) continue; if (!by.has(k)) by.set(k, []); by.get(k).push(x); }
     for (const xs of by.values()) xs.slice(1).forEach(x => join(xs[0], x));
     const reps = [...by.values()].map(xs => xs[0]);

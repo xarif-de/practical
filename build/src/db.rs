@@ -398,6 +398,15 @@ CREATE TABLE practical_holidays (
         // user without a row here (`views::load`).
         "CREATE TABLE practical_view_config (principal TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);",
     ),
+    (
+        28,
+        // category rules: who keeps theirs to themselves (`catrules::shares`; a row = opted out, sharing is the
+        // default), and the settings a category rename/delete changed, per history change, so its undo puts them
+        // back (`history::settings`; JSON as `categories::Settings`; purged with the change)
+        "CREATE TABLE practical_category_rules_private (principal TEXT PRIMARY KEY);
+         CREATE TABLE practical_history_settings (change_id INTEGER PRIMARY KEY, principal TEXT NOT NULL, scope TEXT NOT NULL,
+             rules_before TEXT NOT NULL, rules_after TEXT NOT NULL, views_before TEXT NOT NULL, views_after TEXT NOT NULL);",
+    ),
 ];
 
 /// Whether a repair migration has anything to repair (inside its transaction); every other one always runs.

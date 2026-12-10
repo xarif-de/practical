@@ -32,7 +32,10 @@ tab-groups = Grupos
 tab-collections = Calendarios y libretas
 tab-trash = Papelera
 tab-categories = Categorías
-cat-hint = Una categoría puede rellenar de antemano ajustes de un evento (plantilla, editable en el evento) o fijarlos (bloqueo, no editable en el evento). Con varias categorías gana la que esté más arriba en el evento. Los bloqueos solo se aplican en esta interfaz; otras apps de calendario pueden cambiarlos libremente.
+cat-hint = Una categoría puede rellenar de antemano ajustes de un evento (plantilla, editable en el evento) o fijarlos (bloqueo, no editable en el evento). Con varias categorías gana la que esté más arriba en el evento. Los bloqueos solo se aplican en esta interfaz y solo en tus propios calendarios; en los calendarios de grupo y compartidos solo rellenan de antemano los eventos nuevos. Otras apps de calendario pueden cambiarlos libremente.
+cat-share-label = Compartir reglas
+cat-share = Compartir mis reglas de categoría
+cat-share-hint = Las personas con las que compartes calendarios o un grupo ven tu regla para una categoría que ellas mismas ven y pueden adoptarla. Sus reglas aparecen aquí junto a la categoría cuando difieren de la tuya.
 cat-count = { $n ->
     [one] { $n } evento
    *[other] { $n } eventos
@@ -1633,6 +1636,56 @@ js-cat-failed = { $n ->
     [one] %n entrada no se pudo cambiar.
    *[other] %n entradas no se pudieron cambiar.
 }
+js-cp-own = calendario propio
+js-cp-group = grupo %by · todos los miembros ven el cambio
+js-cp-write = compartido por %by · %by ve el cambio
+js-cp-read = solo lectura · queda sin cambios
+js-cp-cals = Calendarios
+js-cp-affects = Reglas o vistas de %names usan esta categoría y dejarán de aplicarse allí.
+js-cp-affects-more = { $n ->
+    [one] Pueden verse afectadas reglas o vistas de una persona más.
+   *[other] Pueden verse afectadas reglas o vistas de %n personas más.
+}
+js-cat-rename-where = Renombrar «%cat»: ¿en qué calendarios?
+js-cat-delete-where = Quitar «%cat»: ¿de qué calendarios?
+js-cat-rename-to = Nombre nuevo
+js-cat-rest = { $n ->
+    [one] %n entrada conserva el nombre anterior.
+   *[other] %n entradas conservan el nombre anterior.
+}
+js-cat-sec-own = Propias
+js-cat-sec-group = Calendarios de grupo
+js-cat-sec-write = Compartidas (escritura)
+js-cat-sec-read = Solo lectura
+js-cat-conflict = Dos grafías con reglas distintas: guarda la regla para conservar una.
+js-cat-others = Otra regla:
+js-cat-adopt-q = ¿Adoptar la regla de %who para «%cat»?
+js-cat-adopt-yes = Adoptar
+js-cat-adopt-mine = Tu regla
+js-cat-adopt-theirs = Regla de %who
+js-cat-adopt-none = ninguna
+js-cat-adopted = Regla de %who adoptada.
+js-undo = Deshacer
+js-rx-lock = bloqueo
+js-rx-default = plantilla
+js-rx-title = Título
+js-rx-allday = Todo el día
+js-rx-color = Color
+js-rx-where = Lugar
+js-rx-alarm = Recordatorio
+js-rx-min = { $n ->
+    [one] %n minuto antes
+   *[other] %n minutos antes
+}
+js-rx-repeat = Repetición
+js-rx-status = Estado
+js-rx-transp = Mostrar como
+js-rx-class = Visibilidad
+js-rx-priority = Prioridad
+js-rx-link = Enlace
+js-ct-shared-lock = el bloqueo no se aplica aquí: no es tu propio calendario
+js-ct-lock-own = Los bloqueos solo se aplican en tus propios calendarios. En los calendarios de grupo y compartidos solo rellenan de antemano las entradas nuevas.
+js-vw-cat-unused = Ningún evento lleva ya esta categoría.
 js-search-only = Solo %what
 js-search-series = %n eventos
 js-search-why = Encontrado en

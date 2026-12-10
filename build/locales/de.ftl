@@ -32,7 +32,10 @@ tab-groups = Gruppen
 tab-collections = Kalender & Adressbücher
 tab-trash = Papierkorb
 tab-categories = Kategorien
-cat-hint = Eine Kategorie kann Einstellungen eines Termins vorbelegen (Vorlage, im Termin änderbar) oder festlegen (Vorgabe, im Termin gesperrt). Bei mehreren Kategorien gewinnt die im Termin weiter oben stehende. Vorgaben gelten nur in dieser Oberfläche; andere Kalender-Apps ändern frei.
+cat-hint = Eine Kategorie kann Einstellungen eines Termins vorbelegen (Vorlage, im Termin änderbar) oder festlegen (Vorgabe, im Termin gesperrt). Bei mehreren Kategorien gewinnt die im Termin weiter oben stehende. Vorgaben gelten nur in dieser Oberfläche und nur in deinen eigenen Kalendern; in Gruppenkalendern und geteilten Kalendern belegen sie neue Termine nur vor. Andere Kalender-Apps ändern frei.
+cat-share-label = Regeln teilen
+cat-share = Meine Kategorie-Regeln teilen
+cat-share-hint = Personen, mit denen du Kalender teilst oder in einer Gruppe bist, sehen deine Regel zu einer Kategorie, die sie selbst sehen, und können sie übernehmen. Ihre Regeln erscheinen hier bei der Kategorie, wenn sie von deiner abweichen.
 cat-count = { $n ->
     [one] { $n } Termin
    *[other] { $n } Termine
@@ -1628,6 +1631,56 @@ js-cat-failed = { $n ->
     [one] %n Eintrag ließ sich nicht ändern.
    *[other] %n Einträge ließen sich nicht ändern.
 }
+js-cp-own = eigener Kalender
+js-cp-group = Gruppe %by · alle Mitglieder sehen die Änderung
+js-cp-write = geteilt von %by · %by sieht die Änderung
+js-cp-read = nur lesbar · bleibt unverändert
+js-cp-cals = Kalender
+js-cp-affects = Regeln oder Ansichten von %names nutzen diese Kategorie und greifen dort dann nicht mehr.
+js-cp-affects-more = { $n ->
+    [one] Regeln oder Ansichten einer weiteren Person können betroffen sein.
+   *[other] Regeln oder Ansichten von %n weiteren Personen können betroffen sein.
+}
+js-cat-rename-where = „%cat“ umbenennen – in welchen Kalendern?
+js-cat-delete-where = „%cat“ entfernen – aus welchen Kalendern?
+js-cat-rename-to = Neuer Name
+js-cat-rest = { $n ->
+    [one] %n Eintrag behält den alten Namen.
+   *[other] %n Einträge behalten den alten Namen.
+}
+js-cat-sec-own = Eigene
+js-cat-sec-group = Gruppenkalender
+js-cat-sec-write = Geteilt (Schreibberechtigung)
+js-cat-sec-read = Nur lesbar
+js-cat-conflict = Zwei Schreibweisen mit verschiedenen Regeln – speichere die Regel, um eine zu behalten.
+js-cat-others = Andere Regel:
+js-cat-adopt-q = Regel von %who für „%cat“ übernehmen?
+js-cat-adopt-yes = Übernehmen
+js-cat-adopt-mine = Deine Regel
+js-cat-adopt-theirs = Regel von %who
+js-cat-adopt-none = keine
+js-cat-adopted = Regel von %who übernommen.
+js-undo = Rückgängig
+js-rx-lock = Vorgabe
+js-rx-default = Vorlage
+js-rx-title = Titel
+js-rx-allday = Ganztägig
+js-rx-color = Farbe
+js-rx-where = Ort
+js-rx-alarm = Erinnerung
+js-rx-min = { $n ->
+    [one] %n Minute vorher
+   *[other] %n Minuten vorher
+}
+js-rx-repeat = Wiederholung
+js-rx-status = Status
+js-rx-transp = Zeit anzeigen als
+js-rx-class = Sichtbarkeit
+js-rx-priority = Priorität
+js-rx-link = Link
+js-ct-shared-lock = Vorgabe gilt hier nicht: kein eigener Kalender
+js-ct-lock-own = Vorgaben gelten nur in deinen eigenen Kalendern. In Gruppenkalendern und geteilten Kalendern belegen sie neue Einträge nur vor.
+js-vw-cat-unused = Kein Termin trägt diese Kategorie mehr.
 js-search-only = Nur %what
 js-search-series = %n Termine
 js-search-why = Gefunden in

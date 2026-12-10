@@ -32,7 +32,10 @@ tab-groups = Groupes
 tab-collections = Calendriers et carnets d'adresses
 tab-trash = Corbeille
 tab-categories = Catégories
-cat-hint = Une catégorie peut préremplir des réglages d'un événement (modèle, modifiable dans l'événement) ou les imposer (verrou, non modifiable dans l'événement). Avec plusieurs catégories, celle placée le plus haut dans l'événement l'emporte. Les verrous ne s'appliquent que dans cette interface ; les autres apps de calendrier peuvent tout modifier.
+cat-hint = Une catégorie peut préremplir des réglages d'un événement (modèle, modifiable dans l'événement) ou les imposer (verrou, non modifiable dans l'événement). Avec plusieurs catégories, celle placée le plus haut dans l'événement l'emporte. Les verrous ne s'appliquent que dans cette interface et que dans vos propres calendriers ; dans les calendriers de groupe et partagés, ils ne font que préremplir les nouveaux événements. Les autres apps de calendrier peuvent tout modifier.
+cat-share-label = Partager les règles
+cat-share = Partager mes règles de catégorie
+cat-share-hint = Les personnes avec qui vous partagez des calendriers ou un groupe voient votre règle pour une catégorie qu'elles voient elles-mêmes et peuvent la reprendre. Leurs règles apparaissent ici à côté de la catégorie lorsqu'elles diffèrent des vôtres.
 cat-count = { $n ->
     [one] { $n } événement
    *[other] { $n } événements
@@ -1634,6 +1637,56 @@ js-cat-failed = { $n ->
     [one] %n entrée n'a pas pu être modifiée.
    *[other] %n entrées n'ont pas pu être modifiées.
 }
+js-cp-own = calendrier personnel
+js-cp-group = groupe %by · tous les membres voient la modification
+js-cp-write = partagé par %by · %by voit la modification
+js-cp-read = lecture seule · reste inchangé
+js-cp-cals = Calendriers
+js-cp-affects = Des règles ou vues de %names utilisent cette catégorie et ne s'y appliqueront plus.
+js-cp-affects-more = { $n ->
+    [one] Les règles ou vues d'une autre personne peuvent être concernées.
+   *[other] Les règles ou vues de %n autres personnes peuvent être concernées.
+}
+js-cat-rename-where = Renommer « %cat » – dans quels calendriers ?
+js-cat-delete-where = Retirer « %cat » – de quels calendriers ?
+js-cat-rename-to = Nouveau nom
+js-cat-rest = { $n ->
+    [one] %n entrée garde l'ancien nom.
+   *[other] %n entrées gardent l'ancien nom.
+}
+js-cat-sec-own = Personnelles
+js-cat-sec-group = Calendriers de groupe
+js-cat-sec-write = Partagées (écriture)
+js-cat-sec-read = Lecture seule
+js-cat-conflict = Deux graphies avec des règles différentes – enregistrez la règle pour n'en garder qu'une.
+js-cat-others = Autre règle :
+js-cat-adopt-q = Reprendre la règle de %who pour « %cat » ?
+js-cat-adopt-yes = Reprendre
+js-cat-adopt-mine = Votre règle
+js-cat-adopt-theirs = Règle de %who
+js-cat-adopt-none = aucune
+js-cat-adopted = Règle de %who reprise.
+js-undo = Annuler
+js-rx-lock = verrou
+js-rx-default = modèle
+js-rx-title = Titre
+js-rx-allday = Toute la journée
+js-rx-color = Couleur
+js-rx-where = Lieu
+js-rx-alarm = Rappel
+js-rx-min = { $n ->
+    [one] %n minute avant
+   *[other] %n minutes avant
+}
+js-rx-repeat = Répétition
+js-rx-status = Statut
+js-rx-transp = Afficher comme
+js-rx-class = Visibilité
+js-rx-priority = Priorité
+js-rx-link = Lien
+js-ct-shared-lock = le verrou ne s'applique pas ici : pas votre propre calendrier
+js-ct-lock-own = Les verrous ne s'appliquent que dans vos propres calendriers. Dans les calendriers de groupe et partagés, ils ne font que préremplir les nouvelles entrées.
+js-vw-cat-unused = Plus aucun événement ne porte cette catégorie.
 js-search-only = Seulement %what
 js-search-series = %n événements
 js-search-why = Trouvé dans

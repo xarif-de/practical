@@ -164,20 +164,15 @@ impl Rule {
     }
 }
 
-/// The rules of the user's categories in `scope`; a category kept without a rule (`placeholder`) has none.
+/// The rules of the user's categories in `scope`; a category kept without a rule ([`placeholder`]) has none.
 pub async fn all(db: &SqlitePool, principal: &str, scope: &str) -> AppResult<BTreeMap<String, Rule>> {
     let mut out = stored(db, principal, scope).await?;
     out.retain(|_, r| !r.is_empty());
     Ok(out)
 }
 
-/// The categories kept without a rule and without any event or task carrying them yet (settings "Kategorien", +):
-/// a row with an empty rule. A rule saved later replaces it; deleting the category removes it.
-pub async fn placeholders(db: &SqlitePool, principal: &str, scope: &str) -> AppResult<Vec<String>> {
-    Ok(stored(db, principal, scope).await?.into_iter().filter(|(_, r)| r.is_empty()).map(|(n, _)| n).collect())
-}
-
-/// Keeps category `name` without a rule (`placeholders`).
+/// Keeps category `name` without a rule (settings "Kategorien", +): a row with an empty rule, listed with count 0 until an
+/// event or task carries it or a rule is saved for it; deleting the category removes it.
 pub async fn placeholder(db: &SqlitePool, principal: &str, scope: &str, name: &str) -> AppResult<()> {
     put(db, principal, scope, name, &Rule::default()).await
 }
@@ -195,6 +190,14 @@ pub async fn stored(db: &SqlitePool, principal: &str, scope: &str) -> AppResult<
     Ok(out)
 }
 
+/// The stored rule of category `name` in any case (a category is its name, any case: `categories::key`).
+pub fn find<'a>(rules: &'a BTreeMap<String, Rule>, name: &str) -> Option<(&'a String, &'a Rule)> {
+    let k = crate::domain::categories::key(name);
+    // an exact spelling first, then one with a rule, then any
+    rules.get_key_value(name.trim()).or_else(|| rules.iter().filter(|(n, _)| crate::domain::categories::key(n) == k).max_by_key(|(_, r)| !r.is_empty()))
+}
+
+/// Stores the rule of category `category`; its other spellings go (one category, one rule).
 pub async fn put(db: &SqlitePool, principal: &str, scope: &str, category: &str, rule: &Rule) -> AppResult<()> {
     let name = category.trim();
     if name.is_empty() || name.len() > 80 || name.contains([',', '\n', '\r']) {
@@ -204,14 +207,97 @@ pub async fn put(db: &SqlitePool, principal: &str, scope: &str, category: &str, 
     if !valid_scope(scope) {
         return Err(AppError::bad("err-rule-scope"));
     }
+    let mut tx = db.begin().await?;
+    let k = crate::domain::categories::key(name);
+    let rows: Vec<String> = sqlx::query_scalar("SELECT category FROM practical_category_rules WHERE principal = ? AND scope = ?").bind(principal).bind(scope).fetch_all(&mut *tx).await?;
+    for other in rows.iter().filter(|n| *n != name && crate::domain::categories::key(n) == k) {
+        sqlx::query("DELETE FROM practical_category_rules WHERE principal = ? AND scope = ? AND category = ?").bind(principal).bind(scope).bind(other).execute(&mut *tx).await?;
+    }
     sqlx::query("INSERT INTO practical_category_rules (principal, scope, category, rule_json, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(principal, scope, category) DO UPDATE SET rule_json = excluded.rule_json, updated_at = CURRENT_TIMESTAMP")
-        .bind(principal).bind(scope).bind(name).bind(serde_json::to_string(rule).unwrap()).execute(db).await?;
+        .bind(principal).bind(scope).bind(name).bind(serde_json::to_string(rule).unwrap()).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(())
 }
 
+/// Deletes the rule of `category` in every spelling.
 pub async fn delete(db: &SqlitePool, principal: &str, scope: &str, category: &str) -> AppResult<()> {
-    sqlx::query("DELETE FROM practical_category_rules WHERE principal = ? AND scope = ? AND category = ?").bind(principal).bind(scope).bind(category.trim()).execute(db).await?;
+    let k = crate::domain::categories::key(category);
+    let rows: Vec<String> = sqlx::query_scalar("SELECT category FROM practical_category_rules WHERE principal = ? AND scope = ?").bind(principal).bind(scope).fetch_all(db).await?;
+    for n in rows.iter().filter(|n| crate::domain::categories::key(n) == k) {
+        sqlx::query("DELETE FROM practical_category_rules WHERE principal = ? AND scope = ? AND category = ?").bind(principal).bind(scope).bind(n).execute(db).await?;
+    }
     Ok(())
+}
+
+/// The whole stored set of the scope, as `stored` read it (an undo of a category edit: `categories::restore_settings`).
+pub async fn replace_all(db: &SqlitePool, principal: &str, scope: &str, rules: &BTreeMap<String, Rule>) -> AppResult<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM practical_category_rules WHERE principal = ? AND scope = ?").bind(principal).bind(scope).execute(&mut *tx).await?;
+    for (name, rule) in rules {
+        sqlx::query("INSERT INTO practical_category_rules (principal, scope, category, rule_json, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)").bind(principal).bind(scope).bind(name).bind(serde_json::to_string(rule).unwrap()).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Spellings of one category with rules that differ: the user picks one (`/api/categories` `conflict`); a twin
+/// without a rule (a placeholder) or with the same rule is merged away by [`merge_twins`].
+pub fn conflict(rules: &BTreeMap<String, Rule>, name: &str) -> bool {
+    let k = crate::domain::categories::key(name);
+    let set: std::collections::HashSet<String> = rules.iter().filter(|(n, r)| crate::domain::categories::key(n) == k && !r.is_empty()).map(|(_, r)| serde_json::to_string(r).unwrap_or_default()).collect();
+    set.len() > 1
+}
+
+/// Rows of one category in several spellings, from before a category was its name in any case: where they hold at
+/// most one rule (the others none or the same), one row stays (the one with the rule, else the first). Runs at start.
+pub async fn merge_twins(db: &SqlitePool) -> AppResult<usize> {
+    let rows = sqlx::query("SELECT principal, scope, category, rule_json FROM practical_category_rules ORDER BY principal, scope, category").fetch_all(db).await?;
+    let mut groups: BTreeMap<(String, String, String), Vec<(String, String)>> = BTreeMap::new();
+    for r in rows {
+        let (p, s, c, j): (String, String, String, String) = (r.get("principal"), r.get("scope"), r.get("category"), r.get("rule_json"));
+        groups.entry((p, s, crate::domain::categories::key(&c))).or_default().push((c, j));
+    }
+    let mut gone = 0;
+    for ((p, s, _), rows) in groups.into_iter().filter(|(_, v)| v.len() > 1) {
+        let empty = |j: &str| serde_json::from_str::<Rule>(j).map(|r| r.is_empty()).unwrap_or(false);
+        let kinds: std::collections::HashSet<&str> = rows.iter().filter(|(_, j)| !empty(j)).map(|(_, j)| j.as_str()).collect();
+        if kinds.len() > 1 {
+            continue; // differing rules: the user chooses
+        }
+        let keep = rows.iter().find(|(_, j)| !empty(j)).unwrap_or(&rows[0]).0.clone();
+        for (c, _) in rows.iter().filter(|(c, _)| *c != keep) {
+            gone += sqlx::query("DELETE FROM practical_category_rules WHERE principal = ? AND scope = ? AND category = ?").bind(&p).bind(&s).bind(c).execute(db).await?.rows_affected() as usize;
+        }
+    }
+    Ok(gone)
+}
+
+/// Whether the user shares their category rules with the people who see the same calendars (the default; a row in
+/// `practical_category_rules_private` = opted out).
+pub async fn shares(db: &SqlitePool, principal: &str) -> AppResult<bool> {
+    Ok(sqlx::query("SELECT 1 FROM practical_category_rules_private WHERE principal = ?").bind(principal).fetch_optional(db).await?.is_none())
+}
+
+pub async fn set_shares(db: &SqlitePool, principal: &str, on: bool) -> AppResult<()> {
+    if on {
+        sqlx::query("DELETE FROM practical_category_rules_private WHERE principal = ?").bind(principal).execute(db).await?;
+    } else {
+        sqlx::query("INSERT OR IGNORE INTO practical_category_rules_private (principal) VALUES (?)").bind(principal).execute(db).await?;
+    }
+    Ok(())
+}
+
+/// A rule as another person would take it over: their calendar choice is theirs (a calendar the taker may not even
+/// see), so it is left out of a comparison and of an adoption.
+pub fn without_calendar(r: &Rule) -> Rule {
+    let mut r = r.clone();
+    r.when.calendar = None;
+    r
+}
+
+/// Two rules alike for everything but the calendar choice.
+pub fn same(a: &Rule, b: &Rule) -> bool {
+    serde_json::to_value(without_calendar(a)).ok() == serde_json::to_value(without_calendar(b)).ok()
 }
 
 #[cfg(test)]

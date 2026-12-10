@@ -251,9 +251,9 @@
       draw();
     }
     let catsFirst = null; // (the categories page loads its list itself)
-    /* categories: the index with counts; each row's buttons: its hits in the search dialog (js/search.js
-       `practical.searchAll`), rename and delete across the events or tasks (POST /api/categories/edit: counted, asked,
-       applied), and its rule, opened in the editor over this page. The dialog (GET /editor?kind=, routes/editor.rs)
+    /* categories: the index with counts, one block per section (where the category is used); each row's buttons: its
+       hits in the search dialog (js/search.js `practical.searchAll`), rename and delete in a choice of calendars
+       (askCals over GET /api/categories/where, then POST /api/categories/edit; none for a read-only category), and its rule, opened in the editor over this page. The dialog (GET /editor?kind=, routes/editor.rs)
        is loaded on first use and again when the scope changes: one #ed per page (its ids and JSON islands are the
        editor's globals), the other kind's leaves the page first, hidden (its window listeners — Escape, the map's and
        the strip's keys, the kept work, the leave-page question — all ask `ed.hidden` and do nothing). The rule
@@ -267,6 +267,7 @@
       const edUrl = k => '/editor?kind=' + k;
       const btn = (act, icon, label) => `<button type="button" class="btn icon-btn" data-act="${act}" title="${h(label)}" aria-label="${h(label)}">${ico(icon)}</button>`;
       // `want`: [name, button] to focus afterwards (a renamed or deleted row's), else the focused one found again
+      const SECTIONS = ['own', 'group', 'write', 'read'];
       const load = async want => {
         const first = scope === 'event' && catsFirst; catsFirst = null;
         let d; if (first) d = await first; else { const r = practical.tell(await practical.req('/api/categories?scope=' + scope)); d = r.ok ? r.data : []; }
@@ -274,29 +275,73 @@
         if (scope === 'event') $('#cat-total').textContent = d.length;
         // the button the closed editor or question gave the focus back to, found again in the new rows
         const a = document.activeElement, row = list.contains(a) && a.closest('[data-name]'), back = want || (row ? [row.dataset.name, a.dataset.act] : null);
-        list.innerHTML = d.length ? d.map(c => {
+        const cell = c => {
           const n = h(plural(scope === 'task' ? t.tCountTask : t.tCount, c.count).replace('{n}', c.count)), rule = tr(c.rule ? 'js-cat-rule-edit' : 'js-cat-rule-new');
-          return `<div class="cell noic" data-name="${h(c.name)}"><span>${h(c.name)}</span><span class="val cat-acts">`
+          const sub = [c.conflict ? `<span class="warn">${h(tr('js-cat-conflict'))}</span>` : '', (c.others || []).length ? `<span>${h(tr('js-cat-others'))} ${c.others.map(o => `<button type="button" class="cat-adopt" data-act="adopt" data-who="${h(o.id)}" data-label="${h(o.label)}">${h(o.label)}</button>`).join(', ')}</span>` : ''].filter(Boolean).join('');
+          return `<div class="cell noic" data-name="${h(c.name)}"><span class="cat-name"><span>${h(c.name)}</span>${sub ? `<span class="cat-sub">${sub}</span>` : ''}</span><span class="val cat-acts">`
             + `<button type="button" class="btn cat-n" data-act="search" title="${h(tr('js-cat-search'))}" aria-label="${h(tr('js-cat-search'))}: ${n}"${c.count ? '' : ' disabled'}>${ico('search')}<span>${c.count}</span></button>`
-            + btn('rename', 'pencil', tr('js-cat-rename'))
+            + (c.section === 'read' ? '' : btn('rename', 'pencil', tr('js-cat-rename')))
             + `<a class="btn icon-btn${c.rule ? ' on' : ''}" data-act="rule" href="${ruleUrl(c.name)}" title="${h(rule)}" aria-label="${h(rule)}">${ico('wand')}</a>`
-            + btn('delete', 'trash', tr('js-cat-delete')) + '</span></div>';
-        }).join('') : `<div class="cell noic"><span class="muted">${h(t.tNone)}</span></div>`;
+            + (c.section === 'read' ? '' : btn('delete', 'trash', tr('js-cat-delete'))) + '</span></div>';
+        };
+        // one block per section that has a category: own, group calendars, write shares, read-only (domain::categories::Section)
+        list.innerHTML = d.length ? SECTIONS.map(sec => { const rows = d.filter(c => (c.section || 'own') === sec); return rows.length ? `<div class="label">${h(tr('js-cat-sec-' + sec))}</div><div class="group">${rows.map(cell).join('')}</div>` : ''; }).join('')
+          : `<div class="group"><div class="cell noic"><span class="muted">${h(t.tNone)}</span></div></div>`;
         if (back) { const r = $$('[data-name]', list).find(x => x.dataset.name === back[0]); const b = r && ($(`[data-act="${back[1]}"]`, r) || $('[data-act]', r)); if (b) b.focus(); }
       };
-      // rename (`to`) or delete (`to` null): counted, asked where it destroys or merges, applied, reported
-      const edit = async (name, to) => {
-        const post = apply => practical.send('/api/categories/edit', 'POST', { scope, name, to, apply }).then(r => practical.tell(r).ok ? r.data : null);
-        if (to === null) {
-          const c = await post(false); if (!c) return;
-          if (!await askDelete(c.count ? tr('js-cat-delete-q-' + scope, { n: c.count, cat: name }) : tr('js-cat-delete-q-empty', { cat: name }))) return;
-        } else if (cur.some(c => c.name === to && c.name !== name) && !await askYesNo(tr('js-cat-merge', { cat: name, to }), tr('js-cat-merge-yes'), tr('js-cat-cancel'))) return;
+      // the calendars carrying a category (GET /api/categories/where) and the dialog's line on who else a choice touches
+      const where = async name => { const r = practical.tell(await practical.req('/api/categories/where?scope=' + scope + '&name=' + encodeURIComponent(name))); return r.ok ? r.data : null; };
+      const affects = ts => { const names = [...new Set(ts.flatMap(r => r.affects || []))], more = ts.reduce((n, r) => n + (r.affects_more || 0), 0);
+        return [names.length ? tr('js-cp-affects', { names: names.join(', ') }) : '', more ? tr('js-cp-affects-more', { n: more }) : ''].filter(Boolean).join(' '); };
+      // rename (`to` undefined: asked here) or delete (`to` null): the calendars chosen, counted, asked where it destroys or merges, applied, reported
+      const edit = async (name, del) => {
+        const post = (apply, to, cals) => practical.send('/api/categories/edit', 'POST', { scope, name, to, apply, cals }).then(r => practical.tell(r).ok ? r.data : null);
+        const rows = await where(name); if (!rows) return;
+        let to = null, cals = null;
+        if (rows.length) {
+          const got = await askCals({ text: tr(del ? 'js-cat-delete-where' : 'js-cat-rename-where', { cat: name }), rows, field: del ? null : { label: tr('js-cat-rename-to'), value: name }, yes: tr(del ? 'js-cat-delete' : 'js-cat-rename'), no: tr('js-cat-cancel'), danger: del ? 'trash' : null, note: affects });
+          if (!got) return; cals = got.cals; to = got.value;
+        } else if (del) { if (!await askDelete(tr('js-cat-delete-q-empty', { cat: name }))) return; }
+        else { to = await askText(tr('js-cat-rename-q', { cat: name }), name, tr('js-cat-rename'), tr('js-cat-cancel')); if (!to) return; }
+        if (del) to = null;
+        else if (cur.some(c => c.name.toLowerCase() === to.toLowerCase() && c.name.toLowerCase() !== name.toLowerCase()) && !await askYesNo(tr('js-cat-merge', { cat: name, to }), tr('js-cat-merge-yes'), tr('js-cat-cancel'))) return;
         // the focus: the renamed row's button, after a delete the next row's (or the previous one's)
-        const rows = cur.map(c => c.name), i = rows.indexOf(name), want = to !== null ? [to, 'rename'] : [rows[i + 1] ?? rows[i - 1], 'delete'];
-        const r = await post(true); if (!r) return;
-        toast([tr('js-cat-done-' + scope, { n: r.count }), r.skipped ? tr('js-cat-skipped', { n: r.skipped }) : '', r.failed ? tr('js-cat-failed', { n: r.failed }) : ''].filter(Boolean).join(' '), !!r.failed);
+        const names = cur.map(c => c.name), i = names.indexOf(name), want = to !== null ? [to, 'rename'] : [names[i + 1] ?? names[i - 1], 'delete'];
+        const r = await post(true, to, cals); if (!r) return;
+        toast([tr('js-cat-done-' + scope, { n: r.count }), r.skipped ? tr('js-cat-skipped', { n: r.skipped }) : '', r.rest && cals ? tr('js-cat-rest', { n: r.rest }) : '', r.failed ? tr('js-cat-failed', { n: r.failed }) : ''].filter(Boolean).join(' '), !!r.failed);
         await load(want);
       };
+      // a rule as lines for the comparison before taking another person's over (catrules::Rule; the calendar choice left out)
+      const ruleLines = r => {
+        if (!r) return [];
+        const m = x => tr(x.mode === 'lock' ? 'js-rx-lock' : 'js-rx-default'), out = [], one = (k, s, v) => { if (s && s.value != null && s.value !== '') out.push(`${tr(k)}: ${v ?? s.value} (${m(s)})`); };
+        one('js-rx-title', r.title); const w = r.when || {}; one('js-rx-allday', w.all_day, w.all_day && tr(w.all_day.value ? 'js-yes' : 'js-no')); one('js-rx-color', w.color);
+        if (r.where && r.where.mode && r.where.mode !== 'off' && r.where.location) out.push(`${tr('js-rx-where')}: ${r.where.location} (${m(r.where)})`);
+        ((r.alarm || {}).alarms || []).forEach(x => out.push(`${tr('js-rx-alarm')}: ${tr('js-rx-min', { n: x.minutes ?? 0 })} (${m(x)})`));
+        if (r.repeat && r.repeat.mode && r.repeat.mode !== 'off' && r.repeat.rrule) out.push(`${tr('js-rx-repeat')}: ${r.repeat.rrule.replace(/^FREQ=/, '')} (${m(r.repeat)})`);
+        const st = r.status || {}; ['status', 'transp', 'class', 'priority'].forEach(k => one('js-rx-' + k, st[k]));
+        ((r.links || {}).links || []).forEach(x => out.push(`${tr('js-rx-link')}: ${x.uri} (${m(x)})`));
+        return out;
+      };
+      const ruleBox = (title, r) => `<div><h3>${h(title)}</h3>${ruleLines(r).length ? `<ul>${ruleLines(r).map(l => `<li>${h(l)}</li>`).join('')}</ul>` : `<span class="muted">${h(tr('js-cat-adopt-none'))}</span>`}</div>`;
+      // another person's different rule: compared, taken over (POST /api/category-offers/adopt), undone from the toast
+      const adopt = async (name, who, label) => {
+        const q = '?scope=' + scope, mine = practical.tell(await practical.req('/api/category-rules' + q)), offers = practical.tell(await practical.req('/api/category-offers' + q + '&name=' + encodeURIComponent(name)));
+        if (!mine.ok || !offers.ok) return;
+        const o = offers.data.find(x => x.id === who); if (!o) { await load(); return; }
+        const own = Object.entries(mine.data).find(([k]) => k.toLowerCase() === name.toLowerCase());
+        if (!await askRich(tr('js-cat-adopt-q', { who: label, cat: name }), `<div class="rx">${ruleBox(tr('js-cat-adopt-mine'), own && own[1])}${ruleBox(tr('js-cat-adopt-theirs', { who: label }), o.rule)}</div>`, tr('js-cat-adopt-yes'), tr('js-cat-cancel'))) return;
+        const r = practical.tell(await practical.send('/api/category-offers/adopt', 'POST', { scope, name, from: who })); if (!r.ok) return;
+        const before = r.data.before, path = '/api/category-rules/' + encodeURIComponent(own ? own[0] : name) + q;
+        toast(tr('js-cat-adopted', { who: label }), false, { label: tr('js-undo'), run: async () => { practical.tell(before ? await practical.send(path, 'PUT', before) : await practical.req(path, { method: 'DELETE' })); await load(); } });
+        await load([name, 'rule']);
+      };
+      // whether the user's rules are offered to the people who share calendars or a group with them (on unless switched off)
+      const share = $('#cat-share');
+      if (share) {
+        practical.req('/api/category-sharing').then(r => { if (r.ok) share.checked = r.data.share; });
+        share.onchange = async () => { const r = await practical.send('/api/category-sharing', 'PUT', { share: share.checked }); if (!r.ok) { share.checked = !share.checked; toast(tr('js-set-err'), true); } };
+      }
       // the editor of kind `k` in the page (true), one load at a time: a later one waits, so the last scope asked for wins
       const editor = k => (edChain = edChain.catch(() => false).then(async () => {
         if (edKind === k) return true;
@@ -316,15 +361,16 @@
         const name = row.dataset.name, act = b.dataset.act;
         if (act === 'rule') { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); openRule(name); }
         else if (act === 'search') { if (practical.searchAll) practical.searchAll(tr('js-cat-q-' + scope, { cat: /\s/.test(name) ? `"${name}"` : name }), b); }
-        else if (act === 'delete') edit(name, null);
-        else if (act === 'rename') { const to = await askText(tr('js-cat-rename-q', { cat: name }), name, tr('js-cat-rename'), tr('js-cat-cancel')); if (to) edit(name, to); }
+        else if (act === 'delete') edit(name, true);
+        else if (act === 'rename') edit(name, false);
+        else if (act === 'adopt') adopt(name, b.dataset.who, b.dataset.label);
       });
       practical.intentIn(list, 'a', () => edKind === scope ? [] : [edUrl(scope)]);
       $$('#cat-scope button').forEach(b => b.onclick = () => { scope = b.dataset.scope; segPress(b); load(); });
       // +: a category by name, kept without a rule (POST /api/categories/new); a name that exists gets the focus instead
       $('#cat-add').onclick = async () => {
         const n = await askText(tr('js-cat-new-q'), '', tr('js-cat-new'), tr('js-cat-cancel')); if (!n) return;
-        if (!cur.some(c => c.name === n) && !practical.tell(await practical.send('/api/categories/new', 'POST', { scope, name: n })).ok) return;
+        if (!cur.some(c => c.name.toLowerCase() === n.toLowerCase()) && !practical.tell(await practical.send('/api/categories/new', 'POST', { scope, name: n })).ok) return;
         await load([n, 'rule']);
       };
       // a rule kept over a lost session (the editor's practical.keep → stash on this path): its editor loads at once and takes

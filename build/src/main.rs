@@ -390,6 +390,11 @@ async fn serve() -> Result<(), String> {
     for d in db::check_schema(&db).await? {
         tracing::error!("schema drift (the service runs; a repair is a migration): {d}");
     }
+    match domain::catrules::merge_twins(&db).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("category rules: {n} rows of a category in another spelling merged"),
+        Err(e) => tracing::warn!("category rules: merging spellings: {e}"),
+    }
 
     let vapid = match &config.vapid_private_key_pem {
         Some(pem) => Some(rustical_dav_push::VapidKeypair::from_pem(pem).map_err(|e| format!("VAPID key: {e}"))?),

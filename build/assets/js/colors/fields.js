@@ -33,13 +33,15 @@
     rule.when.color.value = color;
     return practical.send('/api/category-rules/' + encodeURIComponent(name) + q, 'PUT', rule);
   };
-  // a category's new colour: existing events/tasks with the category that still carry the old one may follow
+  // a category's new colour: existing events/tasks with the category that still carry the old one may follow, in the
+  // calendars chosen (askCals: own and group ones ticked, write shares not, read-only ones never)
   const recolor = async (scope, name, from, to) => {
-    const post = apply => practical.send('/api/colors/category', 'POST', { scope, name, from, to, apply }).then(r => r.ok ? r.data : null);
+    const post = (apply, cals) => practical.send('/api/colors/category', 'POST', { scope, name, from, to, apply, cals }).then(r => r.ok ? r.data : null);
     const c = await post(false); if (!c || !c.count) return;
     close(); // the question needs the page, not the popover over it
-    if (!await askYesNo(tr('js-color-recolor-' + scope, { n: c.count, cat: name }), tr('js-color-recolor-yes'), tr('js-color-recolor-no'), true)) return;
-    const d = await post(true); if (d) toast(tr('js-color-recolored', { n: d.count })); else toast(tr('js-set-err'), true);
+    const w = await practical.req('/api/categories/where?scope=' + scope + '&name=' + encodeURIComponent(name));
+    const got = await askCals({ text: tr('js-color-recolor-' + scope, { n: c.count, cat: name }), rows: w.ok ? w.data : [], yes: tr('js-color-recolor-yes'), no: tr('js-color-recolor-no') }); if (!got) return;
+    const d = await post(true, got.cals); if (d) toast(tr('js-color-recolored', { n: d.count })); else toast(tr('js-set-err'), true);
   };
   const put = (kind, key, color) => practical.send('/api/colors/' + kind + '/' + key.split('/').map(encodeURIComponent).join('/'), 'PUT', { color });
   const ICON = { calendar: 'i-calendar', addressbook: 'i-contacts', holiday: 'i-party', school: 'i-grad', category: 'i-tag', 'category-task': 'i-tag', event: 'i-calendar', task: 'i-tasks' };

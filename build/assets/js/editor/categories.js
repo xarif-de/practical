@@ -9,6 +9,11 @@
   // from an event the event is snapshotted and restored afterwards. ----
   const CT = $('#ed-cats-card'), CTT = CT.dataset, ctRows = $('#ed-ct-rows'), ctIn = $('#ed-ct-in'), ctCloud = $('#ed-ct-cloud');
   const RULES = JSON.parse(($('#category-rules-data') || {}).textContent || '{}');
+  // a category is its name in any case (domain::categories::key): its rule under any spelling
+  const ruleFor = c => { if (RULES[c]) return RULES[c]; const k = String(c).toLowerCase(), n = Object.keys(RULES).find(x => x.toLowerCase() === k); return n ? RULES[n] : null; };
+  // a lock holds in the user's own calendars only: in a group calendar or a share every member or the owner sees the event,
+  // and two people's locks would undo each other on every save; there it prefills a new event like a template
+  const personal = () => { const o = f.calendar.selectedOptions && f.calendar.selectedOptions[0]; return !o || !(o.hasAttribute('data-share') || o.hasAttribute('data-group')); };
   let CATS = [], CT_IDX = null, ctPop = null, RFX = {}, RFXL = { alarms: [], links: [] }, RLOCK = new Set(), ruleMode = null, ruleBack = null, ruleReturn = null, RM = {};
   const CTF = CTT.tFields.split('|');
   const FLD = { summary: ['title', 11], all_day: ['when', 0], calendar: ['when', 1], color: ['when', 2], location: ['where', 3], rrule: ['repeat', 5], status: ['status', 6], transp: ['status', 7], class: ['status', 8], priority: ['status', 9] };
@@ -26,8 +31,8 @@
   // effective rules of the event's categories: per setting (scalars by field, reminders and links by key) a lock
   // beats a template, among equals the upper category wins; every loser is recorded as overridden by the winner
   function effective() { const fx = {}, over = {}, alarms = [], links = [], cand = {};
-    const push = (key, c) => { (cand[key] ||= []).push(c); };
-    CATS.forEach(c => { const r = RULES[c]; if (!r) return;
+    const own = personal(), push = (key, c) => { (cand[key] ||= []).push(c.mode === 'lock' && !own ? { ...c, mode: 'default', demoted: true } : c); };
+    CATS.forEach(c => { const r = ruleFor(c); if (!r) return;
       SCALARS.forEach(fld => { const st = ruleSetting(r, fld); if (st) push(fld, { cat: c, ...st }); });
       ((r.alarm || {}).alarms || []).forEach(a => push('alarm:' + alarmKey(a), { cat: c, mode: a.mode, entry: a }));
       ((r.links || {}).links || []).forEach(l => { if (l.uri) push('link:' + l.uri, { cat: c, mode: l.mode, entry: l }); }); });
@@ -35,7 +40,7 @@
     return { fx, over, alarms, links }; }
   // effect line of a category row: one item per setting, struck through when an upper category wins ("überstimmt");
   // deviation from a template is shown in the card footers, not here
-  const ctFx = (c, over) => { const r = RULES[c]; if (!r) return `<div class="ct-l"><span class="ct-t full">${esc(CTT.tNorule)}</span></div>`; const out = [];
+  const ctFx = (c, over) => { const r = ruleFor(c); if (!r) return `<div class="ct-l"><span class="ct-t full">${esc(CTT.tNorule)}</span></div>`; const out = [];
     const item = (key, mode, label) => { const by = over[c] && over[c][key]; out.push(`<div class="ct-l${mode === 'lock' ? ' lock' : ''}${by ? ' over' : ''}" title="${esc(mode === 'lock' ? CTT.tLock : CTT.tDefault)}"><svg class="ico"><use href="${practical.sprite}#${mode === 'lock' ? 'i-lock' : 'i-tag'}"/></svg><span class="ct-t">${label}</span>${by ? `<span class="ct-by">${esc(CTT.tOver.replace('{n}', by))}</span>` : ''}</div>`); }; /* one rule per line: icon | text, "überschrieben von" below the text */
     SCALARS.forEach(fld => { const st = ruleSetting(r, fld); if (st) item(fld, st.mode, `${esc(CTF[FLD[fld][1]])}: ${fxVal(fld, st.value)}`); });
     ((r.alarm || {}).alarms || []).forEach(a => item('alarm:' + alarmKey(a), a.mode, `${esc(CTF[4])}: ${esc(alarmText(a))}`));
@@ -50,9 +55,9 @@
   // one fetch however often the index is asked for meanwhile (a fill renders the categories 3 times); a failed one is asked again next time
   const ctIndex = () => { if (CT_IDX) return CT_IDX; const p = CT_IDX = fetch('/api/categories?scope=' + ED_SCOPE).then(r => r.ok ? r.json() : Promise.reject(r)).catch(() => { if (CT_IDX === p) CT_IDX = null; return []; }); return p; };
   const ctInvalidate = () => { CT_IDX = null; };
-  async function ctCloudRender() { const idx = await ctIndex(); ctCloud.innerHTML = idx.filter(c => !CATS.includes(c.name)).slice(0, 24).map(c => `<button class="ct-tag" type="button" data-ct-add="${esc(c.name)}">${esc(c.name)}${c.count ? ` <small>${c.count}</small>` : ''}${c.rule ? ` <svg class="ico" style="width:10px;height:10px"><use href="${practical.sprite}#i-tag"/></svg>` : ''}</button>`).join(''); }
+  async function ctCloudRender() { const idx = await ctIndex(); ctCloud.innerHTML = idx.filter(c => !CATS.some(x => x.toLowerCase() === c.name.toLowerCase())).slice(0, 24).map(c => `<button class="ct-tag" type="button" data-ct-add="${esc(c.name)}">${esc(c.name)}${c.count ? ` <small>${c.count}</small>` : ''}${c.rule ? ` <svg class="ico" style="width:10px;height:10px"><use href="${practical.sprite}#i-tag"/></svg>` : ''}</button>`).join(''); }
   function catsInit(list) { CATS = (list || []).map(c => String(c).trim()).filter(Boolean); ctRender(); }
-  function catAdd(v) { v = String(v).replace(/,/g, '').trim(); if (!v || CATS.includes(v)) return; addCard('cats'); CATS.push(v); ctRender(); rulesApply('add'); refresh(); }
+  function catAdd(v) { v = String(v).replace(/,/g, '').trim(); if (!v || CATS.some(c => c.toLowerCase() === v.toLowerCase())) return; addCard('cats'); CATS.push(v); ctRender(); rulesApply('add'); refresh(); }
   const ctClosePop = () => { if (ctPop) { ctPop.remove(); ctPop = null; } };
   ctIn.addEventListener('input', async () => { const q = ctIn.value.replace(/,/g, '').trim().toLowerCase(); ctClosePop(); if (!q) return; const idx = await ctIndex(); if (ctIn.value.replace(/,/g, '').trim().toLowerCase() !== q) return; const hits = idx.filter(c => c.name.toLowerCase().includes(q) && !CATS.includes(c.name)).slice(0, 5); const exact = idx.some(c => c.name.toLowerCase() === q);
     ctPop = document.createElement('div'); ctPop.className = 'rrpop'; ctPop.innerHTML = hits.map(c => `<button type="button" class="ct-hit" data-v="${esc(c.name)}">${esc(c.name)}<small>${esc(CTT.tExisting)}${c.count ? ' · ' + c.count : ''}</small></button>`).join('') + (exact ? '' : `<button type="button" class="ct-hit new" data-v="${esc(ctIn.value.replace(/,/g, '').trim())}">${esc(CTT.tNew.replace('{n}', ctIn.value.replace(/,/g, '').trim()))}</button>`);
@@ -74,7 +79,7 @@
   const modeText = m => m === 'lock' ? CTT.tLock : m === 'default' ? CTT.tDefault : CTT.tAny;
   // badge "Vorlage · Kat" / "Vorgabe · Kat"; `extra` appended with " · "; `changed` = the event deviates from a template → orange, " (geändert)"
   const ruleBadgeHtml = (e, extra, changed) => `<span class="rb${changed ? ' changed' : ''}"><span class="rbadge ${e.mode}"><svg class="ico"><use href="${practical.sprite}#${modeIcon(e.mode)}"/></svg>${esc(modeText(e.mode))} · ${esc(e.cat)}</span>${extra ? `<span class="rb-x">${esc(extra)}</span>` : ''}${changed ? `<span class="rb-x">(${esc(CTT.tChanged)})</span>` : ''}</span>`;
-  const ruleBadge = (fld, cur) => { const e = RFX[fld]; if (!e) return ''; const same = cur === undefined || sameVal(fld, e.value); return ruleBadgeHtml(e, fld === 'calendar' && !form.classList.contains('new') ? CTT.tNewonly : '', !same && e.mode === 'default'); }; /* a lock shows no "adjusted": the forced value is visible in the field */
+  const ruleBadge = (fld, cur) => { const e = RFX[fld]; if (!e) return ''; const same = cur === undefined || sameVal(fld, e.value); return ruleBadgeHtml(e, [fld === 'calendar' && !form.classList.contains('new') ? CTT.tNewonly : '', e.demoted ? tr('js-ct-shared-lock') : ''].filter(Boolean).join(' · '), !same && e.mode === 'default'); }; /* a lock shows no "adjusted": the forced value is visible in the field */
   // disabled looks for locked settings (event: locks; rule editor: settings on "beliebig")
   function applyLocks() {
     f.summary.readOnly = !ruleMode && RLOCK.has('summary'); f.summary.disabled = !!ruleMode && RLOCK.has('summary'); /* event: a locked title; rule editor: "beliebig" */

@@ -70,6 +70,10 @@ de js-cat-failed 0: %n Einträge ließen sich nicht ändern.
 de js-cat-failed 1: %n Eintrag ließ sich nicht ändern.
 de js-cat-failed 2: %n Einträge ließen sich nicht ändern.
 de js-cat-failed 5: %n Einträge ließen sich nicht ändern.
+de js-cat-rest 0: %n Einträge behalten den alten Namen.
+de js-cat-rest 1: %n Eintrag behält den alten Namen.
+de js-cat-rest 2: %n Einträge behalten den alten Namen.
+de js-cat-rest 5: %n Einträge behalten den alten Namen.
 de js-cat-skipped 0: %n Einträge in fremden oder nur lesbaren Kalendern bleiben unverändert.
 de js-cat-skipped 1: %n Eintrag in einem fremden oder nur lesbaren Kalender bleibt unverändert.
 de js-cat-skipped 2: %n Einträge in fremden oder nur lesbaren Kalendern bleiben unverändert.
@@ -86,6 +90,10 @@ de js-color-more 0: + %n weitere
 de js-color-more 1: + %n weitere
 de js-color-more 2: + %n weitere
 de js-color-more 5: + %n weitere
+de js-cp-affects-more 0: Regeln oder Ansichten von %n weiteren Personen können betroffen sein.
+de js-cp-affects-more 1: Regeln oder Ansichten einer weiteren Person können betroffen sein.
+de js-cp-affects-more 2: Regeln oder Ansichten von %n weiteren Personen können betroffen sein.
+de js-cp-affects-more 5: Regeln oder Ansichten von %n weiteren Personen können betroffen sein.
 de js-imp-ct 0: %n Kontakte
 de js-imp-ct 1: %n Kontakt
 de js-imp-ct 2: %n Kontakte
@@ -130,6 +138,10 @@ de js-rm-took 0: %n übernommen.
 de js-rm-took 1: %n übernommen.
 de js-rm-took 2: %n übernommen.
 de js-rm-took 5: %n übernommen.
+de js-rx-min 0: %n Minuten vorher
+de js-rx-min 1: %n Minute vorher
+de js-rx-min 2: %n Minuten vorher
+de js-rx-min 5: %n Minuten vorher
 de js-set-imported 0: %n Objekte importiert.
 de js-set-imported 1: %n Objekt importiert.
 de js-set-imported 2: %n Objekte importiert.
@@ -322,6 +334,10 @@ en js-cat-failed 0: %n entries could not be changed.
 en js-cat-failed 1: %n entry could not be changed.
 en js-cat-failed 2: %n entries could not be changed.
 en js-cat-failed 5: %n entries could not be changed.
+en js-cat-rest 0: %n entries keep the old name.
+en js-cat-rest 1: %n entry keeps the old name.
+en js-cat-rest 2: %n entries keep the old name.
+en js-cat-rest 5: %n entries keep the old name.
 en js-cat-skipped 0: %n entries in other people's or read-only calendars stay unchanged.
 en js-cat-skipped 1: %n entry in someone else's or a read-only calendar stays unchanged.
 en js-cat-skipped 2: %n entries in other people's or read-only calendars stay unchanged.
@@ -338,6 +354,10 @@ en js-color-more 0: + %n more
 en js-color-more 1: + %n more
 en js-color-more 2: + %n more
 en js-color-more 5: + %n more
+en js-cp-affects-more 0: Rules or views of %n more people may be affected.
+en js-cp-affects-more 1: Rules or views of one more person may be affected.
+en js-cp-affects-more 2: Rules or views of %n more people may be affected.
+en js-cp-affects-more 5: Rules or views of %n more people may be affected.
 en js-imp-ct 0: %n contacts
 en js-imp-ct 1: %n contact
 en js-imp-ct 2: %n contacts
@@ -382,6 +402,10 @@ en js-rm-took 0: %n taken over.
 en js-rm-took 1: %n taken over.
 en js-rm-took 2: %n taken over.
 en js-rm-took 5: %n taken over.
+en js-rx-min 0: %n minutes before
+en js-rx-min 1: %n minute before
+en js-rx-min 2: %n minutes before
+en js-rx-min 5: %n minutes before
 en js-set-imported 0: %n objects imported.
 en js-set-imported 1: %n object imported.
 en js-set-imported 2: %n objects imported.
@@ -570,6 +594,10 @@ fr js-cat-failed 0: %n entrée n'a pas pu être modifiée.
 fr js-cat-failed 1: %n entrée n'a pas pu être modifiée.
 fr js-cat-failed 2: %n entrées n'ont pas pu être modifiées.
 fr js-cat-failed 5: %n entrées n'ont pas pu être modifiées.
+fr js-cat-rest 0: %n entrée garde l'ancien nom.
+fr js-cat-rest 1: %n entrée garde l'ancien nom.
+fr js-cat-rest 2: %n entrées gardent l'ancien nom.
+fr js-cat-rest 5: %n entrées gardent l'ancien nom.
 fr js-cat-skipped 0: %n entrée d'un calendrier partagé ou en lecture seule reste inchangée.
 fr js-cat-skipped 1: %n entrée d'un calendrier partagé ou en lecture seule reste inchangée.
 fr js-cat-skipped 2: %n entrées de calendriers partagés ou en lecture seule restent inchangées.
@@ -586,6 +614,10 @@ fr js-color-more 0: + %n autre
 fr js-color-more 1: + %n autre
 fr js-color-more 2: + %n autres
 fr js-color-more 5: + %n autres
+fr js-cp-affects-more 0: Les règles ou vues d'une autre personne peuvent être concernées.
+fr js-cp-affects-more 1: Les règles ou vues d'une autre personne peuvent être concernées.
+fr js-cp-affects-more 2: Les règles ou vues de %n autres personnes peuvent être concernées.
+fr js-cp-affects-more 5: Les règles ou vues de %n autres personnes peuvent être concernées.
 fr js-imp-ct 0: %n contact
 fr js-imp-ct 1: %n contact
 fr js-imp-ct 2: %n contacts
@@ -630,6 +662,10 @@ fr js-rm-took 0: %n repris.
 fr js-rm-took 1: %n repris.
 fr js-rm-took 2: %n repris.
 fr js-rm-took 5: %n repris.
+fr js-rx-min 0: %n minute avant
+fr js-rx-min 1: %n minute avant
+fr js-rx-min 2: %n minutes avant
+fr js-rx-min 5: %n minutes avant
 fr js-set-imported 0: %n objet importé.
 fr js-set-imported 1: %n objet importé.
 fr js-set-imported 2: %n objets importés.
@@ -826,6 +862,10 @@ es js-cat-failed 0: %n entradas no se pudieron cambiar.
 es js-cat-failed 1: %n entrada no se pudo cambiar.
 es js-cat-failed 2: %n entradas no se pudieron cambiar.
 es js-cat-failed 5: %n entradas no se pudieron cambiar.
+es js-cat-rest 0: %n entradas conservan el nombre anterior.
+es js-cat-rest 1: %n entrada conserva el nombre anterior.
+es js-cat-rest 2: %n entradas conservan el nombre anterior.
+es js-cat-rest 5: %n entradas conservan el nombre anterior.
 es js-cat-skipped 0: %n entradas de calendarios ajenos o de solo lectura quedan sin cambios.
 es js-cat-skipped 1: %n entrada de un calendario ajeno o de solo lectura queda sin cambios.
 es js-cat-skipped 2: %n entradas de calendarios ajenos o de solo lectura quedan sin cambios.
@@ -842,6 +882,10 @@ es js-color-more 0: + %n más
 es js-color-more 1: + %n más
 es js-color-more 2: + %n más
 es js-color-more 5: + %n más
+es js-cp-affects-more 0: Pueden verse afectadas reglas o vistas de %n personas más.
+es js-cp-affects-more 1: Pueden verse afectadas reglas o vistas de una persona más.
+es js-cp-affects-more 2: Pueden verse afectadas reglas o vistas de %n personas más.
+es js-cp-affects-more 5: Pueden verse afectadas reglas o vistas de %n personas más.
 es js-imp-ct 0: %n contactos
 es js-imp-ct 1: %n contacto
 es js-imp-ct 2: %n contactos
@@ -886,6 +930,10 @@ es js-rm-took 0: %n copiados.
 es js-rm-took 1: %n copiado.
 es js-rm-took 2: %n copiados.
 es js-rm-took 5: %n copiados.
+es js-rx-min 0: %n minutos antes
+es js-rx-min 1: %n minuto antes
+es js-rx-min 2: %n minutos antes
+es js-rx-min 5: %n minutos antes
 es js-set-imported 0: %n objetos importados.
 es js-set-imported 1: %n objeto importado.
 es js-set-imported 2: %n objetos importados.

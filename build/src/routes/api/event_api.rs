@@ -79,7 +79,7 @@ async fn mention_events(state: &SharedState, user: &Principal, cals: &[crate::do
 pub(super) async fn mentions(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, Query(q): Query<ScopeQ>) -> AppResult<Json<Mentions>> {
     let abs = crate::domain::collections::addressbooks_for(&state, &user, false).await?;
     let contacts = contacts::contacts_for(&state, &abs).await?.into_iter().map(|c| MentionContact { name: c.full_name.clone(), email: c.primary_email(), key: format!("{}/{}/{}", c.principal, c.ab_id, c.object_id) }).filter(|c| !c.name.trim().is_empty()).collect();
-    let categories = events::category_counts(&state, &user, scope_of(&q), vc.tz).await?.into_iter().map(|(name, count)| MentionCategory { name, count }).collect();
+    let categories = crate::domain::categories::index(&state, &user, scope_of(&q)).await?.into_iter().map(|u| MentionCategory { name: u.name, count: u.count }).collect();
     let cals = events::visible_calendars(&state, &user, None).await?;
     let events = mention_events(&state, &user, &cals, &vc).await?.as_ref().clone();
     let tasks = tasks::tasks_for(&state, &cals, vc.tz).await?.into_iter().filter(|t| t.open()).map(|t| MentionEvent { summary: t.summary.clone(), key: t.key(), uid: t.uid.clone(), date: t.due.map(|d| d.date()) }).collect();

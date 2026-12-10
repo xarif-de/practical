@@ -3,8 +3,26 @@
 
 use super::*;
 
+/// One row of settings "Kategorien": the category, how many objects carry it, whether the user keeps a rule for it,
+/// where it is used (`categories::Section`; a category only kept or only ruled is the user's own), whether two
+/// spellings of it carry different rules, and the people whose different rule the user may take over.
 #[derive(serde::Serialize)]
-pub struct CategoryInfo { pub name: String, pub count: usize, pub rule: bool }
+pub struct CategoryInfo {
+    pub name: String,
+    pub count: usize,
+    pub rule: bool,
+    pub section: crate::domain::categories::Section,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conflict: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<Other>,
+}
+
+#[derive(serde::Serialize)]
+pub struct Other {
+    pub id: String,
+    pub label: String,
+}
 
 #[derive(serde::Deserialize, Default)]
 pub struct ScopeQ {
@@ -19,22 +37,102 @@ pub(super) fn scope_of(q: &ScopeQ) -> &str {
     }
 }
 
-/// Every category of the visible calendars with its count, plus rule-only and kept categories (`catrules::placeholders`,
-/// count 0).
-pub(super) async fn categories(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, Query(q): Query<ScopeQ>) -> AppResult<Json<Vec<CategoryInfo>>> {
-    let rules = crate::domain::catrules::all(&state.db, &user.id, scope_of(&q)).await?;
-    let mut out: Vec<CategoryInfo> = events::category_counts(&state, &user, scope_of(&q), vc.tz).await?.into_iter().map(|(name, count)| CategoryInfo { rule: rules.contains_key(&name), name, count }).collect();
-    for name in rules.keys() {
-        if !out.iter().any(|c| &c.name == name) {
-            out.push(CategoryInfo { name: name.clone(), count: 0, rule: true });
-        }
-    }
-    for name in crate::domain::catrules::placeholders(&state.db, &user.id, scope_of(&q)).await? {
-        if !out.iter().any(|c| c.name == name) {
-            out.push(CategoryInfo { name, count: 0, rule: false });
+/// Every category of the visible calendars with its count, plus rule-only and kept categories (`catrules::placeholder`,
+/// count 0); one per name in any case (`categories::key`). `PageView`: a page context, so the call extends the session
+/// as before (it/sessions.rs).
+pub(super) async fn categories(State(state): State<SharedState>, user: Principal, PageView(..): PageView, Query(q): Query<ScopeQ>) -> AppResult<Json<Vec<CategoryInfo>>> {
+    use crate::domain::categories::{self, Section, key};
+    let scope = scope_of(&q);
+    let stored = crate::domain::catrules::stored(&state.db, &user.id, scope).await?;
+    let used = categories::index(&state, &user, scope).await?;
+    let seen: std::collections::HashSet<String> = used.iter().map(|u| key(&u.name)).collect();
+    let mut offers = categories::offers(&state, &user, scope, &seen, &stored).await?;
+    let ruled = |n: &str| crate::domain::catrules::find(&stored, n).is_some_and(|(_, r)| !r.is_empty());
+    let mut out: Vec<CategoryInfo> = used
+        .into_iter()
+        .map(|u| CategoryInfo { rule: ruled(&u.name), conflict: crate::domain::catrules::conflict(&stored, &u.name), others: offers.remove(&key(&u.name)).unwrap_or_default().into_iter().map(|o| Other { id: o.id, label: o.label }).collect(), name: u.name, count: u.count, section: u.section })
+        .collect();
+    // rule-only and kept categories: one row per name in any case, the spelling with a rule first
+    let mut rest: Vec<(&String, &crate::domain::catrules::Rule)> = stored.iter().collect();
+    rest.sort_by_key(|(_, r)| r.is_empty());
+    for (name, _) in rest {
+        if !out.iter().any(|c| key(&c.name) == key(name)) {
+            out.push(CategoryInfo { rule: ruled(name), conflict: crate::domain::catrules::conflict(&stored, name), others: vec![], name: name.clone(), count: 0, section: Section::Own });
         }
     }
     Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+pub(super) struct NameQ {
+    #[serde(default)]
+    scope: Option<String>,
+    name: String,
+}
+
+/// The calendars carrying a category (`categories::carriers`): the choice of the rename, delete and recolour dialogs.
+pub(super) async fn category_where(State(state): State<SharedState>, user: Principal, Query(q): Query<NameQ>) -> AppResult<Json<Vec<crate::domain::categories::Carrier>>> {
+    let sq = ScopeQ { scope: q.scope };
+    let scope = scope_of(&sq);
+    Ok(Json(crate::domain::categories::carriers(&state, &user, scope, &q.name).await?))
+}
+
+/// The rules other people keep for a category that differ from the user's (`categories::offers`; only for a category
+/// the user sees, only from people who share their rules).
+pub(super) async fn category_offers(State(state): State<SharedState>, user: Principal, Query(q): Query<NameQ>) -> AppResult<Json<Vec<crate::domain::categories::Offered>>> {
+    use crate::domain::categories::{self, key};
+    let sq = ScopeQ { scope: q.scope };
+    let scope = scope_of(&sq);
+    let seen: std::collections::HashSet<String> = categories::index(&state, &user, scope).await?.iter().map(|u| key(&u.name)).collect();
+    let stored = crate::domain::catrules::stored(&state.db, &user.id, scope).await?;
+    Ok(Json(categories::offers(&state, &user, scope, &seen, &stored).await?.remove(&key(&q.name)).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+pub(super) struct Adopt {
+    scope: String,
+    name: String,
+    /// whose rule
+    from: String,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct Adopted {
+    /// the user's rule before, to put back (none: there was none)
+    before: Option<crate::domain::catrules::Rule>,
+    rule: crate::domain::catrules::Rule,
+}
+
+/// Takes over another person's rule for a category (one `category_offers` names). Their calendar choice stays the
+/// user's own (`catrules::without_calendar`): the user's former choice is kept.
+pub(super) async fn category_adopt(State(state): State<SharedState>, user: Principal, _: csrf::TokenOrBasic, Json(a): Json<Adopt>) -> AppResult<Json<Adopted>> {
+    use crate::domain::{categories, catrules};
+    let scope = if a.scope == "task" { "task" } else { "event" };
+    let seen: std::collections::HashSet<String> = categories::index(&state, &user, scope).await?.iter().map(|u| categories::key(&u.name)).collect();
+    let stored = catrules::stored(&state.db, &user.id, scope).await?;
+    let offer = categories::offers(&state, &user, scope, &seen, &stored).await?.remove(&categories::key(&a.name)).unwrap_or_default().into_iter().find(|o| o.id == a.from).ok_or(AppError::NotFound)?;
+    let before = catrules::find(&stored, &a.name).map(|(_, r)| r.clone()).filter(|r| !r.is_empty());
+    let mut rule = offer.rule;
+    rule.when.calendar = before.as_ref().and_then(|r| r.when.calendar.clone());
+    let name = catrules::find(&stored, &a.name).map(|(n, _)| n.clone()).unwrap_or_else(|| a.name.trim().to_string());
+    catrules::put(&state.db, &user.id, scope, &name, &rule).await?;
+    Ok(Json(Adopted { before, rule }))
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub(super) struct Sharing {
+    share: bool,
+}
+
+/// Whether the user's category rules are offered to the people who share calendars or a group with them (on unless
+/// switched off).
+pub(super) async fn rule_sharing_get(State(state): State<SharedState>, user: Principal) -> AppResult<Json<Sharing>> {
+    Ok(Json(Sharing { share: crate::domain::catrules::shares(&state.db, &user.id).await? }))
+}
+
+pub(super) async fn rule_sharing_put(State(state): State<SharedState>, user: Principal, _: csrf::TokenOrBasic, Json(s): Json<Sharing>) -> AppResult<Json<Sharing>> {
+    crate::domain::catrules::set_shares(&state.db, &user.id, s.share).await?;
+    Ok(Json(s))
 }
 
 /// Event titles with their counts: [[title, n], …], most used first.
@@ -61,6 +159,9 @@ pub(super) struct CategoryRecolor {
     /// false: only count
     #[serde(default)]
     apply: bool,
+    /// the calendars to recolour in ("principal/calendar id"); none: the user's own and their groups'
+    #[serde(default)]
+    cals: Option<Vec<String>>,
 }
 
 #[derive(serde::Serialize)]
@@ -73,7 +174,8 @@ pub(super) struct Count {
 pub(super) async fn color_category(State(state): State<SharedState>, user: Principal, _: csrf::TokenOrBasic, Json(c): Json<CategoryRecolor>) -> AppResult<Json<Count>> {
     use crate::domain::colors;
     let scope = if c.scope == "task" { "task" } else { "event" };
-    let keys = colors::category_objects(&state, &user, scope, &c.name, &c.from).await?;
+    let only = c.cals.as_ref().map(|v| v.iter().cloned().collect::<std::collections::HashSet<String>>());
+    let keys = colors::category_objects(&state, &user, scope, &c.name, &c.from, only.as_ref()).await?;
     if c.apply {
         let to = c.to.trim().to_lowercase();
         // all of them are one change in the history
@@ -153,8 +255,8 @@ pub(super) async fn category_rule_put(State(state): State<SharedState>, user: Pr
 /// `/api/categories/edit`).
 pub(super) async fn category_rule_delete(State(state): State<SharedState>, user: Principal, Path(name): Path<String>, Query(q): Query<ScopeQ>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
     crate::domain::catrules::delete(&state.db, &user.id, scope_of(&q), &name).await?;
-    let (keys, skipped) = crate::domain::categories::objects(&state, &user, scope_of(&q), &name).await?;
-    if keys.is_empty() && skipped == 0 && crate::domain::categories::valid_name(&name) {
+    let (keys, _, rest) = crate::domain::categories::objects(&state, &user, scope_of(&q), &name, None).await?;
+    if keys.is_empty() && rest == 0 && crate::domain::categories::valid_name(&name) {
         crate::domain::catrules::placeholder(&state.db, &user.id, scope_of(&q), &name).await?;
     }
     Ok(Json(Created { id: name }))
@@ -170,20 +272,26 @@ pub(super) struct CategoryEdit {
     /// false: only count
     #[serde(default)]
     apply: bool,
+    /// the calendars to change ("principal/calendar id", `categories::carriers`); none: the user's own and their groups'
+    #[serde(default)]
+    cals: Option<Vec<String>>,
 }
 
 #[derive(serde::Serialize)]
 pub(super) struct EditCount {
     /// the events/tasks that change (with `apply`: that changed)
     count: usize,
-    /// those carrying the category in calendars that are left alone (subscriptions, read-only, shares)
+    /// those carrying the category in chosen calendars that are never written (read-only)
     skipped: usize,
     failed: usize,
+    /// those keeping the old name: in calendars not chosen, read-only ones included (0: the edit is whole)
+    rest: usize,
 }
 
-/// Renames (`to`) or deletes a category across the user's events or tasks (`domain::categories`); without `apply`
-/// only counts. All objects are one change in the history, so it can be undone; its label (assets/history.js
-/// `bulkTitle`) is `cat-rename:<name>\n<new name>` or `cat-delete:<name>` (a category name holds no line break).
+/// Renames (`to`) or deletes a category in a choice of calendars (`domain::categories`); without `apply` only counts.
+/// All objects are one change in the history, with the rules and views it changed (`history::record_settings`), so it
+/// can be undone; its label (assets/history.js `bulkTitle`) is `cat-rename:<name>\n<new name>` or `cat-delete:<name>`
+/// (a category name holds no line break).
 pub(super) async fn category_edit(State(state): State<SharedState>, user: Principal, _: csrf::TokenOrBasic, Json(c): Json<CategoryEdit>) -> AppResult<Json<EditCount>> {
     use crate::domain::categories::{self, Edit};
     let scope = if c.scope == "task" { "task" } else { "event" };
@@ -191,13 +299,15 @@ pub(super) async fn category_edit(State(state): State<SharedState>, user: Princi
         Some(to) => Edit::Rename(categories::checked_name(to)?),
         None => Edit::Delete,
     };
-    let (keys, skipped) = categories::objects(&state, &user, scope, &c.name).await?;
+    let only = c.cals.as_ref().map(|v| v.iter().cloned().collect::<std::collections::HashSet<String>>());
+    let (keys, skipped, rest) = categories::objects(&state, &user, scope, &c.name, only.as_ref()).await?;
     let mut failed = 0;
     if c.apply {
         let label = match &edit {
             Edit::Rename(to) => format!("cat-rename:{}\n{to}", c.name.trim()),
             Edit::Delete => format!("cat-delete:{}", c.name.trim()),
         };
+        let before = categories::settings(&state, &user, scope).await?;
         let mut g = history::begin(&state, Actor { label: Some(label), ..Actor::ui(&user) }).await;
         for k in &keys {
             let [p, cal, id] = k.splitn(3, '/').collect::<Vec<_>>()[..] else { continue };
@@ -207,10 +317,14 @@ pub(super) async fn category_edit(State(state): State<SharedState>, user: Princi
                 failed += 1;
             }
         }
-        g.commit().await;
-        categories::edit_rules(&state, &user, scope, &c.name, &edit).await?;
+        let change = g.commit().await;
+        categories::edit_rules(&state, &user, scope, &c.name, &edit, rest + failed == 0).await?;
+        let after = categories::settings(&state, &user, scope).await?;
+        if let Some(id) = change.filter(|_| before != after) {
+            history::record_settings(&state, id, &user.id, scope, &before, &after).await?;
+        }
     }
-    Ok(Json(EditCount { count: keys.len() - failed, skipped, failed }))
+    Ok(Json(EditCount { count: keys.len() - failed, skipped, failed, rest: rest + failed }))
 }
 
 #[derive(Deserialize)]
@@ -224,7 +338,7 @@ pub(super) struct CategoryNew {
 pub(super) async fn category_new(State(state): State<SharedState>, user: Principal, _: csrf::TokenOrBasic, Json(c): Json<CategoryNew>) -> AppResult<Json<Created>> {
     let scope = if c.scope == "task" { "task" } else { "event" };
     let name = crate::domain::categories::checked_name(&c.name)?;
-    if !crate::domain::catrules::stored(&state.db, &user.id, scope).await?.contains_key(name) {
+    if crate::domain::catrules::find(&crate::domain::catrules::stored(&state.db, &user.id, scope).await?, name).is_none() {
         crate::domain::catrules::placeholder(&state.db, &user.id, scope, name).await?;
     }
     Ok(Json(Created { id: name.to_string() }))

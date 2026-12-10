@@ -259,42 +259,8 @@ pub(crate) fn related_lines(list: &[Related]) -> Vec<String> {
     }).collect()
 }
 
-/// CATEGORIES across every visible calendar (events and tasks), most used first. Values a
-/// client stamps on every object ("Come From :com.appgenix.bizcal") are not categories and are hidden.
-/// `scope` picks the component the counts come from: "task" counts VTODOs, anything else VEVENTs.
-/// A category rule belongs to one of the two, so its category list must too. Tasks come from the
-/// task cache (`tasks::tasks_for`, hence `tz`); events from the object summaries (`ObjMetaCache`).
-pub async fn category_counts(state: &AppState, user: &Principal, scope: &str, tz: chrono_tz::Tz) -> AppResult<Vec<(String, usize)>> {
-    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut count = |cats: &[String]| {
-        for c in cats.iter().map(|c| c.trim()).filter(|c| !c.is_empty() && !c.starts_with("Come From :")) {
-            match counts.get_mut(c) {
-                Some(n) => *n += 1,
-                None => {
-                    counts.insert(c.to_string(), 1);
-                }
-            }
-        }
-    };
-    let cals = visible_calendars(state, user, None).await?;
-    if scope == "task" {
-        for t in crate::domain::tasks::tasks_for(state, &cals, tz).await? {
-            count(&t.categories);
-        }
-    } else {
-        for cal in &cals {
-            for o in object_meta(state, cal).await?.objs.iter().filter(|o| o.event) {
-                count(&o.categories);
-            }
-        }
-    }
-    let mut out: Vec<(String, usize)> = counts.into_iter().collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
-    Ok(out)
-}
-
 /// Every event title with its number of events, most used first (the vacation rule's title test in
-/// the settings runs over it). Same objects as `category_counts`.
+/// the settings runs over it). Same objects as `categories::index`.
 pub async fn title_counts(state: &AppState, user: &Principal) -> AppResult<Vec<(String, usize)>> {
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for cal in visible_calendars(state, user, None).await? {
@@ -315,7 +281,7 @@ pub async fn title_counts(state: &AppState, user: &Principal) -> AppResult<Vec<(
     Ok(out)
 }
 
-/// What the whole-calendar scans (`category_counts`, `title_counts`, `colors::sources`) read of one
+/// What the whole-calendar scans (`categories::index`, `title_counts`, `colors::sources`) read of one
 /// event or task, so they do not parse every object on every call.
 #[derive(Debug, Clone)]
 pub struct ObjMeta {

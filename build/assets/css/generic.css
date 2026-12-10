@@ -6,7 +6,7 @@
 .toast.error { background: var(--today); color: #fff; }
 .toast.gone { opacity: 0; pointer-events: none; }
 .toast.net { top: 8px; bottom: auto; padding: 8px 16px; font-size: 13px; } /* the offline notice (practical.online): at the top, so a toast below never covers it */
-.toast-x { border: 0; background: none; color: inherit; font-size: 18px; line-height: 1; padding: 2px 6px; cursor: pointer; opacity: .7; }
+.toast-x { border: 0; background: none; color: inherit; font-size: 18px; line-height: 1; padding: 2px 6px; cursor: pointer; opacity: .7; } .toast-act { border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; padding: 2px 4px; cursor: pointer; }
 @media (min-width: 900px) { .toast { bottom: 24px; } }
 .muted { color: var(--fg-3); } .small { font-size: 13px; }
 .grow { flex: 1; }

@@ -17,7 +17,7 @@
   const snapDetail = () => ({ ...(TASK ? taskBody() : { ...eventBody(), rrule_until: RR.end.kind === 'until' ? RR.end.until : null, has_overrides: !!(current && current.has_overrides), related: LK.related, occurrence: occOne, following: occFrom }), object_id: f.key.value.split('/')[2] || '', uid: (current || {}).uid || '', ...ntSnap() });
   function openRuleEditor(name, stack) {
     if (stack && !ruleMode) ruleReturn = { detail: snapDetail(), orig: current, baseline, isNew: form.classList.contains('new'), summaryPh: f.summary.placeholder, date: openDate };
-    const r = RULES[name] || {}, today = state.date || new Date().toISOString().slice(0, 10), cal = ((f.calendar.options[0] || {}).value || '/').split('/');
+    const r = ruleFor(name) || {}, today = state.date || new Date().toISOString().slice(0, 10), cal = ((f.calendar.options[0] || {}).value || '/').split('/');
     const st = k => ((r[FLD[k][0]] || {})[k]) || null, where = r.where || { mode: 'off' }, repeat = r.repeat || { mode: 'off' }, ralarms = (r.alarm || {}).alarms || [], rlinks = (r.links || {}).links || [];
     const calv = st('calendar') && [...f.calendar.options].some(o => o.value === st('calendar').value) ? st('calendar').value.split('/') : cal;
     ruleMode = name; form.classList.add('rulemode'); ed.classList.add('rulemode');
@@ -35,8 +35,8 @@
     ralarms.forEach((a, i) => { if (ALARMS[i]) ALARMS[i]._mode = a.mode; }); rlinks.forEach((l, i) => { if (LK.links[i]) LK.links[i]._mode = l.mode; });
     const has = { when: true, where: RM.location !== 'off', alarm: ALARMS.length > 0, repeat: RM.rrule !== 'off', status: STATUS_KEYS.some(k => CARD_OF(k) === 'status' && RM[k] !== 'off'), links: LK.links.length > 0 };
     RULE_CARDS.forEach(n => { const c = $(`.card[data-card="${n}"]`, form); if (!c) return; if (has[n]) c.dataset.added = '1'; else delete c.dataset.added; });
-    mode('edit'); rulesApply('open'); f.summary.placeholder = D.tTitle; f.summary.required = false; $('#ed-sub').textContent = D.tRuleTitle.replace('{name}', name); $x('#ed-hint').textContent = ''; /* the title field holds the title template; the rule name goes to the subtitle; no series hint */
-    ed.hidden = false; baseline = sig(); updateButtons(); $('#ed-delete').disabled = !RULES[name];
+    mode('edit'); rulesApply('open'); f.summary.placeholder = D.tTitle; f.summary.required = false; $('#ed-sub').textContent = D.tRuleTitle.replace('{name}', name); $x('#ed-hint').textContent = tr('js-ct-lock-own'); /* the title field holds the title template; the rule name goes to the subtitle; the hint: where a lock holds (categories.js `personal`) */
+    ed.hidden = false; baseline = sig(); updateButtons(); $('#ed-delete').disabled = !ruleFor(name);
   }
   function ruleOf() {
     const setting = (k, v) => (RM[k] || 'off') !== 'off' && v !== '' && v != null ? { mode: RM[k], value: v } : null;
@@ -49,5 +49,5 @@
     if (ruleBack) { const to = ruleBack; ruleBack = null; practical.leaving = true; location.href = to; return true; }
     return false; }
   const rulesChanged = name => { const h = HOST(); if (h.rulesChanged) h.rulesChanged(name); }; // the page lists the rules (settings)
-  async function ruleSave() { const rule = ruleOf(), name = ruleMode; const r = await practical.send('/api/category-rules/' + encodeURIComponent(name) + '?scope=' + ED_SCOPE, 'PUT', rule); if (!r.ok) return r; RULES[name] = r.data; ctInvalidate(); rulesChanged(name); if (!ruleLeave()) close(); return r; }
-  async function ruleDelete() { const name = ruleMode; const r = await practical.req('/api/category-rules/' + encodeURIComponent(name) + '?scope=' + ED_SCOPE, { method: 'DELETE' }); if (r.ok) { delete RULES[name]; ctInvalidate(); rulesChanged(name); if (!ruleLeave()) close(); } return r; }
+  async function ruleSave() { const rule = ruleOf(), name = ruleMode; const r = await practical.send('/api/category-rules/' + encodeURIComponent(name) + '?scope=' + ED_SCOPE, 'PUT', rule); if (!r.ok) return r; Object.keys(RULES).filter(k => k !== name && k.toLowerCase() === name.toLowerCase()).forEach(k => delete RULES[k]); /* the server keeps one spelling (catrules::put) */ RULES[name] = r.data; ctInvalidate(); rulesChanged(name); if (!ruleLeave()) close(); return r; }
+  async function ruleDelete() { const name = ruleMode; const r = await practical.req('/api/category-rules/' + encodeURIComponent(name) + '?scope=' + ED_SCOPE, { method: 'DELETE' }); if (r.ok) { Object.keys(RULES).filter(k => k.toLowerCase() === name.toLowerCase()).forEach(k => delete RULES[k]); ctInvalidate(); rulesChanged(name); if (!ruleLeave()) close(); } return r; }

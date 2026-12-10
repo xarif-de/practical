@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test, expect, settle, loginAs, api } from '../lib/test.mjs';
 import { BASE, WORK } from '../lib/env.mjs';
 import { savePrefs, settingsForm, nextSave, basic } from './_set.mjs';
-import { addCard, answer, createApi } from './_editor.mjs';
+import { addCard, answer, createApi, CAL, detail } from './_editor.mjs';
 
 const go = async (page, h) => { await page.evaluate(x => { location.hash = x; }, h); };
 // a real reload: goto() to the same path with another hash only scrolls (same-document navigation)
@@ -313,6 +313,40 @@ const ruleEd = page => page.locator('#ed.rulemode:not([hidden])');
 const catRow = (page, n) => page.locator(`#cat-list [data-name="${n}"] [data-act="rule"]`);
 const unrule = (page, n, scope) => api(page, 'DELETE', `/api/category-rules/${encodeURIComponent(n)}?scope=${scope}`).catch(() => {});
 
+// rename and delete ask in which calendars (askCals over GET /api/categories/where, js/shell/settings-pages.js): own ones ticked,
+// a calendar left out keeps the old name; the group calendar's category sits in its own block
+test('categories page: a rename in one of two calendars keeps the old name in the other; sections by calendar', async ({ page }) => {
+  await reloadAt(page, '');
+  const keys = [];
+  try {
+    keys.push(await createApi(page, { summary: 'F4 Teil A', start: '2026-11-26T09:00:00', end: '2026-11-26T10:00:00', categories: ['F4 Teil'], cal: CAL.work }));
+    keys.push(await createApi(page, { summary: 'F4 Teil B', start: '2026-11-26T11:00:00', end: '2026-11-26T12:00:00', categories: ['f4 teil'], cal: CAL.privat }));
+    await reloadAt(page, '#categories');
+    const cats = await api(page, 'GET', '/api/categories?scope=event');
+    for (const sec of new Set(cats.map(c => c.section))) await expect(page.locator('#cat-list .label', { hasText: { own: 'Eigene', group: 'Gruppenkalender', write: 'Geteilt (Schreibberechtigung)', read: 'Nur lesbar' }[sec] })).toHaveCount(1);
+    const name = cats.find(c => c.name.toLowerCase() === 'f4 teil').name; // one category, both spellings
+    await page.locator(`#cat-list [data-name="${name}"] [data-act="rename"]`).click();
+    const dlg = page.locator('.ask .cp');
+    await expect(dlg.locator('.cp-row input:checked')).toHaveCount(2);
+    await dlg.locator('input[type=text]').fill('F4 Neu');
+    await dlg.locator(`.cp-row input[value="${CAL.privat}"]`).uncheck();
+    await dlg.locator('[data-a="1"]').click();
+    await expect(page.locator('.toast')).toContainText('alten Namen');
+    expect((await detail(page, keys[0])).categories).toEqual(['F4 Neu']);
+    expect((await detail(page, keys[1])).categories).toEqual(['f4 teil']);
+    await expect(page.locator('#cat-list [data-name="F4 Neu"]')).toHaveCount(1);
+    // delete the rest: the one calendar left, ticked; nothing chosen = no "yes"
+    await page.locator(`#cat-list [data-name="f4 teil"] [data-act="delete"]`).click();
+    await expect(dlg.locator('.cp-row')).toHaveCount(1);
+    await dlg.locator('.cp-row input').uncheck();
+    await expect(dlg.locator('[data-a="1"]')).toBeDisabled();
+    await dlg.locator('.cp-row input').check();
+    await dlg.locator('[data-a="1"]').click();
+    await expect(page.locator('#cat-list [data-name="f4 teil"]')).toHaveCount(0);
+    expect((await detail(page, keys[1])).categories).toEqual([]);
+  } finally { for (const k of keys) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
+});
+
 test('categories page: an event category\'s rule opens over the page, saves and deletes, the list follows', async ({ page }) => {
   await reloadAt(page, '#categories');
   const w = watch(page), row = catRow(page, 'Kunde');
@@ -485,16 +519,16 @@ test('categories page: a category\'s hits in the search dialog, renamed onto ano
     await expect(row('F4Alt').locator('[data-act="search"]')).toBeFocused();
     // rename onto an existing one: asked, merged
     await row('F4Alt').locator('[data-act="rename"]').click();
-    await page.locator('.ask input').fill('F4Ziel');
+    await page.locator('.ask input[type=text]').fill('F4Ziel'); // the calendar choice below it: the one calendar, ticked
     await page.keyboard.press('Enter');
     await answer(page, true);
     await expect(row('F4Alt')).toHaveCount(0);
     await expect(row('F4Ziel').locator('[data-act="search"]')).toHaveText('3');
     await expect(row('F4Ziel').locator('[data-act="rename"]')).toBeFocused();
     expect(await cats(keys[1])).toEqual(['F4Ziel']);
-    // delete: asked with the count, gone from every event
+    // delete: asked with the count per calendar, gone from every event
     await row('F4Ziel').locator('[data-act="delete"]').click();
-    await expect(page.locator('.ask p')).toContainText('3');
+    await expect(page.locator('.ask .cp-n')).toHaveText('3');
     await answer(page, true);
     await expect(row('F4Ziel')).toHaveCount(0);
     for (const k of keys) expect(await cats(k)).toEqual([]);

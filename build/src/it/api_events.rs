@@ -196,8 +196,8 @@ async fn window_density_and_errors() {
 async fn categories_titles_rules_presets() {
     let s = seed().await;
     let mut c = s.app.login("alice").await;
-    assert_eq!(c.get_json("/api/categories?scope=event").await.ok().json(), json!([{ "name": "Arbeit", "count": 2, "rule": false }, { "name": "Meeting", "count": 1, "rule": false }, { "name": "Urlaub", "count": 1, "rule": false }]));
-    assert_eq!(c.get_json("/api/categories?scope=task").await.ok().json(), json!([{ "name": "Haushalt", "count": 1, "rule": false }]));
+    assert_eq!(c.get_json("/api/categories?scope=event").await.ok().json(), json!([{ "name": "Arbeit", "count": 2, "rule": false, "section": "own" }, { "name": "Meeting", "count": 1, "rule": false, "section": "own" }, { "name": "Urlaub", "count": 1, "rule": false, "section": "own" }]));
+    assert_eq!(c.get_json("/api/categories?scope=task").await.ok().json(), json!([{ "name": "Haushalt", "count": 1, "rule": false, "section": "own" }]));
     assert_eq!(c.get_json("/api/categories").await.json(), c.get_json("/api/categories?scope=bogus").await.json(), "anything but task is the event scope");
     let titles = c.get_json("/api/titles").await.ok().json();
     assert_eq!(titles[0], json!(["Abendessen", 1]));
@@ -211,7 +211,7 @@ async fn categories_titles_rules_presets() {
     assert!(rules.get("Sport").is_some(), "{rules}");
     assert_eq!(c.get_json("/api/category-rules?scope=task").await.json(), json!({}), "rules are per scope");
     let cats = c.get_json("/api/categories?scope=event").await.json();
-    assert_eq!(cats.as_array().unwrap().last().unwrap(), &json!({ "name": "Sport", "count": 0, "rule": true }));
+    assert_eq!(cats.as_array().unwrap().last().unwrap(), &json!({ "name": "Sport", "count": 0, "rule": true, "section": "own" }));
     assert_eq!(c.delete("/api/category-rules/Sport?scope=event").await.ok().json(), json!({ "id": "Sport" }));
     assert_eq!(c.get_json("/api/category-rules?scope=event").await.json(), json!({}));
 
@@ -349,7 +349,7 @@ async fn category_search_rename_delete() {
     c.json(Method::PUT, "/api/category-rules/Arbeit?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#8d6e63" } } })).await.ok();
     let edit = |to: serde_json::Value, apply: bool| json!({ "scope": "event", "name": "Arbeit", "to": to, "apply": apply });
     assert_eq!(c.json(Method::POST, "/api/categories/edit", edit(json!("Bad,Name"), false)).await.status, StatusCode::BAD_REQUEST);
-    assert_eq!(c.json(Method::POST, "/api/categories/edit", edit(json!("Büro"), false)).await.ok().json(), json!({ "count": 3, "skipped": 0, "failed": 0 }));
+    assert_eq!(c.json(Method::POST, "/api/categories/edit", edit(json!("Büro"), false)).await.ok().json(), json!({ "count": 3, "skipped": 0, "failed": 0, "rest": 0 }));
     assert_eq!(c.get_json(&format!("/api/events/alice/{}/review", s.arbeit)).await.json()["categories"], json!(["Arbeit", "Meeting"]), "counting changes nothing");
     assert_eq!(c.json(Method::POST, "/api/categories/edit", edit(json!(" Büro "), true)).await.ok().json()["count"], 3);
     assert_eq!(c.get_json(&format!("/api/events/alice/{}/review", s.arbeit)).await.json()["categories"], json!(["Büro", "Meeting"]));
@@ -369,13 +369,13 @@ async fn category_search_rename_delete() {
     // a new category: kept without a rule, listed with 0; a rule saved and deleted again keeps it; deleting removes it
     let find = |cats: &serde_json::Value| cats.as_array().unwrap().iter().find(|x| x["name"] == "Neu").cloned();
     assert_eq!(c.json(Method::POST, "/api/categories/new", json!({ "scope": "event", "name": "Neu" })).await.ok().json()["id"], "Neu");
-    assert_eq!(find(&c.get_json("/api/categories?scope=event").await.ok().json()), Some(json!({ "name": "Neu", "count": 0, "rule": false })));
+    assert_eq!(find(&c.get_json("/api/categories?scope=event").await.ok().json()), Some(json!({ "name": "Neu", "count": 0, "rule": false, "section": "own" })));
     assert!(c.get_json("/api/category-rules?scope=event").await.ok().json().get("Neu").is_none(), "no rule to apply");
     c.json(Method::PUT, "/api/category-rules/Neu?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#8d6e63" } } })).await.ok();
     c.json(Method::POST, "/api/categories/new", json!({ "scope": "event", "name": "Neu" })).await.ok();
     assert!(c.get_json("/api/category-rules?scope=event").await.ok().json().get("Neu").is_some(), "+ on a name with a rule keeps it");
     c.json(Method::DELETE, "/api/category-rules/Neu?scope=event", json!({})).await.ok();
-    assert_eq!(find(&c.get_json("/api/categories?scope=event").await.ok().json()), Some(json!({ "name": "Neu", "count": 0, "rule": false })));
+    assert_eq!(find(&c.get_json("/api/categories?scope=event").await.ok().json()), Some(json!({ "name": "Neu", "count": 0, "rule": false, "section": "own" })));
     c.json(Method::POST, "/api/categories/edit", json!({ "scope": "event", "name": "Neu", "apply": true })).await.ok();
     assert_eq!(find(&c.get_json("/api/categories?scope=event").await.ok().json()), None);
     assert_eq!(c.json(Method::POST, "/api/categories/new", json!({ "scope": "event", "name": "a,b" })).await.status, StatusCode::BAD_REQUEST);

@@ -273,7 +273,32 @@ rules for tasks. If an event has several categories with rules, the category tha
 You find the rules under **Settings → Categories**.
 
 > [!note]
-> A lock only holds inside PractiCal. Other calendar apps can still change the field.
+> A lock only holds inside PractiCal, and only in your own calendars. In a group calendar or a calendar someone
+> shares with you, other people edit the same events, so there a lock only pre-fills new events, like a template.
+> Other calendar apps can still change any field.
+
+#### Categories across shared calendars
+
+A category is its name. "Holiday" and "holiday" are the same category, wherever it comes from.
+**Settings → Categories** lists every category in the calendars you see, in up to four blocks:
+
+| Block | A category is listed here when it is used in … |
+|---|---|
+| Own | one of your own calendars (or you created it, or keep a rule for it) |
+| Group calendars | a calendar of one of your groups, but none of your own |
+| Shared (write access) | a calendar shared with you for writing, but none of the above |
+| Read-only | only calendars you cannot change: read shares, subscriptions, uploaded calendars |
+
+When you rename or delete a category, PractiCal asks in which calendars. Your own and your groups' calendars are
+ticked, calendars shared with you for writing are not, and read-only calendars cannot be chosen. A category renamed
+in only some calendars keeps its old name in the others, so you then have two categories. The dialog also names the
+people whose rules or views use the category in a group or shared calendar. You can undo a rename or delete in the
+history, together with the rule and view changes it made.
+
+Your category rules are your own. By default, people who share calendars or a group with you can see your rule for a
+category they see too. When their rule differs from yours, the category shows their name: click it to compare the two
+rules and adopt theirs. To keep your rules to yourself, switch off **Share my category rules** under Settings →
+Categories.
 
 **Title templates** need no setup. When you type the title of an earlier event, PractiCal offers that event as a
 template.
@@ -372,7 +397,8 @@ The optimiser has six levels. Each level does more than the one before it.
 | New palette | Like Thorough, and gives every group a new colour from professional palettes. |
 
 Before anything changes, the optimiser lists every change with its reason. You can drag an element to another
-action, or leave it out. Calendars, holidays and colours that someone picked on purpose stay as they are.
+action, or leave it out. Calendars, holidays and colours that someone picked on purpose stay as they are. Entries in
+group calendars and in calendars shared with you stay as they are too: other people see them.
 
 ## Change history
 

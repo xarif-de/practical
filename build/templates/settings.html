@@ -324,9 +324,13 @@
   <h1>{{ ctx.t("tab-categories") }}</h1>
   {# rules are kept apart per component: the same category name may mean different things on an event and on a task #}
   <div class="scope"><span class="seg" role="group" id="cat-scope"><button type="button" data-scope="event" aria-pressed="true">{{ ctx.t("cat-scope-events") }}</button><button type="button" data-scope="task" aria-pressed="false">{{ ctx.t("cat-scope-tasks") }}</button></span></div>
-  <div class="group" id="cat-list"></div>
+  {# one block per section (own, group, write share, read-only: domain::categories::Section), each only when it has a category #}
+  <div id="cat-list"></div>
   <div class="cat-add"><button class="btn icon-btn" type="button" id="cat-add" title="{{ ctx.t("cat-add") }}" aria-label="{{ ctx.t("cat-add") }}">{{ m::ico("plus") }}</button></div>
   <p class="foot">{{ ctx.t("cat-hint") }}</p>
+  <div class="label">{{ ctx.t("cat-share-label") }}</div>
+  <div class="group"><label class="cell noic"><span>{{ ctx.t("cat-share") }}</span><span class="val"><span class="toggle"><input type="checkbox" id="cat-share" checked aria-label="{{ ctx.t("cat-share") }}"><i></i></span></span></label></div>
+  <p class="foot">{{ ctx.t("cat-share-hint") }}</p>
 </section>
 
 <section class="page" id="groups">

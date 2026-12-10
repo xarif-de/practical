@@ -35,6 +35,8 @@
 #cat-list .cat-acts { gap: 2px; } #cat-list .cat-n { display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; min-width: 52px; justify-content: flex-end; background: none; border: 0; color: var(--fg-2); font-variant-numeric: tabular-nums; } #cat-list .cat-n:hover:not(:disabled) { color: var(--accent); } #cat-list .cat-n:disabled { opacity: .45; }
 #categories .cat-add { display: flex; justify-content: flex-end; margin: 8px 6px 0; } #categories .cat-add .btn { width: 36px; height: 36px; border-radius: 50%; padding: 0; display: inline-grid; place-items: center; } #categories .cat-add .ico { width: 18px; height: 18px; }
 #cat-list .btn.icon-btn.on { color: var(--accent); } #cat-list [data-act="delete"]:hover { color: var(--today); }
+/* a category's notes under its name: two spellings with different rules, other people's different rules (adopt) */
+#cat-list .cat-name { display: grid; min-width: 0; } #cat-list .cat-sub { font-size: 12px; color: var(--fg-2); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; } #cat-list .cat-sub .warn { color: var(--today); } #cat-list .cat-adopt { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
 .set .cell .val form.inline { display: inline; }
 .set .cell .val .link { font-size: 14px; padding: 2px 4px; cursor: pointer; list-style: none; } .set .cell .val summary.link::-webkit-details-marker { display: none; }
 .set .cell .val .danger-zone { display: inline; }
@@ -73,6 +75,8 @@
 .vw .vw-ed { border-left: 3px solid var(--accent); } /* no tint: --fg-2 and the danger red keep their contrast on the group's own colour */
 .vw .vw-ed input[type=text] { max-width: 260px; }
 .vw .vw-cals .cell { padding-left: 28px; } .vw .vw-cats { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 14px 10px 28px; } .vw .vw-cats .chip { font: inherit; font-size: 13px; padding: 4px 11px; cursor: pointer; color: var(--fg-2); } .vw .vw-cats .chip[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); border-color: var(--accent); color: var(--fg); } .vw .vw-cats .vw-newcat { width: 150px; background: var(--bg); color: var(--fg); outline: none; } .vw .vw-cats .vw-newcat:focus { border-color: var(--accent); } /* categories as chips: a choice of many stays short */
+/* a category no event or task carries any more (deleted): kept in the rule, where it matches nothing (domain::categories) */
+.vw .vw-cats .chip.gone { text-decoration: line-through; opacity: .7; }
 .vw .vw-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: 0; }
 .vw .vw-color { width: 26px; height: 26px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; background: var(--c); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 15%, transparent); flex: none; }
 .vw .vw-icbtn { min-width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg-2); cursor: pointer; display: inline-grid; place-items: center; flex: none; }

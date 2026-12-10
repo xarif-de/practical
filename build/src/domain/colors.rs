@@ -44,7 +44,7 @@ fn src(kind: &'static str, name: &str, color: &str, key: String) -> Source {
 }
 
 /// Collections, holiday colours, category rules with a colour, then every event and task with a
-/// COLOR of its own (one scan of all objects, like `events::category_counts`).
+/// COLOR of its own (one scan of all objects, like `categories::index`).
 pub async fn sources(state: &AppState, user: &Principal) -> AppResult<Vec<Source>> {
     let mut out = vec![];
     let cals = collections::calendars_for(state, user, false).await?;
@@ -77,25 +77,32 @@ async fn object_sources(state: &AppState, cal: &CalInfo) -> AppResult<Vec<Source
             key: format!("{}/{}/{}", cal.principal, cal.id, o.id),
             cal: Some(cal.displayname.clone()),
             cal_color: Some(cal.color.clone()),
-            // the optimiser recolours only the user's own calendars' objects (a share's are its owner's)
-            editable: !cal.read_only && !cal.view.is_copy(),
+            // the optimiser recolours only the user's own calendars' objects: a share's are its owner's, a group calendar's
+            // every member's (as a category rule's lock, which holds in the user's own calendars only)
+            editable: !cal.read_only && !cal.view.is_copy() && !cal.is_group,
             cats: o.categories.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
         });
     }
     Ok(out)
 }
 
-/// Events (scope "event") or tasks ("task") carrying category `name` and the colour `from` — the ones a
-/// changed category colour should follow; an object someone gave another colour is left alone. Objects of
-/// subscribed calendars are skipped (read-only), and so are shares: a personal colour action changes only
-/// the user's own calendars. Returns principal/calendar/object keys.
-pub async fn category_objects(state: &AppState, user: &Principal, scope: &str, name: &str, from: &str) -> AppResult<Vec<String>> {
-    let (name, from) = (name.trim(), from.trim().to_lowercase());
+/// Events (scope "event") or tasks ("task") carrying category `name` (any case) and the colour `from` — the ones a
+/// changed category colour should follow; an object someone gave another colour is left alone. Only the chosen
+/// calendars (`only`, "principal/calendar id"; none: the user's own and their groups', as `categories::objects`) that
+/// can be written: subscriptions and read shares never. Returns principal/calendar/object keys.
+pub async fn category_objects(state: &AppState, user: &Principal, scope: &str, name: &str, from: &str, only: Option<&std::collections::HashSet<String>>) -> AppResult<Vec<String>> {
+    use crate::domain::categories::{Section, key, section_of};
+    let (name, from) = (key(name), from.trim().to_lowercase());
     let mut out = vec![];
-    for cal in collections::calendars_for(state, user, false).await?.iter().filter(|c| !c.read_only && !c.view.is_copy()) {
-        for o in events::object_meta(state, cal).await?.objs.iter().filter(|o| o.event == (scope == "event") && matches!(scope, "event" | "task")) {
-            if o.color.as_deref().is_some_and(|c| c.trim().to_lowercase() == from) && o.categories.iter().any(|c| c.trim() == name) {
-                out.push(format!("{}/{}/{}", cal.principal, cal.id, o.id));
+    for cal in collections::calendars_for(state, user, false).await? {
+        let path = format!("{}/{}", cal.principal, cal.id);
+        let s = section_of(&cal);
+        if s == Section::Read || !only.map_or(matches!(s, Section::Own | Section::Group), |o| o.contains(&path)) {
+            continue;
+        }
+        for o in events::object_meta(state, &cal).await?.objs.iter().filter(|o| o.event == (scope == "event") && matches!(scope, "event" | "task")) {
+            if o.color.as_deref().is_some_and(|c| c.trim().to_lowercase() == from) && o.categories.iter().any(|c| key(c) == name) {
+                out.push(format!("{path}/{}", o.id));
             }
         }
     }

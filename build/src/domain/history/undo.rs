@@ -307,6 +307,13 @@ pub async fn undo(state: &AppState, user: &Principal, id: i64, confirmed: bool) 
             }
         }
     }
+    // the category rules and view rules the change wrote go back too, if they are as it left them (the edit's author only)
+    if let Some((who, scope, before, after)) = settings_of(state, id).await?
+        && who == user.id
+        && !crate::domain::categories::restore_settings(state, &who, &scope, &before, &after).await?
+    {
+        tracing::info!("undo {id}: category rules or views changed since, left as they are");
+    }
     match g.commit().await {
         Some(n) => Ok(Ok(n)),
         None => Err(AppError::conflict("err-undo-nothing")),
