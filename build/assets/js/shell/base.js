@@ -61,7 +61,8 @@
   /* a choice of calendars (settings "Kategorien": rename, delete; a category colour's recolour): `rows` [{key, name,
      by, color, section, count, affects, affects_more}] (GET /api/categories/where) as checkboxes — own and group ones
      ticked, write shares not, read-only ones shown dimmed and never ticked; `field` (a rename) adds the name field
-     above; `note(rows ticked)` is the line under the list. Resolves { cals, value } or null (cancel, Escape). "Yes"
+     above; `note(rows ticked)` is the line under the list, followed by the warning that a ticked write share's change
+     cannot be undone. Resolves { cals, value } or null (cancel, Escape). "Yes"
      stays off while nothing is ticked or the field is empty or unchanged. */
   window.askCals = ({ text, rows, field, yes, no, danger, note }) => new Promise(done => {
     const h = practical.esc, d = document.createElement('div');
@@ -71,7 +72,9 @@
     d.querySelector('.cp-q').textContent = text;
     const inp = d.querySelector('.ask-type input'), ok = d.querySelector('.btn-primary'), prev = document.activeElement;
     const ticked = () => [...d.querySelectorAll('.cp-row input:checked')].map(i => rows.find(r => r.key === i.value));
-    const sync = () => { const t = ticked(); ok.disabled = !t.length || (inp && (!inp.value.trim() || inp.value.trim() === field.value.trim())); d.querySelector('.cp-note').textContent = note ? note(t) : ''; };
+    // a write share's change is its owner's: the user's history cannot undo it (history::undo acts on own and group collections)
+    const noUndo = t => { const by = [...new Set(t.filter(r => r.section === 'write').map(r => r.by || ''))]; return by.length ? tr('js-cp-noundo', { names: by.join(', ') }) : ''; };
+    const sync = () => { const t = ticked(); ok.disabled = !t.length || (inp && (!inp.value.trim() || inp.value.trim() === field.value.trim())); d.querySelector('.cp-note').textContent = [note ? note(t) : '', noUndo(t)].filter(Boolean).join(' '); };
     if (inp) { inp.value = field.value; inp.oninput = sync; }
     d.querySelector('.cp-list').onchange = sync; sync();
     const end = v => { removeEventListener('keydown', key, true); d.remove(); if (prev && prev.focus) prev.focus(); done(v); };

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test, expect, settle, loginAs, api } from '../lib/test.mjs';
 import { BASE, WORK } from '../lib/env.mjs';
 import { savePrefs, settingsForm, nextSave, basic } from './_set.mjs';
-import { addCard, answer, createApi, CAL, detail } from './_editor.mjs';
+import { addCard, answer, createApi, CAL, detail, openEdit } from './_editor.mjs';
 
 const go = async (page, h) => { await page.evaluate(x => { location.hash = x; }, h); };
 // a real reload: goto() to the same path with another hash only scrolls (same-document navigation)
@@ -345,6 +345,49 @@ test('categories page: a rename in one of two calendars keeps the old name in th
     await expect(page.locator('#cat-list [data-name="f4 teil"]')).toHaveCount(0);
     expect((await detail(page, keys[1])).categories).toEqual([]);
   } finally { for (const k of keys) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
+});
+
+// a category in the group calendar: bob's different rule is offered, compared, adopted and undone from the toast; alice's
+// lock shows as not holding there in the editor; a view rule's category nobody carries any more is struck through
+test('categories page: another person\'s rule adopted and undone; a lock in a group calendar; an unused view category', async ({ page, browser }) => {
+  const FAM = 'group.familie/5eed0000-0000-4000-8000-000000000004', cat = 'F4 Geteilt', q = '?scope=event';
+  const ruleUrl = `/api/category-rules/${encodeURIComponent(cat)}${q}`;
+  await reloadAt(page, '');
+  const views = await api(page, 'GET', '/api/views');
+  const ctx = await browser.newContext({ baseURL: BASE }), bob = await ctx.newPage();
+  let key = null;
+  try {
+    key = await createApi(page, { summary: 'F4 Gruppe', start: '2026-11-27T09:00:00', end: '2026-11-27T10:00:00', categories: [cat], cal: FAM });
+    await bob.goto('/calendar');
+    const csrf = await bob.locator('meta[name=csrf]').getAttribute('content');
+    await bob.request.post('/login', { form: { username: 'bob', password: 'devpass', csrf, redirect_uri: '/calendar' }, headers: { Origin: BASE }, maxRedirects: 0 });
+    await bob.goto('/calendar');
+    await api(bob, 'PUT', ruleUrl, { when: { color: { mode: 'default', value: '#00695c' } } });
+    await reloadAt(page, '#categories');
+    await page.locator(`#cat-list [data-name="${cat}"] [data-act="adopt"]`).click();
+    await expect(page.locator('.ask .rx li')).toContainText(['#00695c']);
+    await answer(page, true);
+    await expect.poll(async () => ((await api(page, 'GET', `/api/category-rules${q}`))[cat] || {}).when?.color?.value).toBe('#00695c');
+    await expect(page.locator(`#cat-list [data-name="${cat}"] [data-act="adopt"]`)).toHaveCount(0); // alike now
+    await page.locator('.toast .toast-act').click();
+    await expect.poll(async () => (await api(page, 'GET', `/api/category-rules${q}`))[cat]).toBeUndefined();
+    // alice's own lock: in the group calendar it only prefills, and the editor says so
+    await api(page, 'PUT', ruleUrl, { when: { color: { mode: 'lock', value: '#5d4037' } } });
+    await openEdit(page, key, '2026-11-27');
+    await expect(page.locator('#edform .rb-x', { hasText: 'Vorgabe gilt hier nicht' })).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    // a view rule naming a category no event carries: struck through, kept
+    await api(page, 'PUT', '/api/views', { ...views.config, year: { ...views.config.year, rules: [{ id: 'f4gone01', name: '', categories: ['F4 Weg'], cals: null, color: '#32ade6', icon: null }] } });
+    await reloadAt(page, '#views-year');
+    await page.locator('#views-year .vw-open').first().click();
+    await expect(page.locator('#views-year .vw-cats .chip.gone', { hasText: 'F4 Weg' })).toHaveCount(1);
+  } finally {
+    await api(page, 'PUT', '/api/views', views.config).catch(() => {});
+    await api(page, 'DELETE', ruleUrl).catch(() => {});
+    await api(bob, 'DELETE', ruleUrl).catch(() => {});
+    if (key) await api(page, 'DELETE', `/api/events/${key}`).catch(() => {});
+    await ctx.close();
+  }
 });
 
 test('categories page: an event category\'s rule opens over the page, saves and deletes, the list follows', async ({ page }) => {

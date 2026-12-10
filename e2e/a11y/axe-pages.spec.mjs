@@ -49,6 +49,12 @@ a11y('settings: home, colours, collections, a calendar, groups and the typed que
   await page.locator('#groups details.danger-zone summary').first().click();
   await page.locator('.ask .ask-type').waitFor();
   await check('set-groups-ask'); // the settings page under it: the groups page
+  // the categories page in its blocks, and the choice of calendars a rename asks for (askCals)
+  await page.keyboard.press('Escape');
+  await page.goto('/settings#categories');
+  await page.locator('#cat-list [data-act="rename"]').first().click();
+  await page.locator('.ask .cp-row').first().waitFor();
+  await check('set-categories-ask');
 });
 
 // the page an app (DAVx⁵) opens to be confirmed (routes::connect)

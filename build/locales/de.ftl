@@ -1641,6 +1641,7 @@ js-cp-affects-more = { $n ->
     [one] Regeln oder Ansichten einer weiteren Person können betroffen sein.
    *[other] Regeln oder Ansichten von %n weiteren Personen können betroffen sein.
 }
+js-cp-noundo = Änderungen in Kalendern von %names lassen sich nicht über deinen Verlauf rückgängig machen.
 js-cat-rename-where = „%cat“ umbenennen – in welchen Kalendern?
 js-cat-delete-where = „%cat“ entfernen – aus welchen Kalendern?
 js-cat-rename-to = Neuer Name

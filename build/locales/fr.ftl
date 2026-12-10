@@ -1647,6 +1647,7 @@ js-cp-affects-more = { $n ->
     [one] Les règles ou vues d'une autre personne peuvent être concernées.
    *[other] Les règles ou vues de %n autres personnes peuvent être concernées.
 }
+js-cp-noundo = Les modifications dans les calendriers de %names ne peuvent pas être annulées depuis votre historique.
 js-cat-rename-where = Renommer « %cat » – dans quels calendriers ?
 js-cat-delete-where = Retirer « %cat » – de quels calendriers ?
 js-cat-rename-to = Nouveau nom

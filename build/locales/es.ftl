@@ -1646,6 +1646,7 @@ js-cp-affects-more = { $n ->
     [one] Pueden verse afectadas reglas o vistas de una persona más.
    *[other] Pueden verse afectadas reglas o vistas de %n personas más.
 }
+js-cp-noundo = Los cambios en calendarios de %names no se pueden deshacer desde tu historial.
 js-cat-rename-where = Renombrar «%cat»: ¿en qué calendarios?
 js-cat-delete-where = Quitar «%cat»: ¿de qué calendarios?
 js-cat-rename-to = Nombre nuevo

@@ -293,7 +293,8 @@ When you rename or delete a category, PractiCal asks in which calendars. Your ow
 ticked, calendars shared with you for writing are not, and read-only calendars cannot be chosen. A category renamed
 in only some calendars keeps its old name in the others, so you then have two categories. The dialog also names the
 people whose rules or views use the category in a group or shared calendar. You can undo a rename or delete in the
-history, together with the rule and view changes it made.
+history, together with the rule and view changes it made. Changes in a calendar someone shares with you belong to
+that person's history, so you cannot undo them from yours; the dialog says so when you tick such a calendar.
 
 Your category rules are your own. By default, people who share calendars or a group with you can see your rule for a
 category they see too. When their rule differs from yours, the category shows their name: click it to compare the two
