@@ -158,9 +158,10 @@
   const getDate = p => { const d = $('[data-p=d]', p).value.trim(), m = $('[data-p=m]', p).value.trim(), y = $('[data-p=y]', p).value.trim(); if (!d || !m) return ''; const dd = d.padStart(2, '0'), mm = m.padStart(2, '0'); return (y ? y.padStart(4, '0') : '-') + `-${mm}-${dd}`; };
   const dateInfo = p => { const d = +$('[data-p=d]', p).value, m = +$('[data-p=m]', p).value, y = +$('[data-p=y]', p).value; const info = $('.dateinfo', p); if (!info) return; if (!d || !m) { info.textContent = ''; return; } const now = new Date(), t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()); const on = yr => new Date(yr, m - 1, Math.min(d, new Date(yr, m, 0).getDate())); /* 29 Feb → 28 Feb in a common year, as contacts::yearly_in */ let next = on(now.getFullYear()); if (next < t0) next = on(now.getFullYear() + 1); const days = Math.round((next - t0) / 864e5); info.textContent = (days === 0 ? D.tToday : plural(D.tIn, days).replace('{n}', days)) + (y ? ' · ' + D.tTurns.replace('{n}', next.getFullYear() - y) : ''); };
   // list rows from <template>
-  const addRow = (list, item) => { const box = $(`[data-list="${list}"]`, form); const tpl = $('template', box); box.appendChild(tpl.content.cloneNode(true)); const row = box.lastElementChild; if (item) { const sel = $('select.typ', row); if (sel && item.kind) { if (![...sel.options].some(o => o.value === item.kind)) sel.add(new Option(item.kind, item.kind)); sel.value = item.kind; } if (row.classList.contains('adr')) { ['street', 'code', 'city', 'country', 'region'].forEach(k => $(`[data-w=${k}]`, row).value = item[k] || ''); } else if (row.classList.contains('xd')) { $('.lbl', row).value = item.label || ''; setDate($('.pdate', row), item.date); dateInfo($('.pdate', row)); } else { $('input', row).value = item.value || ''; } const pref = $('.pref', row); if (pref) pref.setAttribute('aria-pressed', item.pref ? 'true' : 'false'); } return row; };
+  const addRow = (list, item) => { const box = $(`[data-list="${list}"]`, form); const tpl = $('template', box); box.appendChild(tpl.content.cloneNode(true)); const row = box.lastElementChild; if (item) { if (item.group) row.dataset.group = item.group; /* Apple's itemN: written again, so itemN.X-ABLabel stays its label (contacts::Typed::group) */ const sel = $('select.typ', row); if (sel && item.kind) { if (![...sel.options].some(o => o.value === item.kind)) sel.add(new Option(item.kind, item.kind)); sel.value = item.kind; } if (row.classList.contains('adr')) { ['street', 'code', 'city', 'country', 'region'].forEach(k => $(`[data-w=${k}]`, row).value = item[k] || ''); } else if (row.classList.contains('xd')) { $('.lbl', row).value = item.label || ''; setDate($('.pdate', row), item.date); dateInfo($('.pdate', row)); } else { $('input', row).value = item.value || ''; } const pref = $('.pref', row); if (pref) pref.setAttribute('aria-pressed', item.pref ? 'true' : 'false'); } return row; };
   const rows = list => [...$$(`[data-list="${list}"] .row`, form)];
-  const rowVals = list => rows(list).map(r => { const p = $('.pref', r); return { kind: $('select.typ', r).value, value: $('input:not([type=hidden])', r).value.trim(), pref: !!p && p.getAttribute('aria-pressed') === 'true' }; }).filter(v => v.value);
+  const grp = r => r.dataset.group ? { group: r.dataset.group } : {};
+  const rowVals = list => rows(list).map(r => { const p = $('.pref', r); return { kind: $('select.typ', r).value, value: $('input:not([type=hidden])', r).value.trim(), pref: !!p && p.getAttribute('aria-pressed') === 'true', ...grp(r) }; }).filter(v => v.value);
   const chips = () => $$('.tags .chip', form).map(c => c.firstChild.textContent.trim());
   const addChip = v => { v = v.replace(/,/g, '').trim(); if (!v || chips().includes(v)) return; $('.tags input', form).insertAdjacentHTML('beforebegin', `<span class="chip">${v.replace(/</g, '&lt;')}<b class="edits">×</b></span>`); };
   const hasData = card => $$('input:not([type=hidden]), textarea', card).some(i => !i.closest('template') && i.value.trim() !== '') || !!$('.chip', card);
@@ -291,8 +292,8 @@
     const g = k => f[k].value.trim();
     return { principal, ab_id, full_name: g('full_name'), given: g('given'), family: g('family'), nickname: g('nickname'), prefix: g('prefix'), additional: g('additional'), suffix: g('suffix'), org: g('org'), department: g('department'), title: g('title'), note: g('note'),
       phones: rowVals('phones'), emails: rowVals('emails'), urls: rowVals('urls'), impp: rowVals('impp'), related: rowVals('related'),
-      addresses: rows('addresses').map(r => { const o = { kind: $('select.typ', r).value, pref: $('.pref', r).getAttribute('aria-pressed') === 'true' }; ['street', 'code', 'city', 'country', 'region'].forEach(k => o[k] = $(`[data-w=${k}]`, r).value.trim()); return o; }).filter(a => a.street || a.city || a.code || a.country),
-      dates: rows('dates').map(r => ({ label: $('.lbl', r).value.trim(), date: getDate($('.pdate', r)) })).filter(d => d.date),
+      addresses: rows('addresses').map(r => { const o = { kind: $('select.typ', r).value, pref: $('.pref', r).getAttribute('aria-pressed') === 'true', ...grp(r) }; ['street', 'code', 'city', 'country', 'region'].forEach(k => o[k] = $(`[data-w=${k}]`, r).value.trim()); return o; }).filter(a => a.street || a.city || a.code || a.country),
+      dates: rows('dates').map(r => ({ label: $('.lbl', r).value.trim(), date: getDate($('.pdate', r)), ...grp(r) })).filter(d => d.date),
       birthday: getDate($('[data-date=birthday]', form)), anniversary: getDate($('[data-date=anniversary]', form)), categories: chips() };
   }
   // writes: one at a time, a 409 asks keep mine / load theirs, as in the event editor (practical.writer)
@@ -304,6 +305,37 @@
   }
   form.addEventListener('submit', e => { e.preventDefault(); W.run(put); });
   $('#ct-delete').onclick = async () => { if (W.busy || !await askDelete(T.del)) return; W.run(async () => { const r = await practical.req('/api/contacts/' + f.key.value, { method: 'DELETE' }); if (r.ok) { location.hash = ''; practical.leaving = true; location.reload(); } return r; }); };
+  /* a typed date as the API's partial date: d.m.yyyy, d.m.yy, d.m. (year-less), yyyy-mm-dd; '' clears; null = unreadable.
+     A two-digit year is the latest one not in the future (a birthday): 85 → 1985, 05 → 2005. */
+  const typedDate = v => {
+    if (!v) return '';
+    const p2 = n => n.padStart(2, '0');
+    let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (m) return `${m[1]}-${p2(m[2])}-${p2(m[3])}`;
+    m = v.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{2}|\d{4})?$/);
+    if (!m) return null;
+    if (!m[3]) return `--${p2(m[2])}-${p2(m[1])}`;
+    let y = +m[3];
+    if (m[3].length === 2) { y += 2000; if (y > new Date().getFullYear()) y -= 100; }
+    return `${y}-${p2(m[2])}-${p2(m[1])}`;
+  };
+  /* the table's name cell: N follows the typed name. Title (front), suffix (end) and middle name (before the family
+     name) are taken out where the typed name carries them; one the old name showed and the new one lacks is cleared,
+     one the name never showed stays. The rest: given name(s) + family name (the last word). */
+  const splitName = (v, c) => {
+    let w = v.split(/\s+/).filter(Boolean);
+    const shown = p => (' ' + (c.full_name || '') + ' ').includes(' ' + p + ' ');
+    const take = (part, front) => {
+      const pw = (part || '').split(/\s+/).filter(Boolean);
+      if (!pw.length) return '';
+      const seg = front ? w.slice(0, pw.length) : w.slice(-pw.length);
+      if (pw.length < w.length && seg.join(' ') === pw.join(' ')) { w = front ? w.slice(pw.length) : w.slice(0, -pw.length); return part; }
+      return shown(pw.join(' ')) ? '' : part;
+    };
+    const prefix = take(c.prefix, true), suffix = take(c.suffix, false);
+    const family = w.pop() || '', additional = take(c.additional, false);
+    return { full_name: v, prefix, suffix, family, additional, given: w.join(' ') };
+  };
   // table inline edit: fetch → patch one field → PUT
   const before = new WeakMap(), editable = e => e.target.closest && e.target.closest('[contenteditable][data-f]');
   tbody.addEventListener('focusin', e => { const cell = editable(e); if (cell) before.set(cell, cell.textContent); });
@@ -316,10 +348,12 @@
       const got = await practical.req('/api/contacts/' + key); if (!got.ok) throw got;
       const c = got.data, body = { ...c }; // the contact JSON is a superset of the input: nothing gets dropped
       switch (cell.dataset.f) {
-        case 'full_name': { body.full_name = v; const parts = v.split(/\s+/); body.given = parts.slice(0, -1).join(' '); body.family = parts.slice(-1)[0] || ''; break; }
-        case 'phone': body.phones = v ? [{ kind: (c.phones[0] || {}).kind || 'cell', value: v }, ...c.phones.slice(1)] : c.phones.slice(1); break;
-        case 'email': body.emails = v ? [{ kind: (c.emails[0] || {}).kind || 'home', value: v }, ...c.emails.slice(1)] : c.emails.slice(1); break;
-        case 'birthday': { const m = v.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})?$/); body.birthday = m ? (m[3] ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : `--${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`) : v; break; }
+        case 'full_name': Object.assign(body, splitName(v, c)); break;
+        // the first entry keeps its type, preferred flag and Apple group; only the value changes
+        case 'phone': body.phones = v ? [{ ...c.phones[0], kind: (c.phones[0] || {}).kind || 'cell', value: v }, ...c.phones.slice(1)] : c.phones.slice(1); break;
+        case 'email': body.emails = v ? [{ ...c.emails[0], kind: (c.emails[0] || {}).kind || 'home', value: v }, ...c.emails.slice(1)] : c.emails.slice(1); break;
+        // a form it cannot read goes as typed: the server refuses it (err-contact-date) and the cell shows the old date again
+        case 'birthday': body.birthday = typedDate(v) ?? v; break;
         case 'org': body.org = v; break;
       }
       const r = await practical.send('/api/contacts/' + key, 'PUT', body);

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn person_matches_address_book() {
-    let c = |id: &str, name: &str, mail: &str| Contact { principal: "p".into(), ab_id: "a".into(), object_id: id.into(), full_name: name.into(), emails: if mail.is_empty() { vec![] } else { vec![Typed { kind: "home".into(), value: mail.into(), pref: false }] }, ..Default::default() };
+    let c = |id: &str, name: &str, mail: &str| Contact { principal: "p".into(), ab_id: "a".into(), object_id: id.into(), full_name: name.into(), emails: if mail.is_empty() { vec![] } else { vec![Typed { kind: "home".into(), value: mail.into(), pref: false, ..Default::default() }] }, ..Default::default() };
     let all = vec![c("1", "Erika Musterfrau", "erika@example.org"), c("2", "Max Mustermann", "max.mustermann@firma.de"), c("3", "Maximilian Mustermann", "mm@example.org"), c("4", "Max Müller", ""), c("5", "Thomas Steinbach", "Thomas@Example.org")];
     let keys = |v: Vec<ContactHit>| v.into_iter().map(|h| h.key).collect::<Vec<_>>();
     // e-mail wins, case-insensitively, even when the name differs
@@ -41,19 +41,19 @@ fn vcard_roundtrip() {
         nickname: "Chrissi".into(),
         department: "Vertrieb".into(),
         org: "ACME".into(),
-        emails: vec![Typed { kind: "home".into(), value: "christin@example.org".into(), pref: true }],
-        phones: vec![Typed { kind: "cell".into(), value: "+49 160 2223344".into(), pref: false }],
+        emails: vec![Typed { kind: "home".into(), value: "christin@example.org".into(), pref: true, ..Default::default() }],
+        phones: vec![Typed { kind: "cell".into(), value: "+49 160 2223344".into(), pref: false, ..Default::default() }],
         addresses: vec![Address { kind: "home".into(), street: "Parkstraße 12".into(), code: "10115".into(), city: "Berlin".into(), country: "Deutschland".into(), ..Default::default() }],
-        urls: vec![Typed { kind: "mastodon".into(), value: "https://example.social/@c".into(), pref: false }],
-        impp: vec![Typed { kind: "Signal".into(), value: "+49 160 2223344".into(), pref: false }],
-        related: vec![Typed { kind: "spouse".into(), value: "Max Lang".into(), pref: false }],
-        dates: vec![Dated { label: "Namenstag".into(), date: "--07-24".into() }],
+        urls: vec![Typed { kind: "mastodon".into(), value: "https://example.social/@c".into(), pref: false, ..Default::default() }],
+        impp: vec![Typed { kind: "Signal".into(), value: "+49 160 2223344".into(), pref: false, ..Default::default() }],
+        related: vec![Typed { kind: "spouse".into(), value: "Max Lang".into(), pref: false, ..Default::default() }],
+        dates: vec![Dated { label: "Namenstag".into(), date: "--07-24".into(), ..Default::default() }],
         birthday: "1984-03-12".into(),
         categories: vec!["Familie".into()],
         note: "Allergie: Nüsse".into(),
         ..Default::default()
     };
-    let vcf = build_vcf("u1", &i, &["PHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQ".to_string(), "X-FOO:bar".to_string()]).unwrap();
+    let vcf = build_vcf("u1", &i, &Kept::only(&["PHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQ", "X-FOO:bar"])).unwrap();
     assert!(vcf.contains("X-FOO:bar"), "preserved lines are written back");
     let vc = parse_vcf(&vcf).unwrap();
     let ab = AbInfo { color: String::new(), principal: "p".into(), owner_label: String::new(), is_group: false, id: "a".into(), displayname: "Privat".into(), description: String::new(), deleted_at: None, synctoken: 0, ..AbInfo::bare(crate::state::Authorized::test_own("p", "a")) };

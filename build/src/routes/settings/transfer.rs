@@ -36,8 +36,29 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+/// Request limit of every import route ([`ImportBody`]): above the file limit
+/// ([`crate::domain::transfer::IMPORT_MAX_BYTES`]), so the domain answers a file a bit too large with its size.
+pub(super) const IMPORT_BODY_LIMIT: usize = 32 * 1024 * 1024;
+
+/// The raw file of an import. A body over the route's limit is answered 413 with `err-import-too-large` (its
+/// size from Content-Length) instead of axum's English "length limit exceeded"
+/// (`it::settings::an_import_into_an_existing_collection_takes_files_up_to_the_new_collection_limit`).
+pub(super) struct ImportBody(axum::body::Bytes);
+
+impl<S: Send + Sync> axum::extract::FromRequest<S> for ImportBody {
+    type Rejection = AppError;
+
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, AppError> {
+        let size = req.headers().get(axum::http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).map_or_else(|| format!("> {IMPORT_BODY_LIMIT}"), str::to_string);
+        axum::body::Bytes::from_request(req, state).await.map(ImportBody).map_err(|e| match e.status() {
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE => AppError::Rejected(axum::http::StatusCode::PAYLOAD_TOO_LARGE, crate::error::Msg { key: "err-import-too-large", args: vec![("size", size), ("limit", crate::domain::transfer::IMPORT_MAX_BYTES.to_string())] }),
+            _ => AppError::bad("err-input-body"),
+        })
+    }
+}
+
 /// Raw .ics body (app.js reads the chosen file and POSTs it — no multipart dependency).
-pub(super) async fn import_calendar(State(state): State<SharedState>, user: Principal, Path((owner, id)): Path<(String, String)>, _: csrf::Token, body: axum::body::Bytes) -> AppResult<axum::Json<Imported>> {
+pub(super) async fn import_calendar(State(state): State<SharedState>, user: Principal, Path((owner, id)): Path<(String, String)>, _: csrf::Token, ImportBody(body): ImportBody) -> AppResult<axum::Json<Imported>> {
     let mut g = history::begin(&state, Actor::import(&user, "")).await;
     g.coll(Store::Cal, &owner, &id);
     let (imported, refused, alarms) = crate::domain::transfer::import_calendar(&state, &user, &owner, &id, &body).await?;
@@ -70,7 +91,7 @@ pub(super) struct ImportedNew {
 
 /// A new calendar from an .ics file: the metadata in the query (the page prefills it from the file's
 /// X-WR-* lines), the raw file as the body.
-pub(super) async fn import_new_calendar(State(state): State<SharedState>, user: Principal, crate::extract::Query(q): crate::extract::Query<NewImportQ>, _: csrf::Token, body: axum::body::Bytes) -> AppResult<axum::Json<ImportedNew>> {
+pub(super) async fn import_new_calendar(State(state): State<SharedState>, user: Principal, crate::extract::Query(q): crate::extract::Query<NewImportQ>, _: csrf::Token, ImportBody(body): ImportBody) -> AppResult<axum::Json<ImportedNew>> {
     let comps: Vec<String> = q.components.split(',').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
     let owner = q.owner.clone();
     let n = NewCalendar {
@@ -99,7 +120,7 @@ pub(super) struct NewAbImportQ {
 }
 
 /// A new address book from a .vcf file: the metadata in the query, the raw file as the body.
-pub(super) async fn import_new_addressbook(State(state): State<SharedState>, user: Principal, crate::extract::Query(q): crate::extract::Query<NewAbImportQ>, _: csrf::Token, body: axum::body::Bytes) -> AppResult<axum::Json<ImportedNew>> {
+pub(super) async fn import_new_addressbook(State(state): State<SharedState>, user: Principal, crate::extract::Query(q): crate::extract::Query<NewAbImportQ>, _: csrf::Token, ImportBody(body): ImportBody) -> AppResult<axum::Json<ImportedNew>> {
     let mut g = history::begin(&state, Actor::import(&user, q.name.trim())).await;
     let (id, imported) = crate::domain::transfer::import_new_addressbook(&state, &user, &q.owner, &q.name, q.color.trim(), &q.description, &body).await?;
     g.coll(Store::Ab, &q.owner, &id);
@@ -107,7 +128,7 @@ pub(super) async fn import_new_addressbook(State(state): State<SharedState>, use
     Ok(axum::Json(ImportedNew { id, owner: q.owner, imported }))
 }
 
-pub(super) async fn import_addressbook(State(state): State<SharedState>, user: Principal, Path((owner, id)): Path<(String, String)>, _: csrf::Token, body: axum::body::Bytes) -> AppResult<axum::Json<Imported>> {
+pub(super) async fn import_addressbook(State(state): State<SharedState>, user: Principal, Path((owner, id)): Path<(String, String)>, _: csrf::Token, ImportBody(body): ImportBody) -> AppResult<axum::Json<Imported>> {
     let mut g = history::begin(&state, Actor::import(&user, "")).await;
     g.coll(Store::Ab, &owner, &id);
     let imported = crate::domain::transfer::import_addressbook(&state, &user, &owner, &id, &body).await?;

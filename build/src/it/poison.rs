@@ -249,8 +249,9 @@ async fn hostile_inputs_are_answered() {
             wrong.push(format!("POST {b} → {st}"));
         }
     }
+    // a contact's unreadable birthday is refused (err-contact-date), never cut at a byte inside "ä"
     let r = std::panic::AssertUnwindSafe(c.json(Method::POST, "/api/contacts", json!({ "principal": "alice", "ab_id": s.freunde, "full_name": "B", "birthday": "--1ä1" }))).catch_unwind().await;
-    if r.as_ref().map_or(true, |r| r.status != StatusCode::OK) {
+    if r.as_ref().map_or(true, |r| r.status != StatusCode::BAD_REQUEST) {
         wrong.push(format!("POST contact birthday --1ä1 → {}", r.map_or("panic".into(), |r| r.status.as_u16().to_string())));
     }
     // years outside 1–9999 are refused by the input gate (extract.rs) before any date arithmetic
@@ -362,7 +363,7 @@ async fn imports_are_bounded_and_atomic() {
     let r = c.post_raw("/settings/import/calendars?owner=alice&name=Viele", &ics(&many)).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
     assert!(r.body.contains(&crate::domain::transfer::IMPORT_MAX_OBJECTS.to_string()), "{}", r.body);
-    // the size limit answers before anything is parsed (the route into an existing calendar has axum's 2 MB)
+    // the size limit answers before anything is parsed
     let big = "X".repeat(crate::domain::transfer::IMPORT_MAX_BYTES + 1);
     let r = c.post_raw("/settings/import/calendars?owner=alice&name=Gross", &big).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);

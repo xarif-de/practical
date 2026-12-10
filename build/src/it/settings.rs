@@ -317,6 +317,70 @@ async fn export_and_import() {
     assert_eq!((upd.len(), upd[0]["items"].as_array().unwrap().len(), upd[0]["items"][0]["title"].as_str()), (1, 1, Some("Zahnarzt (verschoben)")));
 }
 
+/// A UID the calendar or address book already holds under another name (a DAV client's file name) is imported under
+/// that name: RustiCal's overwrite (`REPLACE INTO` on the UID) replaced the client's object without a change-log
+/// entry for it, and a card was there twice. Two cards of one UID in a file: the later one, counted once.
+#[tokio::test]
+async fn an_import_keeps_the_name_of_a_known_uid() {
+    use rustical_store::CalendarReadStore;
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "client-name-123", &crate::testkit::vevent("u-known", "Vom Client", "DTSTART:20261023T160000Z\nDTEND:20261023T170000Z")).await;
+    let (_, _, token) = s.app.state.raw().calendars.sync_changes("alice", &s.privat, 0).await.unwrap();
+    let r = c.post_raw(&format!("/settings/import/calendars/alice/{}", s.privat), &crate::testkit::vevent("u-known", "Aus Datei", "DTSTART:20261023T160000Z\nDTEND:20261023T170000Z")).await;
+    assert_eq!(r.ok().json(), json!({ "imported": 1 }));
+    assert_eq!(c.get_json(&format!("/api/events/alice/{}/client-name-123", s.privat)).await.ok().json()["summary"], "Aus Datei");
+    assert_eq!(c.get_json(&format!("/api/events/alice/{}/u-known", s.privat)).await.status, StatusCode::NOT_FOUND);
+    let (changed, removed, _) = s.app.state.raw().calendars.sync_changes("alice", &s.privat, token).await.unwrap();
+    assert_eq!((changed.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), removed), (vec!["client-name-123"], vec![]));
+
+    s.app.put_vcf("alice", &s.freunde, "client-file-1", "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u-card\r\nFN:Max Client\r\nEND:VCARD\r\n").await;
+    let r = c.post_raw(&format!("/settings/import/addressbooks/alice/{}", s.freunde), "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u-card\r\nFN:Max Datei\r\nEND:VCARD\r\n").await;
+    assert_eq!(r.ok().json(), json!({ "imported": 1 }));
+    assert_eq!(c.get_json(&format!("/api/contacts/alice/{}/client-file-1", s.freunde)).await.ok().json()["full_name"], "Max Datei");
+    assert_eq!(c.get_json(&format!("/api/contacts/alice/{}/u-card", s.freunde)).await.status, StatusCode::NOT_FOUND);
+
+    let dup = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:dup\r\nFN:Eins\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nUID:dup\r\nFN:Zwei\r\nEND:VCARD\r\n";
+    let j = c.post_raw("/settings/import/addressbooks?owner=alice&name=Dup&color=%23202020", dup).await.ok().json();
+    assert_eq!(j["imported"], 1);
+    assert_eq!(c.get_json(&format!("/api/contacts/alice/{}/dup", j["id"].as_str().unwrap())).await.ok().json()["full_name"], "Zwei");
+    assert_eq!(c.post_raw(&format!("/settings/import/addressbooks/alice/{}", s.freunde), dup).await.ok().json(), json!({ "imported": 1 }));
+    assert_eq!(c.get_json(&format!("/api/contacts/alice/{}/dup", s.freunde)).await.ok().json()["full_name"], "Zwei");
+}
+
+/// A file a Windows editor saved with a UTF-8 byte order mark imports like one without.
+#[tokio::test]
+async fn a_bom_is_ignored_on_import() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let ics = format!("\u{feff}{}", crate::testkit::vevent("u-bom", "Mit BOM", "DTSTART:20261023T160000Z\nDTEND:20261023T170000Z"));
+    assert_eq!(c.post_raw(&format!("/settings/import/calendars/alice/{}", s.privat), &ics).await.ok().json(), json!({ "imported": 1 }));
+    assert_eq!(c.post_raw("/settings/import/calendars?owner=alice&name=Bom", &ics).await.ok().json()["imported"], 1);
+    let vcf = "\u{feff}BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u-bom\r\nFN:Bea Bom\r\nEND:VCARD\r\n";
+    assert_eq!(c.post_raw(&format!("/settings/import/addressbooks/alice/{}", s.freunde), vcf).await.ok().json(), json!({ "imported": 1 }));
+    assert_eq!(c.post_raw("/settings/import/addressbooks?owner=alice&name=Bom&color=%23202020", vcf).await.ok().json()["imported"], 1);
+}
+
+/// Into an existing calendar or address book a file takes the same request limit as into a new one (it had axum's
+/// 2 MB); a body over it is answered in the session's language.
+#[tokio::test]
+async fn an_import_into_an_existing_collection_takes_files_up_to_the_new_collection_limit() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    // 3 MiB in three objects: under the file limit, over axum's default
+    let big = "x".repeat(1024 * 1024);
+    let ics = crate::testkit::ics(&(0..3).map(|i| format!("BEGIN:VTODO\nUID:big{i}\nSUMMARY:b\nDESCRIPTION:{big}\nEND:VTODO\n")).collect::<String>());
+    assert_eq!(c.post_raw(&format!("/settings/import/calendars/alice/{}", s.arbeit), &ics).await.ok().json(), json!({ "imported": 3 }));
+    let vcf: String = (0..3).map(|i| format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:big{i}\r\nFN:Gross {i}\r\nNOTE:{big}\r\nEND:VCARD\r\n")).collect();
+    assert_eq!(c.post_raw(&format!("/settings/import/addressbooks/alice/{}", s.freunde), &vcf).await.ok().json(), json!({ "imported": 3 }));
+    let huge = "X".repeat(33 * 1024 * 1024);
+    for path in [format!("/settings/import/calendars/alice/{}", s.arbeit), format!("/settings/import/addressbooks/alice/{}", s.freunde), "/settings/import/calendars?owner=alice&name=Riesig".to_string()] {
+        let r = c.post_raw(&path, &huge).await;
+        assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        assert!(r.body.starts_with("Die Datei ist zu groß") && r.body.contains(&crate::domain::transfer::IMPORT_MAX_BYTES.to_string()), "{path}: {}", r.body);
+    }
+}
+
 // ---- small helpers on the state, for read-backs ----
 
 impl crate::state::AppState {

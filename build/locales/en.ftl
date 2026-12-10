@@ -392,6 +392,7 @@ err-changed-contact = the contact was changed elsewhere; reload
 err-changed-event = the event was changed elsewhere; reload
 err-move-uid = The target calendar already holds this event (same UID). The move was cancelled.
 err-move-uid-contact = The target address book already holds this contact (same UID). The move was cancelled.
+err-contact-date = not a valid date: { $date }
 err-purge-not-trashed = Only items in the trash can be deleted for good.
 err-occurrence-move = A single occurrence stays in its series’ calendar.
 err-changed-task = the task was changed elsewhere; reload

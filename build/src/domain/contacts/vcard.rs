@@ -7,6 +7,8 @@ use super::*;
 /// the first value, which hides `TYPE=HOME,PREF` and Apple's repeated `;type=…` parameters.
 #[derive(Debug, Clone, Default)]
 pub struct RawLine {
+    /// Apple's `itemN` of `itemN.TEL` (as written; empty without one): it ties the value to `itemN.X-ABLabel`
+    pub group: String,
     pub name: String,
     /// (NAME, value) per value; `TYPE=HOME,PREF` becomes two entries, a bare `CELL` (vCard 2.1) a TYPE
     pub params: Vec<(String, String)>,
@@ -64,8 +66,8 @@ pub fn raw_lines(vcf: &str) -> Vec<RawLine> {
             let h = head_len(&l);
             let (head, value) = (&l[..h], l.get(h + 1..).unwrap_or("").to_string());
             let mut it = split_unquoted(head, ';').into_iter();
-            let name = it.next()?;
-            let name = name.rsplit('.').next().unwrap_or(&name).to_ascii_uppercase();
+            let full = it.next()?;
+            let (group, name) = full.rsplit_once('.').map_or((String::new(), full.to_ascii_uppercase()), |(g, n)| (g.to_string(), n.to_ascii_uppercase()));
             let mut params = vec![];
             for p in it {
                 let (k, v) = p.split_once('=').map(|(k, v)| (k.to_ascii_uppercase(), v.to_string())).unwrap_or(("TYPE".into(), p.clone()));
@@ -74,13 +76,13 @@ pub fn raw_lines(vcf: &str) -> Vec<RawLine> {
                     params.push((k.clone(), v.to_string()));
                 }
             }
-            Some(RawLine { name, params, value })
+            Some(RawLine { group, name, params, value })
         })
         .collect()
 }
 
 impl RawLine {
-    fn param(&self, k: &str) -> Option<&str> {
+    pub(super) fn param(&self, k: &str) -> Option<&str> {
         self.params.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
     }
     pub(super) fn types(&self) -> impl Iterator<Item = String> + '_ {
@@ -93,6 +95,21 @@ impl RawLine {
     pub(super) fn pref(&self) -> bool {
         self.types().any(|t| t == "pref") || self.param("PREF").is_some_and(|p| p.trim() == "1")
     }
+    /// The date of a BDAY/ANNIVERSARY/X-ABDATE line (`norm_partial`); Apple's year-less form
+    /// `BDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15` (the placeholder year as the parameter) is `--03-15`.
+    pub(super) fn partial(&self) -> String {
+        let n = norm_partial(&self.value);
+        match self.param("X-APPLE-OMIT-YEAR") {
+            Some(y) if n.len() == 10 && n[..4] == *y.trim() => format!("-{}", &n[4..]),
+            _ => n,
+        }
+    }
+}
+
+/// Apple's built-in label `_$!<Anniversary>!$_` as `Anniversary`; a custom label as it is.
+pub(super) fn apple_label(v: &str) -> String {
+    let v = ical::unescape(v);
+    v.strip_prefix("_$!<").and_then(|r| r.strip_suffix(">!$_")).map_or(v.clone(), str::to_string)
 }
 
 /// Property names build_vcf writes itself; every other line of an existing vCard (PHOTO, X-…,
@@ -206,7 +223,14 @@ pub fn contact_from(vc: &VcardContact, raw: &[RawLine], ab: &AbInfo, object_id: 
         raw.iter().filter(move |l| l.name == name)
     }
     let typed = |name: &str| -> Vec<Typed> {
-        lines(raw, name).map(|l| Typed { kind: l.kind(), value: ical::unescape(&l.value), pref: l.pref() }).filter(|t| !t.value.is_empty()).collect()
+        lines(raw, name).map(|l| Typed { kind: l.kind(), value: ical::unescape(&l.value), pref: l.pref(), group: l.group.clone() }).filter(|t| !t.value.is_empty()).collect()
+    };
+    // Apple's label of a grouped value: `itemN.X-ABLabel` next to `itemN.X-ABDATE`
+    let group_label = |g: &str| -> Option<String> {
+        if g.is_empty() {
+            return None;
+        }
+        lines(raw, "X-ABLABEL").find(|l| l.group.eq_ignore_ascii_case(g)).map(|l| apple_label(&l.value))
     };
     let addresses: Vec<Address> = lines(raw, "ADR")
         .map(|l| {
@@ -214,17 +238,17 @@ pub fn contact_from(vc: &VcardContact, raw: &[RawLine], ab: &AbInfo, object_id: 
             let g = |i: usize| parts.get(i).cloned().unwrap_or_default();
             // ADR: pobox;ext;street;locality;region;postal;country — pobox/ext fold into the street
             let street = [g(0), g(1), g(2)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
-            Address { kind: l.kind(), street, city: g(3), region: g(4), code: g(5), country: g(6), pref: l.pref() }
+            Address { kind: l.kind(), street, city: g(3), region: g(4), code: g(5), country: g(6), pref: l.pref(), group: l.group.clone() }
         })
         .filter(|a| !a.one_line().is_empty())
         .collect();
     let org_parts: Vec<String> = ical::text(vc, "ORG").map(|o| o.split(';').map(str::to_string).collect()).unwrap_or_default();
     let impp: Vec<Typed> = lines(raw, "IMPP")
-        .map(|l| Typed { kind: l.param("X-SERVICE-TYPE").map(str::to_string).unwrap_or_else(|| l.kind()), value: ical::unescape(&l.value), pref: false })
+        .map(|l| Typed { kind: l.param("X-SERVICE-TYPE").map(str::to_string).unwrap_or_else(|| l.kind()), value: ical::unescape(&l.value), pref: false, group: l.group.clone() })
         .filter(|t| !t.value.is_empty())
         .collect();
     let dates: Vec<Dated> = lines(raw, "X-ABDATE")
-        .map(|l| Dated { label: l.param("X-ABLABEL").map(str::to_string).unwrap_or_default(), date: norm_partial(&l.value) })
+        .map(|l| Dated { label: l.param("X-ABLABEL").map(str::to_string).or_else(|| group_label(&l.group)).unwrap_or_default(), date: l.partial(), group: l.group.clone() })
         .filter(|d| !d.date.is_empty())
         .collect();
     Contact {
@@ -253,8 +277,8 @@ pub fn contact_from(vc: &VcardContact, raw: &[RawLine], ab: &AbInfo, object_id: 
         impp,
         related: typed("RELATED"),
         dates,
-        birthday: ical::prop(vc, "BDAY").map(|l| norm_partial(&l.value)).unwrap_or_default(),
-        anniversary: ical::prop(vc, "ANNIVERSARY").map(|l| norm_partial(&l.value)).unwrap_or_default(),
+        birthday: lines(raw, "BDAY").next().map(RawLine::partial).unwrap_or_default(),
+        anniversary: lines(raw, "ANNIVERSARY").next().map(RawLine::partial).unwrap_or_default(),
         categories: ical::list(vc, "CATEGORIES"),
         note: ical::text(vc, "NOTE").unwrap_or_default(),
         etag,
