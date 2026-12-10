@@ -208,6 +208,7 @@ async fn year_instances(state: &SharedState, cals: &[CalInfo], (start, end): (Na
                 categories: o.categories.clone(),
                 alarm_minutes: None,
                 alarms: vec![],
+                triggers: vec![],
                 is_group: cal.is_group,
                 cancelled: o.cancelled,
             }

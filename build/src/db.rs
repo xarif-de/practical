@@ -9,7 +9,8 @@
 //!   schema with a replay: a missing, unexpected or retyped column (or a newer migration) refuses the start,
 //!   other drift is logged and the service runs.
 //! - RustiCal's tables are touched only through its store crates (read-only queries excepted).
-//! - [`Watch`] tells the background loops whether anything was committed since they last looked.
+//! - [`Watch`] tells the background loops whether anything was committed since they last looked; a loop's own
+//!   bookkeeping write through [`Watch::write_unseen`] does not count for it.
 
 use sqlx::{Row, SqlitePool};
 use tracing::info;
@@ -22,8 +23,9 @@ pub async fn open(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
 /// "Has anything been written since I last looked?" for the background loops, at the cost of one
 /// `PRAGMA data_version` (no table read). SQLite moves that value iff a commit by ANY OTHER
 /// connection happened in between — the pool's, RustiCal's process — so the connection is taken out
-/// of the pool for good (`detach`) and never writes. The value is per connection: a new one starts a
-/// new series, hence the generation in the stamp — a reconnect never compares equal to before.
+/// of the pool for good (`detach`) and writes only what its loop must not see (`write_unseen`). The value is
+/// per connection: a new one starts a new series, hence the generation in the stamp — a reconnect never
+/// compares equal to before.
 pub struct Watch {
     pool: SqlitePool,
     conn: Option<sqlx::SqliteConnection>,
@@ -58,6 +60,15 @@ impl Watch {
                 None
             }
         }
+    }
+
+    /// Runs `sql` with one text argument on the watch's own connection: the next `stamp` does not move for it
+    /// (SQLite: "unchanged for changes committed on the same database connection"; test
+    /// `push::tests::the_rounds_own_record_moves_no_stamp`). Other watches see it as any commit. Without a
+    /// connection (the last `stamp` failed) it errs.
+    pub async fn write_unseen(&mut self, sql: &'static str, arg: &str) -> Result<(), sqlx::Error> {
+        let conn = self.conn.as_mut().ok_or_else(|| sqlx::Error::Protocol("no watch connection".into()))?;
+        sqlx::query(sql).bind(arg).execute(&mut *conn).await.map(|_| ())
     }
 }
 
@@ -406,6 +417,12 @@ CREATE TABLE practical_holidays (
         "CREATE TABLE practical_category_rules_private (principal TEXT PRIMARY KEY);
          CREATE TABLE practical_history_settings (change_id INTEGER PRIMARY KEY, principal TEXT NOT NULL, scope TEXT NOT NULL,
              rules_before TEXT NOT NULL, rules_after TEXT NOT NULL, views_before TEXT NOT NULL, views_after TEXT NOT NULL);",
+    ),
+    (
+        29,
+        // the push reminder loop's last completed round (RFC 3339 UTC, one row): the first rounds after a start fire
+        // what fell due since then (`push::catch_up_from`)
+        "CREATE TABLE practical_push_tick (id INTEGER PRIMARY KEY CHECK (id = 1), at TEXT NOT NULL);",
     ),
 ];
 

@@ -2,19 +2,20 @@
 
 use super::*;
 
-/// When a task's reminder fires. A task has no duration, so the two anchors RFC 5545 offers
-/// collapse: RELATED=END counts from DUE, RELATED=START from DTSTART, and each falls back to
+/// When a task's reminder fires (`start`/`due`: wall clock in `tz`). A task has no duration, so the two anchors
+/// RFC 5545 offers collapse: RELATED=END counts from DUE, RELATED=START from DTSTART, and each falls back to
 /// the other when only one of the two is set. Without any date the reminder can never fire —
-/// there is nothing to count from — unless it carries an absolute TRIGGER.
-pub fn reminder_at(a: &Alarm, start: Option<NaiveDateTime>, due: Option<NaiveDateTime>) -> Option<NaiveDateTime> {
-    if let Some(abs) = a.at {
-        return Some(abs);
-    }
-    let anchor = if a.related_end { due.or(start) } else { start.or(due) }?;
-    anchor.checked_sub_signed(chrono::Duration::try_minutes(a.minutes)?)
+/// there is nothing to count from — unless it carries an absolute TRIGGER. Days count on the wall clock, hours
+/// and minutes exactly (`events::Trigger::fire`).
+pub fn reminder_at(t: &events::Trigger, start: Option<NaiveDateTime>, due: Option<NaiveDateTime>, tz: chrono_tz::Tz) -> Option<chrono::DateTime<chrono::Utc>> {
+    let anchor = match *t {
+        events::Trigger::Rel { end: true, .. } => due.or(start),
+        _ => start.or(due),
+    };
+    t.fire(anchor, tz)
 }
 
-/// A reminder a task carries, resolved to the moment it fires (wall clock in the user's zone).
+/// A reminder a task carries, resolved to the moment it fires (`at`: wall clock in the user's zone).
 #[derive(Debug, Clone)]
 pub struct TaskReminder {
     pub principal: String,
@@ -23,6 +24,7 @@ pub struct TaskReminder {
     pub object_id: String,
     pub summary: String,
     pub at: NaiveDateTime,
+    pub fires: chrono::DateTime<chrono::Utc>,
     pub due: Option<NaiveDateTime>,
     pub due_all_day: bool,
 }
@@ -40,7 +42,8 @@ impl TaskReminder {
 #[derive(Debug, Clone)]
 pub struct Seed {
     pub(super) summary: String,
-    ats: Vec<NaiveDateTime>,
+    /// (wall clock in the cache's zone, instant)
+    ats: Vec<(NaiveDateTime, chrono::DateTime<chrono::Utc>)>,
     pub(super) due: Option<NaiveDateTime>,
     pub(super) due_all_day: bool,
 }
@@ -57,19 +60,20 @@ pub(super) fn seed_of(raw: &events::RawMaster, tz: chrono_tz::Tz) -> Option<Seed
     }
     let (start, _) = stamp_of(p, "DTSTART", tz);
     let (due, due_all_day) = stamp_of(p, "DUE", tz);
-    let ats: Vec<NaiveDateTime> = raw.alarms.iter().enumerate().filter_map(|(n, lines)| reminder_at(&events::parse_alarm(n, lines, tz), start, due)).collect();
+    let ats: Vec<_> = raw.alarms.iter().filter_map(|lines| reminder_at(&events::Trigger::of_lines(lines, tz)?, start, due, tz)).map(|u| (u.with_timezone(&tz).naive_local(), u)).collect();
     (!ats.is_empty()).then(|| Seed { summary: text_of(p, "SUMMARY"), ats, due, due_all_day })
 }
 
 /// A task's reminders that fire between `from` and `to` (dates, inclusive).
 pub(super) fn window(seed: &Seed, cal: &CalInfo, object_id: &str, from: NaiveDate, to: NaiveDate) -> impl Iterator<Item = TaskReminder> {
-    seed.ats.iter().filter(move |at| at.date() >= from && at.date() <= to).map(move |&at| TaskReminder {
+    seed.ats.iter().filter(move |(at, _)| at.date() >= from && at.date() <= to).map(move |&(at, fires)| TaskReminder {
         principal: cal.principal.clone(),
         cal_id: cal.id.clone(),
         cal_name: cal.displayname.clone(),
         object_id: object_id.to_string(),
         summary: seed.summary.clone(),
         at,
+        fires,
         due: seed.due,
         due_all_day: seed.due_all_day,
     })

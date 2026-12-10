@@ -93,7 +93,7 @@ pub(super) fn detail_of(obj: &CalendarObject, auth: &crate::state::Authorized, o
         return Err(AppError::NotFound);
     };
     let cal = CalInfo::bare(auth.clone());
-    let i = instance_from(main, &cal, object_id, tz, ical::has_rules(main), alarm_offsets(main));
+    let i = instance_from(main, &cal, object_id, tz, ical::has_rules(main), (alarm_offsets(main), Trigger::of_event(main, tz)));
     let (raw, extra) = split_ics(&obj.get_ics());
     let rrule = ical::prop(main, "RRULE").map(|p| ical::rrule_canon(&p.value));
     let timezone = match &main.dtstart.0 {

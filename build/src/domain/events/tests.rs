@@ -61,7 +61,7 @@ fn allday_series_instance_is_one_day() {
     let ws = ical::to_utc(NaiveDate::from_ymd_opt(2026, 9, 1).unwrap().and_hms_opt(0, 0, 0).unwrap(), tz);
     let we = ical::to_utc(NaiveDate::from_ymd_opt(2026, 9, 30).unwrap().and_hms_opt(0, 0, 0).unwrap(), tz);
     let expanded = ical::expand_recurrence(main, Some(ws), Some(we), overrides);
-    let inst: Vec<Instance> = expanded.iter().map(|ev| instance_from(ev, &cal, "bday", tz, true, vec![])).collect();
+    let inst: Vec<Instance> = expanded.iter().map(|ev| instance_from(ev, &cal, "bday", tz, true, (vec![], vec![]))).collect();
     assert_eq!(inst.len(), 1);
     let i = &inst[0];
     assert!(i.all_day);
@@ -115,7 +115,7 @@ fn build_and_reparse_event() {
     let ex = ical::expand_recurrence(main, None, None, overrides);
     assert_eq!(ex.len(), 3);
     let cal = CalInfo { principal: "p".into(), owner_label: String::new(), is_group: false, id: "c".into(), displayname: "Test".into(), color: "#000".into(), description: String::new(), components: vec![], timezone_id: String::new(), subscription_url: None, deleted_at: None, synctoken: 0, read_only: false, managed: false, ..CalInfo::bare(crate::state::Authorized::test_own("p", "c")) };
-    let i = instance_from(&ex[1], &cal, "uid-1", tz, true, alarm_offsets(main));
+    let i = instance_from(&ex[1], &cal, "uid-1", tz, true, (alarm_offsets(main), vec![]));
     assert_eq!(i.start.date().day(), 10);
     assert_eq!(&*i.summary, "Zahnarzt, Kontrolle");
     assert_eq!(&*i.description, "Karte\nmitnehmen");
@@ -282,6 +282,23 @@ fn unchanged_save_keeps_every_property() {
     assert!(flat.contains("ATTACH;FMTTYPE=text/plain;ENCODING=BASE64;VALUE=BINARY:SGFsbG8gRGVtbyE=") && flat.contains("GEO:51.050407;13.737262") && flat.contains("COLOR:tomato"), "{flat}");
     assert_eq!(flat.matches("\nURL:").count(), 1);
     assert_eq!(ical::expand_recurrence(main, None, None, overrides).len(), 6, "5 rule instances after the exclusion + the RDATE");
+}
+
+/// An absolute trigger in the hour the autumn change repeats (2026-10-25 01:30Z = the second 02:30 in Berlin) reads as
+/// 02:30 in the editor, which `to_utc` writes back as the first 02:30 (00:30Z): a save moved it an hour earlier.
+/// Unchanged, the stored line stays as written; a changed one is written from the editor's time.
+#[test]
+fn an_absolute_trigger_in_the_repeated_hour_survives_a_save() {
+    let tz: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
+    let ics = crate::testkit::vevent("u", "x", "DTSTART:20261025T080000Z\nDTEND:20261025T090000Z\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:x\nTRIGGER;VALUE=DATE-TIME:20261025T013000Z\nACKNOWLEDGED:20261025T013500Z\nEND:VALARM");
+    let (raw, _) = split_ics(&ics);
+    let mut a = parse_alarm(0, &raw.alarms[0], tz);
+    assert_eq!(a.at, NaiveDate::from_ymd_opt(2026, 10, 25).unwrap().and_hms_opt(2, 30, 0));
+    let out = build_valarm(&a, "x", Some(&raw), tz);
+    assert!(out.contains(&"TRIGGER;VALUE=DATE-TIME:20261025T013000Z".to_string()) && out.contains(&"ACKNOWLEDGED:20261025T013500Z".to_string()), "{out:?}");
+    assert_eq!(Trigger::of_lines(&raw.alarms[0], tz), Some(Trigger::At(chrono::Utc.with_ymd_and_hms(2026, 10, 25, 1, 30, 0).unwrap())));
+    a.at = NaiveDate::from_ymd_opt(2026, 10, 25).unwrap().and_hms_opt(2, 40, 0);
+    assert!(build_valarm(&a, "x", Some(&raw), tz).contains(&"TRIGGER;VALUE=DATE-TIME:20261025T004000Z".to_string()));
 }
 
 #[test]

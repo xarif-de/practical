@@ -105,14 +105,15 @@ fn vtodo_lines() {
 
 #[test]
 fn reminder_anchors() {
-    let a = |minutes: i64, related_end: bool| Alarm { minutes, related_end, ..Default::default() };
+    let a = |minutes: i64, end: bool| events::Trigger::Rel { end, days: 0, secs: -minutes * 60 };
+    let at = |t: events::Trigger, s: Option<NaiveDateTime>, d: Option<NaiveDateTime>| reminder_at(&t, s, d, tz()).map(|u| u.with_timezone(&tz()).naive_local());
     let (s, d) = (Some(dt("2026-10-14T09:00")), Some(dt("2026-10-15T00:00")));
-    assert_eq!(reminder_at(&a(60, false), s, d), Some(dt("2026-10-14T08:00")));
-    assert_eq!(reminder_at(&a(60, true), s, d), Some(dt("2026-10-14T23:00")));
-    assert_eq!(reminder_at(&a(60, true), s, None), Some(dt("2026-10-14T08:00")), "END falls back to the start");
-    assert_eq!(reminder_at(&a(-30, false), None, d), Some(dt("2026-10-15T00:30")));
-    assert_eq!(reminder_at(&a(10, false), None, None), None);
-    assert_eq!(reminder_at(&Alarm { at: Some(dt("2026-01-01T00:00")), ..Default::default() }, None, None), Some(dt("2026-01-01T00:00")));
+    assert_eq!(at(a(60, false), s, d), Some(dt("2026-10-14T08:00")));
+    assert_eq!(at(a(60, true), s, d), Some(dt("2026-10-14T23:00")));
+    assert_eq!(at(a(60, true), s, None), Some(dt("2026-10-14T08:00")), "END falls back to the start");
+    assert_eq!(at(a(-30, false), None, d), Some(dt("2026-10-15T00:30")));
+    assert_eq!(at(a(10, false), None, None), None);
+    assert_eq!(at(events::Trigger::At(ical::to_utc(dt("2026-01-01T00:00"), tz())), None, None), Some(dt("2026-01-01T00:00")));
     let t = Task { principal: "p".into(), cal_id: "c".into(), cal_name: String::new(), color: String::new(), object_id: "o".into(), uid: "u".into(), summary: String::new(), description: String::new(), location: String::new(), start: None, start_all_day: false, due: Some(dt("2026-10-13T08:00")), due_all_day: false, status: String::new(), percent: None, completed_at: None, priority: 0, class: String::new(), categories: vec![], alarms: 0, links: 0, created: None, ro: false, extra: TaskExtra::default() };
     assert_eq!((t.completed(), t.open(), t.key()), (false, true, "p/c/o".to_string()));
     let done = Task { completed_at: Some(dt("2026-10-13T09:00")), due_all_day: true, ..t.clone() };

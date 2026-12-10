@@ -631,6 +631,7 @@ pub fn instance(cal: &str, id: &str, summary: &str, start: &str, end: &str) -> c
         categories: vec![],
         alarm_minutes: None,
         alarms: vec![],
+        triggers: vec![],
         is_group: false,
         cancelled: false,
     }

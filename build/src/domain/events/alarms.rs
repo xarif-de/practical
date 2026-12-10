@@ -139,6 +139,52 @@ pub fn validate_presets(list: &[AlarmPreset]) -> AppResult<()> {
     Ok(())
 }
 
+/// A VALARM's TRIGGER as it fires (RFC 5545 §3.8.6.3): relative to the start — or to the end (DTEND, a task's
+/// DUE) with `end` — by `days` nominal days (same wall-clock time, §3.3.6) and then `secs` exact seconds, both
+/// negative before the anchor; or an absolute instant. Unlike `Alarm` (minutes, wall clock) it keeps what DST needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    Rel { end: bool, days: i64, secs: i64 },
+    At(chrono::DateTime<chrono::Utc>),
+}
+
+impl Trigger {
+    /// From a TRIGGER value and its VALUE, RELATED and TZID parameters; `None` = no value that parses. An absolute
+    /// value must be UTC (§3.8.6.3); one without `Z` (other clients) is read in its TZID, else in `tz`.
+    pub fn of(value: &str, value_param: Option<&str>, related: Option<&str>, tzid: Option<&str>, tz: chrono_tz::Tz) -> Option<Self> {
+        let v = value.trim();
+        if value_param.is_some_and(|x| x.eq_ignore_ascii_case("DATE-TIME")) || (v.ends_with('Z') && !v.starts_with(['P', '-', '+'])) {
+            let naive = NaiveDateTime::parse_from_str(v.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()?;
+            let at = if v.ends_with('Z') { chrono::Utc.from_utc_datetime(&naive) } else { ical::wall_to_utc(naive, tzid.and_then(ical::parse_tz).unwrap_or(tz))? };
+            return Some(Trigger::At(at));
+        }
+        let (days, secs) = ical::parse_duration_parts(v)?;
+        Some(Trigger::Rel { end: related.is_some_and(|r| r.eq_ignore_ascii_case("END")), days, secs })
+    }
+
+    /// The first TRIGGER of a stored VALARM's lines.
+    pub fn of_lines(lines: &[String], tz: chrono_tz::Tz) -> Option<Self> {
+        let (_, params, value) = lines.iter().map(|l| ical::split_line(l)).find(|(n, _, _)| n == "TRIGGER")?;
+        let param = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        Self::of(&value, param("VALUE"), param("RELATED"), param("TZID"), tz)
+    }
+
+    /// The first TRIGGER of each of a parsed component's VALARMs, in order (one without a usable TRIGGER is left out).
+    pub fn of_event(ev: &IcalEvent, tz: chrono_tz::Tz) -> Vec<Self> {
+        ev.alarms.iter().filter_map(|a| ical::prop(a, "TRIGGER")).filter_map(|t| Self::of(&t.value, t.params.get_param("VALUE"), t.params.get_param("RELATED"), t.params.get_param("TZID"), tz)).collect()
+    }
+
+    /// The instant it fires; `anchor` = the start's (or with `end` the end's) wall clock in `tz`. The nominal days move
+    /// the wall clock (a skipped or repeated time read as `ical::wall_to_utc` reads it), the seconds then count
+    /// exactly. `None`: a relative trigger without an anchor, or out of chrono's range.
+    pub fn fire(&self, anchor: Option<NaiveDateTime>, tz: chrono_tz::Tz) -> Option<chrono::DateTime<chrono::Utc>> {
+        match *self {
+            Trigger::At(t) => Some(t),
+            Trigger::Rel { days, secs, .. } => ical::wall_to_utc(anchor?.checked_add_signed(Duration::try_days(days)?)?, tz)?.checked_add_signed(Duration::try_seconds(secs)?),
+        }
+    }
+}
+
 pub(crate) fn parse_alarm(idx: usize, lines: &[String], tz: chrono_tz::Tz) -> Alarm {
     let mut a = Alarm { idx: Some(idx), action: "DISPLAY".into(), ..Default::default() };
     let mut attach = String::new(); // the first non-binary ATTACH; it is the sound only for AUDIO (ACTION may follow it)
@@ -205,16 +251,21 @@ pub(super) fn fmt_trigger_offset(minutes: i64) -> String {
 pub(crate) fn build_valarm(a: &Alarm, summary: &str, raw: Option<&RawMaster>, tz: chrono_tz::Tz) -> Vec<String> {
     let action = match a.action.to_ascii_uppercase().as_str() { "AUDIO" => "AUDIO", "EMAIL" => "EMAIL", _ => "DISPLAY" };
     let mut l = vec!["BEGIN:VALARM".to_string(), format!("ACTION:{action}")];
-    l.push(match a.at {
-        Some(at) => format!("TRIGGER;VALUE=DATE-TIME:{}", ical::to_utc(at, tz).format("%Y%m%dT%H%M%SZ")),
-        None if a.related_end => format!("TRIGGER;RELATED=END:{}", fmt_trigger_offset(a.minutes)),
-        None => format!("TRIGGER:{}", fmt_trigger_offset(a.minutes)),
+    let src = a.idx.and_then(|i| raw.and_then(|r| r.alarms.get(i)));
+    // an unchanged absolute trigger: the stored line as written — the editor's wall clock cannot tell the two passes
+    // of the hour a DST change repeats apart (`ical::to_utc` takes the first), so a round trip moved such a trigger
+    // 1 h earlier (test `an_absolute_trigger_in_the_repeated_hour_survives_a_save`)
+    let kept = a.at.and_then(|at| src.and_then(|s| kept_utc(s, "TRIGGER", at, tz)));
+    l.push(match (kept, a.at) {
+        (Some(k), _) => k,
+        (None, Some(at)) => format!("TRIGGER;VALUE=DATE-TIME:{}", ical::to_utc(at, tz).format("%Y%m%dT%H%M%SZ")),
+        (None, None) if a.related_end => format!("TRIGGER;RELATED=END:{}", fmt_trigger_offset(a.minutes)),
+        (None, None) => format!("TRIGGER:{}", fmt_trigger_offset(a.minutes)),
     });
     let text = if a.description.trim().is_empty() { summary } else { a.description.trim() };
     if action != "AUDIO" {
         l.push(format!("DESCRIPTION:{}", ical::escape(text)));
     }
-    let src = a.idx.and_then(|i| raw.and_then(|r| r.alarms.get(i)));
     if action == "EMAIL" {
         let subject = if a.summary.trim().is_empty() { summary } else { a.summary.trim() };
         l.push(format!("SUMMARY:{}", ical::escape(subject)));
@@ -237,11 +288,20 @@ pub(crate) fn build_valarm(a: &Alarm, summary: &str, raw: Option<&RawMaster>, tz
         l.push(format!("PROXIMITY:{p}"));
     }
     if let Some(ack) = a.acknowledged {
-        l.push(format!("ACKNOWLEDGED:{}", ical::to_utc(ack, tz).format("%Y%m%dT%H%M%SZ")));
+        l.push(src.and_then(|s| kept_utc(s, "ACKNOWLEDGED", ack, tz)).unwrap_or_else(|| format!("ACKNOWLEDGED:{}", ical::to_utc(ack, tz).format("%Y%m%dT%H%M%SZ"))));
     }
     if let Some(src) = src {
         l.extend(src.iter().filter(|x| !alarm_line_managed(x, action)).cloned());
     }
     l.push("END:VALARM".into());
     l
+}
+
+/// The stored `name` line of an alarm when its UTC value reads as `local` in `tz` (what `parse_alarm` made of it):
+/// the value the editor left alone, kept as written.
+fn kept_utc(src: &[String], name: &str, local: NaiveDateTime, tz: chrono_tz::Tz) -> Option<String> {
+    let line = src.iter().find(|x| prop_name(x) == name)?;
+    let (_, _, value) = ical::split_line(line);
+    let utc = NaiveDateTime::parse_from_str(value.trim().strip_suffix('Z')?, "%Y%m%dT%H%M%S").ok()?;
+    (chrono::Utc.from_utc_datetime(&utc).with_timezone(&tz).naive_local() == local).then(|| line.clone())
 }

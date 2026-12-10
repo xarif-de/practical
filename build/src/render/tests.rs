@@ -28,7 +28,7 @@ fn foreign_event_data_stays_text() {
     let i = Instance {
         principal: "p".into(), cal_id: "c".into(), cal_name: x.into(), color: "#112233".into(), object_id: "o\"><xss>.ics".into(), uid: x.into(),
         summary: x.into(), location: x.into(), description: x.into(), start: d.and_hms_opt(9, 0, 0).unwrap(), end: d.and_hms_opt(10, 0, 0).unwrap(),
-        all_day: false, recurring: false, categories: vec![x.into()], alarm_minutes: None, alarms: vec![], is_group: true, cancelled: false,
+        all_day: false, recurring: false, categories: vec![x.into()], alarm_minutes: None, alarms: vec![], triggers: vec![], is_group: true, cancelled: false,
     };
     let link = |uri: &str| Link { kind: "url".into(), uri: uri.into(), label: x.into(), ..Default::default() };
     let det = EventDetail {
@@ -104,7 +104,7 @@ fn week_draws_each_multi_day_bar_once_and_lines_in_lanes() {
         principal: "p".into(), cal_id: "c".into(), cal_name: "".into(), color: "#112233".into(), object_id: format!("{s}.ics"), uid: s.into(),
         summary: s.into(), location: "".into(), description: "".into(), start: from.and_hms_opt(if all_day { 0 } else { 10 }, 0, 0).unwrap(),
         end: if all_day { to.and_hms_opt(0, 0, 0).unwrap() } else { to.and_hms_opt(11, 0, 0).unwrap() }, all_day, recurring: false, categories: vec![],
-        alarm_minutes: None, alarms: vec![], is_group: false, cancelled: false,
+        alarm_minutes: None, alarms: vec![], triggers: vec![], is_group: false, cancelled: false,
     };
     let insts = [ev("M1", day(9), day(13), true), ev("M2", day(9), day(12), true), ev("A", day(9), day(9), false), ev("M3", day(11), day(14), true), ev("C", day(11), day(11), false), ev("M4", day(14), day(18), true)];
     let l = L::new("de", crate::i18n::I18n::load());
@@ -148,7 +148,7 @@ fn week_lanes_stop_at_max_lane() {
     let ev = |n: usize| Instance {
         principal: "p".into(), cal_id: "c".into(), cal_name: "".into(), color: "#112233".into(), object_id: format!("e{n}.ics"), uid: format!("e{n}"),
         summary: format!("E{n}").into(), location: "".into(), description: "".into(), start: day(9).and_hms_opt(0, 0, 0).unwrap(), end: day(13).and_hms_opt(0, 0, 0).unwrap(),
-        all_day: true, recurring: false, categories: vec![], alarm_minutes: None, alarms: vec![], is_group: false, cancelled: false,
+        all_day: true, recurring: false, categories: vec![], alarm_minutes: None, alarms: vec![], triggers: vec![], is_group: false, cancelled: false,
     };
     let insts: Vec<Instance> = (0..8).map(ev).collect();
     let html = week_blocks(day(9), 1, day(1), &insts, &L::new("de", crate::i18n::I18n::load()), &HashMap::new());

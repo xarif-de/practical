@@ -1,10 +1,14 @@
-//! Browser push reminders: every minute, look one hour ahead for
-//! VALARM triggers of the subscribers' events, send once, remember in
-//! `practical_alarms_sent` so a restart never repeats a reminder.
+//! Browser push reminders: every minute, fire the VALARM triggers of the subscribers' events and tasks that are
+//! due, once each: `practical_alarms_sent` records a reminder before it goes out, so neither a failed record nor
+//! a restart repeats it.
 //!
 //! - [`spawn_reminder_loop`] ticks every 60 s (first tick at once; only with a VAPID key).
 //! - [`Plan`] holds the reminders to fire. It is rebuilt only when the [`crate::db::Watch`] stamp moved, a
 //!   user's day changed or a retry is due (backoff 1…16 min). The fire window is [now−2 min, now+1 min].
+//! - Events are planned by trigger date: each calendar's instances are read around today shifted by every
+//!   reach (anchor − trigger) its alarms use ([`ReachCache`], up to [`MAX_REACH_DAYS`]).
+//! - Catch-up: every completed round stores its time (`practical_push_tick`); the first rounds after a start
+//!   also fire what fell due since then, at most [`CATCH_UP`] back. Older reminders stay dropped.
 //! - A push service answering 404 or 410 drops the subscription.
 //! - guard.rs: the push hosts the server may POST to, and per-subscription isolation (one failing
 //!   subscription or calendar does not stop the round).
@@ -17,6 +21,7 @@ use crate::domain::prefs;
 use crate::domain::tasks;
 use crate::state::{AppState, SharedState};
 use chrono::{Duration, NaiveDate, Utc};
+use events::Trigger;
 use rustical_store::auth::AuthenticationProvider;
 use sqlx::Row;
 use std::time::Duration as StdDuration;
@@ -256,6 +261,123 @@ pub struct Plan {
     retry_at: Option<(chrono::DateTime<Utc>, i64)>,
     /// rounds that computed the reminders (not only checked the window)
     pub builds: usize,
+    /// whether the first round ran (it reads the last round's time before this process)
+    started: bool,
+    /// after a start: fire window from here (`CATCH_UP`), until a round's plan built without error
+    catch_up: Option<chrono::DateTime<Utc>>,
+}
+
+/// How far back the first rounds after a downtime fire what fell due in it.
+pub const CATCH_UP: Duration = Duration::minutes(30);
+
+/// The widest reach (anchor − trigger) planned, in days: the presets' bound (`validate_presets`, `parse_offsets`).
+/// A trigger further from its anchor does not fire.
+pub const MAX_REACH_DAYS: i64 = 366;
+
+/// One object's reaches in whole days (`(anchor − trigger).div_euclid(1 day)`, minutes counted exactly), deduplicated.
+/// The anchor of a relative trigger is its start or end — the window around it holds the instance either way,
+/// as `events::instances` returns what touches the window; an absolute trigger counts from its component's start.
+fn reach_of(obj: &rustical_ical::CalendarObject, tz: chrono_tz::Tz) -> Vec<i64> {
+    let caldata::CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else { return vec![] };
+    let mut out = vec![];
+    for ev in std::iter::once(main).chain(overrides.iter()) {
+        let start = crate::domain::ical::local(&ev.dtstart.0, tz).0;
+        for t in Trigger::of_event(ev, tz) {
+            let minutes = match t {
+                Trigger::Rel { days, secs, .. } => days.saturating_mul(-1440).saturating_sub(secs / 60),
+                Trigger::At(at) => match crate::domain::ical::wall_to_utc(start, tz) {
+                    Some(s) => (s - at).num_minutes(),
+                    None => continue,
+                },
+            };
+            if minutes.abs() <= MAX_REACH_DAYS * 1440 {
+                out.push(minutes.div_euclid(1440));
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The reaches of each event calendar's alarms at a synctoken and zone (`reach_of` per object), caught up
+/// through the store's change log like `tasks::TaskCache`: a write re-reads only what changed.
+#[derive(Default)]
+pub struct ReachCache(std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<CalReach>>>);
+
+pub struct CalReach {
+    token: i64,
+    tz: chrono_tz::Tz,
+    objects: std::collections::HashMap<String, Vec<i64>>,
+    /// the union over `objects`, ascending
+    pub days: Vec<i64>,
+}
+
+impl CalReach {
+    fn new(token: i64, tz: chrono_tz::Tz, objects: std::collections::HashMap<String, Vec<i64>>) -> Self {
+        let mut days: Vec<i64> = objects.values().flatten().copied().collect();
+        days.sort_unstable();
+        days.dedup();
+        Self { token, tz, objects, days }
+    }
+}
+
+/// `cal`'s alarm reaches, from `ReachCache` when its synctoken and zone did not move.
+pub async fn reach(state: &AppState, cal: &collections::CalInfo, tz: chrono_tz::Tz) -> crate::error::AppResult<std::sync::Arc<CalReach>> {
+    let k = cal.auth.cache_key();
+    let cached = state.caches.reach.0.lock().unwrap().get(&k).cloned().filter(|c| c.tz == tz);
+    if let Some(c) = &cached
+        && c.token == cal.synctoken
+    {
+        return Ok(c.clone());
+    }
+    let of = |id: &str, obj: &rustical_ical::CalendarObject| events::per_object(&format!("{}/{}/{id}", cal.principal, cal.id), || reach_of(obj, tz)).unwrap_or_default();
+    let fresh = match cached {
+        Some(c) => {
+            let (changed, deleted, token) = state.collections().sync_changes(&cal.auth, c.token).await?;
+            let mut objects = c.objects.clone();
+            for id in deleted {
+                objects.remove(&id);
+            }
+            for (id, obj) in changed {
+                let r = of(&id, &obj);
+                if r.is_empty() {
+                    objects.remove(&id);
+                } else {
+                    objects.insert(id, r);
+                }
+            }
+            CalReach::new(token, tz, objects)
+        }
+        None => {
+            // the token first: a write racing the read is then caught up next time, never lost
+            let token = state.collections().calendar_token(&cal.auth).await?;
+            let objects = state.collections().objects(&cal.auth).await?.into_iter().map(|(id, obj)| (of(&id, &obj), id)).filter(|(r, _)| !r.is_empty()).map(|(r, id)| (id, r)).collect();
+            CalReach::new(token, tz, objects)
+        }
+    };
+    let fresh = std::sync::Arc::new(fresh);
+    let mut m = state.caches.reach.0.lock().unwrap();
+    // a round that read before a write must not replace the newer token's entry
+    if m.get(&k).is_none_or(|c| c.token <= fresh.token) {
+        m.insert(k, fresh.clone());
+    }
+    Ok(fresh)
+}
+
+/// The instance windows `[from, to)` a plan for `today` reads for these reaches, overlaps merged. A trigger fires
+/// on today's rounds when its local date is today−1 (`CATCH_UP` back over midnight) … today+1 (the minute
+/// ahead); its anchor lies `reach` days (+ less than one) after it, ±1 day for a DST hour.
+fn windows(today: NaiveDate, days: &[i64]) -> Vec<(NaiveDate, NaiveDate)> {
+    let mut out: Vec<(NaiveDate, NaiveDate)> = vec![];
+    for &d in days {
+        let (Some(from), Some(to)) = (today.checked_add_signed(Duration::days(d - 2)), today.checked_add_signed(Duration::days(d + 4))) else { continue };
+        match out.last_mut() {
+            Some(last) if from <= last.1 => last.1 = last.1.max(to),
+            _ => out.push((from, to)),
+        }
+    }
+    out
 }
 
 /// A reminder a round recorded as sent: principal, tag, trigger (RFC 3339), payload.
@@ -324,24 +446,47 @@ async fn plan_for(state: &AppState, now: chrono::DateTime<Utc>, principal: Strin
     let today: NaiveDate = now.with_timezone(&tz).date_naive();
     // never from a share: its alarms are the owner's (a view carries none anyway)
     let cals: Vec<_> = collections::calendars_for(state, &user, false).await.map_err(|e| e.to_string())?.into_iter().filter(|c| !c.view.is_copy()).collect();
-    // a reminder can only fire in the next minutes if its anchor is within a few days
+    // tasks are filtered by their trigger's date; events by their instance's, read where each reach puts it
     let from = today - Duration::days(1);
     let to = today + Duration::days(4);
     let mut fires: Vec<Fire> = vec![];
-    let (instances, failed_ev) = per_calendar(&cals, |c| async move { events::instances(state, &c, from, to, tz).await }).await;
-    for i in instances {
-        let start_utc = crate::domain::ical::to_utc(i.start, tz);
-        let when = if i.all_day { i.start.format("%d.%m.").to_string() } else { i.start.format("%H:%M").to_string() };
-        for m in i.alarms.iter().copied() {
-            fires.push(Fire {
-                cal_id: i.cal_id.clone(),
-                object_id: i.object_id.clone(),
-                trigger: start_utc - Duration::minutes(m),
-                title: i.summary.to_string(),
-                body: format!("{when} · {}", i.cal_name),
-                url: format!("/calendar?view=day&date={}", i.start_date()),
-                tag: i.key(),
-            });
+    let mut by_window: std::collections::BTreeMap<(NaiveDate, NaiveDate), Vec<collections::CalInfo>> = Default::default();
+    let mut failed_ev = None;
+    for cal in cals.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
+        match crate::tasks::guarded("push reminder plan", reach(state, cal, tz)).await {
+            Some(Ok(r)) => {
+                for w in windows(today, &r.days) {
+                    by_window.entry(w).or_default().push(cal.clone());
+                }
+            }
+            Some(Err(e)) => failed_ev = Some(format!("{}/{}: {e}", cal.principal, cal.id)),
+            None => failed_ev = Some(format!("{}/{}: panicked", cal.principal, cal.id)),
+        }
+    }
+    // an instance in two windows, an absolute trigger on every instance of a series, a VALARM stored twice: one each
+    let mut seen = std::collections::HashSet::new();
+    for ((wf, wt), wcals) in by_window {
+        let (instances, failed) = per_calendar(&wcals, |c| async move { events::instances(state, &c, wf, wt, tz).await }).await;
+        failed_ev = failed.or(failed_ev);
+        // a cancelled event (or occurrence) does not take place: no reminder, as for a cancelled task
+        for i in instances.into_iter().filter(|i| !i.cancelled) {
+            let when = if i.all_day { i.start.format("%d.%m.").to_string() } else { i.start.format("%H:%M").to_string() };
+            for t in &i.triggers {
+                let anchor = if matches!(t, Trigger::Rel { end: true, .. }) { i.end } else { i.start };
+                let Some(trigger) = t.fire(Some(anchor), tz) else { continue };
+                if !seen.insert((i.cal_id.clone(), i.object_id.clone(), trigger)) {
+                    continue;
+                }
+                fires.push(Fire {
+                    cal_id: i.cal_id.clone(),
+                    object_id: i.object_id.clone(),
+                    trigger,
+                    title: i.summary.to_string(),
+                    body: format!("{when} · {}", i.cal_name),
+                    url: format!("/calendar?view=day&date={}", i.start_date()),
+                    tag: i.key(),
+                });
+            }
         }
     }
     // the same for tasks: their reminders used to be stored and shown but never fired
@@ -355,7 +500,7 @@ async fn plan_for(state: &AppState, now: chrono::DateTime<Utc>, principal: Strin
         fires.push(Fire {
             cal_id: r.cal_id.clone(),
             object_id: r.object_id.clone(),
-            trigger: crate::domain::ical::to_utc(r.at, tz),
+            trigger: r.fires,
             title: r.summary.clone(),
             body: if when.is_empty() { r.cal_name.clone() } else { format!("{when} · {}", r.cal_name) },
             url: "/tasks".to_string(),
@@ -382,6 +527,10 @@ async fn tick_with<Fut>(state: &SharedState, plan: &mut Plan, stamp: Option<(u64
 where
     Fut: std::future::Future<Output = Result<(), Failure>>,
 {
+    if !plan.started {
+        plan.started = true;
+        plan.catch_up = catch_up_from(state, now).await;
+    }
     let current = stamp.is_some() && plan.stamp == stamp && plan.users.iter().all(|u| now.with_timezone(&u.tz).date_naive() == u.today) && plan.retry_at.is_none_or(|(at, _)| now < at);
     if !current {
         let backoff = plan.retry_at.map_or(1, |(_, m)| (m * 2).min(MAX_RETRY_MINUTES));
@@ -399,20 +548,31 @@ where
             }
         }
     }
+    // fire window: trigger within [now-2min, now+1min] (the poll runs every minute); after a start back to the
+    // last round before it, at most `CATCH_UP`
+    let earliest = plan.catch_up.map_or(now, |c| c.max(now - CATCH_UP)).min(now - Duration::minutes(2));
     let mut fired = vec![];
     let mut sent = 0;
     for u in &plan.users {
         let (principal, subs) = (&u.principal, &u.subs);
         for fire in &u.fires {
-            // fire window: trigger within [now-2min, now+1min] (the poll runs every minute)
-            if fire.trigger < now - Duration::minutes(2) || fire.trigger > now + Duration::minutes(1) {
+            if fire.trigger < earliest || fire.trigger > now + Duration::minutes(1) {
                 continue;
             }
             let key_trigger = fire.trigger.to_rfc3339();
+            // a read first: an INSERT OR IGNORE for each of the window's 3 rounds would be a write per round
             let already: i64 = sqlx::query("SELECT count(*) AS n FROM practical_alarms_sent WHERE principal = ? AND cal_id = ? AND object_id = ? AND trigger_at = ?")
                 .bind(principal).bind(&fire.cal_id).bind(&fire.object_id).bind(&key_trigger)
                 .fetch_one(&state.db).await.map_err(|e| e.to_string())?.get("n");
             if already > 0 {
+                continue;
+            }
+            // recorded BEFORE it goes out, and only by the round whose row it is: a record that fails, or a crash
+            // after the delivery, never sends it twice (test `a_reminder_that_cannot_be_recorded_is_not_sent`)
+            let rec = sqlx::query("INSERT OR IGNORE INTO practical_alarms_sent (principal, cal_id, object_id, trigger_at) VALUES (?, ?, ?, ?)")
+                .bind(principal).bind(&fire.cal_id).bind(&fire.object_id).bind(&key_trigger)
+                .execute(&state.db).await.map_err(|e| e.to_string())?;
+            if rec.rows_affected() != 1 {
                 continue;
             }
             let payload = serde_json::json!({ "title": fire.title, "body": fire.body, "url": fire.url, "tag": fire.tag }).to_string();
@@ -429,14 +589,32 @@ where
                     None => {}
                 }
             }
-            sqlx::query("INSERT OR IGNORE INTO practical_alarms_sent (principal, cal_id, object_id, trigger_at) VALUES (?, ?, ?, ?)")
-                .bind(principal).bind(&fire.cal_id).bind(&fire.object_id).bind(&key_trigger)
-                .execute(&state.db).await.map_err(|e| e.to_string())?;
             fired.push(Fired { principal: principal.clone(), tag: fire.tag.clone(), trigger: key_trigger, payload });
         }
     }
+    if plan.retry_at.is_none() {
+        plan.catch_up = None;
+    }
     Ok((fired, sent))
 }
+
+/// Where the first round after a start fires from: the last completed round before it (`practical_push_tick`,
+/// written by `spawn_reminder_loop`), at most `CATCH_UP` back. `None`: no round recorded (a first start), or
+/// one within the normal window.
+async fn catch_up_from(state: &AppState, now: chrono::DateTime<Utc>) -> Option<chrono::DateTime<Utc>> {
+    let last: Option<String> = match sqlx::query_scalar("SELECT at FROM practical_push_tick WHERE id = 1").fetch_optional(&state.db).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!("push reminder loop: the last round's time: {e}");
+            None
+        }
+    };
+    let last = chrono::DateTime::parse_from_rfc3339(&last?).ok()?.with_timezone(&Utc);
+    (last < now - Duration::minutes(2)).then(|| last.max(now - CATCH_UP))
+}
+
+/// The SQL `spawn_reminder_loop` stores a completed round's time with (RFC 3339 UTC).
+const TICK_SQL: &str = "INSERT INTO practical_push_tick (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at";
 
 /// Housekeeping of the sent-log (the hourly purger, `tasks::spawn_trash_purger`): a row only guards
 /// its trigger's fire window of minutes, 30 days is a wide margin.
@@ -458,9 +636,17 @@ pub fn spawn_reminder_loop(state: SharedState) {
             t.tick().await;
             // the stamp BEFORE the reads: a commit racing them moves it, so the next round rebuilds
             let stamp = watch.stamp().await;
-            match crate::tasks::guarded("push reminder loop", tick(&state, &mut plan, stamp, crate::clock::now())).await {
-                Some(Ok((_, 0))) => {}
-                Some(Ok((_, n))) => tracing::info!("push reminders sent: {n}"),
+            let now = crate::clock::now();
+            match crate::tasks::guarded("push reminder loop", tick(&state, &mut plan, stamp, now)).await {
+                Some(Ok((_, n))) => {
+                    if n > 0 {
+                        tracing::info!("push reminders sent: {n}");
+                    }
+                    // through the watch's own connection: its stamp stays, so this write costs no rebuild
+                    if let Err(e) = watch.write_unseen(TICK_SQL, &now.to_rfc3339()).await {
+                        tracing::warn!("push reminder loop: storing the round's time: {e}");
+                    }
+                }
                 Some(Err(e)) => tracing::warn!("push reminder loop: {e}"),
                 // half-built after a panic: start over
                 None => plan = Plan::default(),
@@ -473,3 +659,5 @@ pub fn spawn_reminder_loop(state: SharedState) {
 pub(crate) mod guard;
 #[cfg(test)]
 mod pinned;
+#[cfg(test)]
+mod tests;
