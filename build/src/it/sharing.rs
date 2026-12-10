@@ -55,6 +55,31 @@ async fn sharees_list_their_copies() {
 }
 
 #[tokio::test]
+async fn a_sharee_keeps_following_what_it_did_not_change() {
+    let w = seed_shared().await;
+    let app = &w.s.app;
+    let dave_p = app.principal("dave").await;
+    let cal = || async { crate::domain::collections::calendars_for(&app.state, &dave_p, false).await.unwrap().into_iter().find(|c| c.id == w.privat_copy).map(|c| (c.displayname, c.color)).unwrap() };
+    let ab = || async { crate::domain::collections::addressbooks_for(&app.state, &dave_p, false).await.unwrap().into_iter().find(|a| a.id == w.team_ab_dave_copy).map(|a| (a.displayname, a.color)).unwrap() };
+    let (mut alice, mut bob, mut dave) = (app.login("alice").await, app.login("bob").await, app.login("dave").await);
+    let own_cal = format!("/settings/calendars/alice/{}/update", w.s.privat);
+    // the settings form posts the shown name with a new colour: the name keeps following the owner's
+    let (n, _) = cal().await;
+    dave.post_form_json(&format!("/settings/calendars/dave/{}/update", w.privat_copy), &[("name", n.as_str()), ("color", "#123456")]).await.ok();
+    alice.post_form(&own_cal, &[("name", "Privat Zwei"), ("color", "#30b46c"), ("description", "")]).await;
+    assert_eq!(cal().await, ("Privat Zwei".into(), "#123456".into()));
+    // and the other way round: a new name with the shown colour; the colour follows again once it is the owner's
+    dave.post_form_json(&format!("/settings/calendars/dave/{}/update", w.privat_copy), &[("name", "Daves Sicht"), ("color", "#30B46C")]).await.ok();
+    alice.post_form(&own_cal, &[("name", "Privat Drei"), ("color", "#445566"), ("description", "")]).await;
+    assert_eq!(cal().await, ("Daves Sicht".into(), "#445566".into()));
+    // an address book share: the same
+    let (n, _) = ab().await;
+    dave.post_form_json(&format!("/settings/addressbooks/dave/{}/update", w.team_ab_dave_copy), &[("name", n.as_str()), ("color", "#123456")]).await.ok();
+    bob.post_form(&format!("/settings/addressbooks/bob/{}/update", w.team_ab), &[("name", "Teamkontakte Neu"), ("color", "#34c759"), ("description", "")]).await;
+    assert_eq!(ab().await, ("Teamkontakte Neu".into(), "#123456".into()));
+}
+
+#[tokio::test]
 async fn a_read_copy_shows_only_what_the_owner_allows_and_takes_no_writes() {
     let w = seed_shared().await;
     let app = &w.s.app;
