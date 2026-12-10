@@ -29,7 +29,9 @@ Where code lives: the Rust API doc (`mise run doc`, starts at `build/src/main.rs
   bench dirs land there; ref/out dirs elsewhere fail. The mise tasks delegate; cargo.sh, build-server.sh, gate.sh,
   seed.sh (stage 1 = docker on the host first), bench.mjs re-exec themselves; global-setup.mjs refuses a
   host Playwright. Ports are the container's own (no clash between worktrees, none published). Every vm.sh run holds
-  `~/.cache/practical-e2e/heavy.lock` (host flock) → runs of all worktrees queue host-wide.
+  `~/.cache/practical-e2e/heavy.lock` (host flock) → runs of all worktrees queue host-wide; inside it vm.sh also takes a slot
+  of the fleet's `~/git/xarif.de/ai/aimantic/tools/colima-lock.sh` (USER 2026-12-10: max 2 heavy runs on the Mac; a
+  command line naming `bench` takes both slots, `--exclusive`; skipped for `--serve` and where the tool is missing).
 - `e2e/cargo.sh <sub> [args]` (= `mise run test` for `test`): toolchain from `build/rust-toolchain.toml` (cargo.sh
   exports it as `RUSTUP_TOOLCHAIN`), target `E2E_TARGET_DIR` (VM: /target; native default
   `~/.cache/practical-e2e/target-<hash of path>`), cargo via `E2E_CARGO` (VM: mbx), inputs touched by content hash

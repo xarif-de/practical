@@ -45,6 +45,15 @@ if [ -z "$SERVE" ] && [ -z "${PRACTICAL_HEAVY_LOCK:-}" ]; then
     $SIG{$_} = do { my $s = $_; sub { kill $s, $pid } } for qw(INT TERM HUP); # → the trap below stops the container side
     waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8);' -- "$0" "$@"
 fi
+# the Mac's shared Colima budget (USER 2026-12-10: at most 2 heavy runs at once across all agents): inside heavy.lock,
+# take a slot of the fleet lock as well — one for a build/test run, both for a benchmark (its numbers need a quiet
+# host). Skipped for the dev server (--serve, long-lived) and where the lock tool is not installed (other hosts).
+COLIMA_LOCK=${COLIMA_LOCK:-$HOME/git/xarif.de/ai/aimantic/tools/colima-lock.sh}
+if [ -z "$SERVE" ] && [ -z "${PRACTICAL_COLIMA_LOCK:-}" ] && [ -x "$COLIMA_LOCK" ]; then
+  export PRACTICAL_COLIMA_LOCK=1
+  case "$*" in *bench*) EXCL=--exclusive ;; *) EXCL= ;; esac
+  exec "$COLIMA_LOCK" --label "practical $(basename "$REPO")" $EXCL --with-lock "$0" "$@"
+fi
 if [ "${E2E_NATIVE:-}" = 1 ]; then
   echo "vm.sh: E2E_NATIVE=1 — running natively on the host (diagnosis only)" >&2
   export E2E_VM_INSIDE=1; exec "$@"
