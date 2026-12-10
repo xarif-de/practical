@@ -433,9 +433,21 @@ pub async fn create_link(state: &AppState, user: &Principal, owner: &str, accoun
     Ok(id)
 }
 
+/// Changes a link's direction or interval. `link_of` checked the caller; a group member may change a link another member
+/// made, but only its maker may make it write ("both"): the writes go out on the maker's account and app password
+/// (it/remote.rs `every_member_of_the_group_sees_and_manages_its_link`). As on creation (`take::take`), a remote
+/// collection that is not writable stays pull-only.
 pub async fn set_link(state: &AppState, user: &Principal, id: &str, two_way: Option<bool>, every_min: Option<i64>) -> AppResult<()> {
     let link = link_of(state, user, id).await?;
-    // link_of checked the caller; a group member may change a link another member made
+    if two_way == Some(true) && !link.two_way {
+        if link.principal != user.id {
+            return Err(AppError::Rejected(axum::http::StatusCode::FORBIDDEN, crate::error::Msg { key: "err-remote-both-maker", args: vec![] }));
+        }
+        let (_, dav) = dav_for(state, &link).await?;
+        if !take::meta(&dav, link.kind, &link.href).await?.writable {
+            return Err(AppError::bad("err-remote-read-only"));
+        }
+    }
     sqlx::query("UPDATE practical_remote_links SET direction = ?, every_min = ? WHERE id = ?")
         .bind(if two_way.unwrap_or(link.two_way) { "both" } else { "pull" })
         .bind(every_min.unwrap_or(link.every_min).clamp(MIN_EVERY_MIN, MAX_EVERY_MIN))

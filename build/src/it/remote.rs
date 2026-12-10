@@ -579,6 +579,15 @@ async fn every_member_of_the_group_sees_and_manages_its_link() {
     bob.json(Method::POST, &format!("/settings/remote/link/{link}"), json!({"direction": "pull"})).await.ok();
     let alice = s.app.principal("alice").await;
     assert!(!crate::domain::remote::link_of(&s.app.state, &alice, &link).await.unwrap().two_way, "bob's 'pull' did not land");
+    // but only alice may make it write again: the writes would go out on her account
+    let r = bob.json(Method::POST, &format!("/settings/remote/link/{link}"), json!({"direction": "both"})).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(r.body.contains("Nur wer diese Synchronisation eingerichtet hat"), "{}", r.body);
+    assert!(!crate::domain::remote::link_of(&s.app.state, &alice, &link).await.unwrap().two_way, "bob made alice's link write");
+    // alice may; first the remote collection is asked whether it takes writes (here no key unseals her password)
+    let r = alice_web.json(Method::POST, &format!("/settings/remote/link/{link}"), json!({"direction": "both"})).await;
+    assert!(r.body.contains("fehlt dem Server ein Schlüssel"), "{} {}", r.status, r.body);
+    assert!(!crate::domain::remote::link_of(&s.app.state, &alice, &link).await.unwrap().two_way, "switched without asking the server");
 
     // and ends it: gone for both, the calendar stays
     bob.json(Method::POST, &format!("/settings/remote/link/{link}"), json!({"action": "remove"})).await.ok();
