@@ -4,8 +4,8 @@
 //!
 //! - [`complete_ics`] adds what caldata needs and many files lack: PRODID, VERSION, UID, DTSTAMP.
 //! - Limits: [`IMPORT_MAX_BYTES`] (8 MiB), [`IMPORT_MAX_OBJECTS`] (10 000), [`IMPORT_MAX_OBJECT_BYTES`]; the
-//!   routes that import into a new collection accept a 32 MiB body ([`crate::routes::settings`]).
-//! - `.ics` imports merge by UID (a known UID is overwritten).
+//!   import routes accept a 32 MiB body ([`crate::routes::settings`]); a UTF-8 BOM in front of a file is ignored.
+//! - Imports into an existing collection merge by UID (a known UID is overwritten under its stored name).
 //! - A new collection is prefilled from X-WR-CALNAME, X-WR-CALDESC, X-WR-CALCOLOR, X-WR-TIMEZONE (and
 //!   X-APPLE-CALENDAR-COLOR); the X-WR-* lines are dropped from the stored objects.
 //! - A `.vcf` contact without UID gets one.
@@ -111,8 +111,14 @@ pub const IMPORT_MAX_OBJECTS: usize = 10_000;
 pub const IMPORT_MAX_OBJECT_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const IMPORT_CHUNK: usize = 500;
 
-fn too_large(size: usize, limit: usize) -> AppError {
+pub(crate) fn too_large(size: usize, limit: usize) -> AppError {
     AppError::BadRequest(crate::error::Msg { key: "err-import-too-large", args: vec![("size", size.to_string()), ("limit", limit.to_string())] })
+}
+
+/// The text without a leading UTF-8 byte order mark (Windows editors write one; caldata reads it as part of
+/// the first line and answers "missing header": `it::settings::a_bom_is_ignored_on_import`).
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
 /// One VCALENDAR of a file as slices of its text: its own lines (BEGIN line, properties with their
@@ -248,10 +254,11 @@ async fn file_objects(ics: &[u8], new_calendar: bool) -> AppResult<(Vec<(String,
         return Err(too_large(ics.len(), IMPORT_MAX_BYTES));
     }
     let text = String::from_utf8_lossy(ics);
-    let cals = split_calendars(&text);
+    let text = without_bom(&text);
+    let cals = split_calendars(text);
     if cals.is_empty() {
         // no complete VCALENDAR: caldata names what is wrong with the text (or finds nothing in it)
-        parse_chunk(&text, new_calendar, &mut vec![])?;
+        parse_chunk(text, new_calendar, &mut vec![])?;
     }
     let n: usize = cals.iter().map(|c| c.groups.len()).sum();
     if n > IMPORT_MAX_OBJECTS {
@@ -289,7 +296,9 @@ fn store_chunk(chunk: &[(String, String)]) -> AppResult<Vec<(String, CalendarObj
 }
 
 /// Imports every VEVENT/VTODO/VJOURNAL object of an .ics file into an EXISTING
-/// calendar; objects with a known UID are overwritten (merge). Written in chunks of `IMPORT_CHUNK` objects (one
+/// calendar; objects with a known UID are overwritten (merge) under the name the calendar has them by: RustiCal's
+/// overwrite is `REPLACE INTO` on UNIQUE(principal, cal_id, uid), so a write under another name would delete
+/// that object without a change-log entry for its name (`it::settings::an_import_keeps_the_name_of_a_known_uid`). Written in chunks of `IMPORT_CHUNK` objects (one
 /// transaction each, so other users' saves get the write lock in between) after the whole file was checked.
 /// Returns (stored, refused, without reminders): through a share an object its rules refuse is skipped, the rest is
 /// written (`Collections::put_copy_objects_skipping`), and the reminders the file carries are dropped (a share keeps
@@ -301,20 +310,20 @@ pub async fn import_calendar(state: &AppState, user: &Principal, principal: &str
     if objects.is_empty() {
         return Err(AppError::bad("err-no-calendar-objects"));
     }
+    // a known UID is replaced under the name it has (through a share a new name with it would be refused)
+    let known: std::collections::HashMap<String, String> = state.collections().objects(&cal).await?.into_iter().map(|(id, o)| (o.get_uid().to_string(), id)).collect();
+    let named = |chunk: &[(String, String)]| -> AppResult<Vec<(String, CalendarObject)>> { Ok(store_chunk(chunk)?.into_iter().map(|(uid, o)| (known.get(&uid).cloned().unwrap_or(uid), o)).collect()) };
     if cal.is_own() {
         for chunk in objects.chunks(IMPORT_CHUNK) {
-            state.collections().put_objects(&cal, store_chunk(chunk)?, true).await?;
+            state.collections().put_objects(&cal, named(chunk)?, true).await?;
         }
         return Ok((objects.len(), 0, 0));
     }
     let alarms = objects.iter().filter(|(_, t)| t.to_ascii_uppercase().contains("BEGIN:VALARM")).count();
-    // through a share a known UID is replaced under the name it has (a new name with it would be refused); one the
-    // share refuses (an object seen shortened, the UID of a hidden one) is skipped, as the store writes one by one
-    let known: std::collections::HashMap<String, String> = state.collections().objects(&cal).await?.into_iter().map(|(id, o)| (o.get_uid().to_string(), id)).collect();
+    // one the share refuses (an object seen shortened, the UID of a hidden one) is skipped, as the store writes one by one
     let mut refused = 0;
     for chunk in objects.chunks(IMPORT_CHUNK) {
-        let chunk = store_chunk(chunk)?.into_iter().map(|(uid, o)| (known.get(&uid).cloned().unwrap_or(uid), o)).collect();
-        refused += state.collections().put_copy_objects_skipping(&cal, chunk).await?;
+        refused += state.collections().put_copy_objects_skipping(&cal, named(chunk)?).await?;
     }
     Ok((objects.len() - refused, refused, alarms))
 }
@@ -366,25 +375,32 @@ pub async fn import_new_calendar(state: &AppState, user: &Principal, n: collecti
     Ok((id, count))
 }
 
-/// Creates an address book from a .vcf file in one transaction (RustiCal's `import_addressbook`); a card
-/// without UID gets one, as RustiCal's own IMPORT does. The colour (ours, not RustiCal's) is written
-/// after the import succeeded. Returns (id, cards).
-/// Every card of a .vcf file as (id, object), all parsed before the caller writes any (a broken third card
+/// Every card of a .vcf file as (UID, object), all parsed before the caller writes any (a broken third card
 /// used to answer 400 with the first two already stored). A card without UID gets one, as
-/// RustiCal's own IMPORT does; a UID with a slash is skipped. Same size limits as an .ics import.
+/// RustiCal's own IMPORT does; a UID with a slash is skipped; a later card with the same UID replaces an
+/// earlier one (as `file_objects`: a new address book's one-transaction insert failed on the second, an
+/// existing one counted both). Same size limits as an .ics import.
 fn file_cards(vcf: &[u8]) -> AppResult<Vec<(String, AddressObject)>> {
     if vcf.len() > IMPORT_MAX_BYTES {
         return Err(too_large(vcf.len(), IMPORT_MAX_BYTES));
     }
-    let mut objects = vec![];
-    for card in VcardParser::from_slice(crate::domain::contacts::bare_params_as_type(&String::from_utf8_lossy(vcf)).as_bytes()) {
+    let mut objects: Vec<(String, AddressObject)> = vec![];
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let text = String::from_utf8_lossy(vcf);
+    for card in VcardParser::from_slice(crate::domain::contacts::bare_params_as_type(without_bom(&text)).as_bytes()) {
         let mut card = card.map_err(|e| AppError::bad1("err-vcf", "detail", e))?;
         if card.get_uid().is_none() {
             card.set_uid(Some(uuid::Uuid::new_v4().to_string()));
         }
         let id = card.get_uid().unwrap_or_default().to_string();
         if !id.is_empty() && !id.contains('/') {
-            objects.push((id, AddressObject::from(card)));
+            match at.get(&id) {
+                Some(&i) => objects[i].1 = AddressObject::from(card),
+                None => {
+                    at.insert(id.clone(), objects.len());
+                    objects.push((id, AddressObject::from(card)));
+                }
+            }
         }
         if objects.len() > IMPORT_MAX_OBJECTS {
             return Err(AppError::BadRequest(crate::error::Msg { key: "err-import-too-many", args: vec![("count", format!("> {IMPORT_MAX_OBJECTS}")), ("limit", IMPORT_MAX_OBJECTS.to_string())] }));
@@ -393,6 +409,9 @@ fn file_cards(vcf: &[u8]) -> AppResult<Vec<(String, AddressObject)>> {
     Ok(objects)
 }
 
+/// Creates an address book from a .vcf file in one transaction (RustiCal's `import_addressbook`); a card
+/// without UID gets one, as RustiCal's own IMPORT does. The colour (ours, not RustiCal's) is written
+/// after the import succeeded. Returns (id, cards).
 pub async fn import_new_addressbook(state: &AppState, user: &Principal, owner: &str, name: &str, color: &str, description: &str, vcf: &[u8]) -> AppResult<(String, usize)> {
     collections::ensure_owner(user, owner)?;
     if name.trim().is_empty() {
@@ -421,8 +440,9 @@ pub async fn import_new_addressbook(state: &AppState, user: &Principal, owner: &
     Ok((id, count))
 }
 
-/// Merges a .vcf file into an existing address book (a known UID is overwritten). Every card is parsed first;
-/// the store has no batch write for cards, so they are then written one by one.
+/// Merges a .vcf file into an existing address book: a known UID is overwritten under the name the book has it
+/// by (a card stored by a DAV client under another name would otherwise be there twice). Every card is parsed
+/// first; the store has no batch write for cards, so they are then written one by one.
 pub async fn import_addressbook(state: &AppState, user: &Principal, principal: &str, ab_id: &str, vcf: &[u8]) -> AppResult<usize> {
     let ab = collections::ensure_addressbook(state, user, principal, ab_id, Need::Read).await?;
     collections::ensure_ab_writable(&ab)?;
@@ -431,7 +451,10 @@ pub async fn import_addressbook(state: &AppState, user: &Principal, principal: &
         return Err(AppError::bad("err-no-vcards"));
     }
     let n = cards.len();
-    for (id, obj) in cards {
+    // every stored card, also one caldata rejects (`contacts::ab_cards`), by its UID line
+    let known: std::collections::HashMap<String, String> = crate::domain::contacts::ab_cards(state, &ab).await?.into_iter().filter_map(|(id, vcf)| crate::domain::contacts::raw_lines(&vcf).into_iter().find(|l| l.name == "UID").map(|l| (l.value, id))).collect();
+    for (uid, obj) in cards {
+        let id = known.get(&uid).cloned().unwrap_or(uid);
         state.collections().put_address_object(&ab, &id, obj, true, None).await?;
     }
     Ok(n)
