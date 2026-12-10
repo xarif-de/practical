@@ -54,6 +54,8 @@
       // editors' unsaved work kept (practical.authLost) — before, only the next request noticed
       es.addEventListener('auth', () => { es.close(); es = null; practical.stream(false); practical.authLost(); });
       es.addEventListener('change', ev => { let d; try { d = JSON.parse(ev.data); } catch (_) { return; } if (document.hidden) missed = true; else fire(d); });
+      // the server's stream fell behind and dropped changes (routes/api.rs `changes`): reload as after a reconnect
+      es.addEventListener('resync', () => { if (document.hidden) missed = true; else fire({ resync: true }); });
       es.onerror = () => { practical.stream(false); es.close(); es = null; broke = true; const ms = Math.min(RETRY_MAX, RETRY * 2 ** fails++); retryT = setTimeout(connect, ms + Math.random() * ms); };
     };
     addEventListener('online', () => { if (es || away) return; clearTimeout(retryT); fails = 0; connect(); });
