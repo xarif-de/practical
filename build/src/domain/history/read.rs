@@ -172,7 +172,9 @@ pub async fn visible_for(state: &AppState, user: &Principal, ids: &[i64]) -> App
     Ok(out)
 }
 
-/// Elements that exist now: (store, uid) with a head.
-pub async fn alive(state: &AppState) -> AppResult<HashSet<(String, String)>> {
-    Ok(sqlx::query("SELECT store, uid FROM practical_history_heads").fetch_all(&state.db).await?.into_iter().map(|r| (r.get("store"), r.get("uid"))).collect())
+/// Objects that exist now: (store, principal, collection, uid) with a head. By collection: a UID is unique within a
+/// collection only (an invitation lands with the same UID in every invitee's calendar), so another user's object with
+/// it does not keep a deleted one of the user's "existing".
+pub async fn alive(state: &AppState) -> AppResult<HashSet<(String, String, String, String)>> {
+    Ok(sqlx::query("SELECT store, principal, coll, uid FROM practical_history_heads").fetch_all(&state.db).await?.into_iter().map(|r| (r.get("store"), r.get("principal"), r.get("coll"), r.get("uid"))).collect())
 }

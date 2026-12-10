@@ -98,3 +98,67 @@ async fn offered_rules_reach_only_the_sharers_calendars_and_only_when_adopted() 
     let mut carol = app.login("carol").await;
     assert_eq!(carol.get_json("/api/views").await.ok().json()["people"], json!([]));
 }
+
+/// The vacation planner's planned-days figure (its first KPI)
+fn planned(body: &str) -> i64 {
+    let k = "class=\"grid2\"><div class=\"kpi\"><div><b>";
+    let at = body.find(k).unwrap_or_else(|| panic!("no kpi: {body}")) + k.len();
+    body[at..].split('<').next().unwrap().parse().unwrap()
+}
+
+/// The vacation planner's bridge-day list
+fn bridges(body: &str) -> &str {
+    let at = body.find("class=\"ybox brg\"").unwrap_or_else(|| panic!("no bridge box: {body}"));
+    &body[at..at + body[at..].find("</ul>").unwrap()]
+}
+
+#[tokio::test]
+async fn hiding_public_holidays_in_the_filter_keeps_the_days_off() {
+    let s = seed().await;
+    let app = &s.app;
+    // Mon 16.–Fri 20.11.2026 over Buß- und Bettag (Wed 18.11., DE-SN): 4 vacation days, plus the seed's 26.–30.10. (5)
+    app.put_ics("alice", &s.privat, "nov", &vevent("nov", "Urlaub Herbst", "DTSTART;VALUE=DATE:20261116\nDTEND;VALUE=DATE:20261121\nCATEGORIES:Urlaub")).await;
+    // 2027: a holiday on a Tuesday → the Monday is a bridge day
+    crate::domain::holidays::cache_put_for_test(&app.state, "DE", "DE-SN", 2027, "public2-de", &json!([{ "start": "2027-06-01", "end": "2027-06-01", "name": "Testfeiertag", "kind": "public", "nationwide": true, "source": "test", "regions": [] }]).to_string()).await;
+    let mut c = app.login("alice").await;
+    let (y26, y27) = ("/calendar?view=vacation&date=2026-10-14", "/calendar?view=vacation&date=2027-03-01");
+    assert_eq!(planned(&c.get(y26).await.ok().body.clone()), 9);
+    assert!(bridges(&c.get(y27).await.ok().body.clone()).contains("Testfeiertag"));
+    assert_eq!(c.json(Method::POST, "/settings/holiday-display", json!({ "public": false })).await.status, StatusCode::NO_CONTENT);
+    let off = c.get(y26).await.ok().body.clone();
+    assert!(!off.contains("class=\"bar hol\""), "the filter hides the holiday lane");
+    assert_eq!(planned(&off), 9, "Buß- und Bettag stays a day off");
+    assert!(bridges(&c.get(y27).await.ok().body.clone()).contains("Testfeiertag"), "the bridge day stays");
+}
+
+#[tokio::test]
+async fn a_whole_country_is_off_on_nationwide_holidays_only() {
+    let s = seed().await;
+    let app = &s.app;
+    let mut p = crate::domain::prefs::get(&app.state.db, "alice").await.unwrap();
+    p.public_regions = Some("DE".into());
+    crate::domain::prefs::set(&app.state.db, "alice", &p).await.unwrap();
+    // two Thursdays after the fixture's today: one holiday in all of Germany, one in Bavaria only
+    crate::domain::holidays::cache_put_for_test(&app.state, "DE", "", 2026, "public2-de", &json!([
+        { "start": "2026-12-24", "end": "2026-12-24", "name": "Landesweiter Testtag", "kind": "public", "nationwide": true, "source": "test", "regions": [] },
+        { "start": "2026-11-19", "end": "2026-11-19", "name": "Bayerischer Testtag", "kind": "public", "nationwide": false, "source": "test", "regions": ["DE-BY"] }
+    ]).to_string()).await;
+    app.put_ics("alice", &s.privat, "nov", &vevent("nov", "Urlaub Herbst", "DTSTART;VALUE=DATE:20261116\nDTEND;VALUE=DATE:20261121\nCATEGORIES:Urlaub")).await;
+    let mut c = app.login("alice").await;
+    let v = c.get("/calendar?view=vacation&date=2026-10-14").await.ok().body.clone();
+    assert!(v.contains("title=\"Bayerischer Testtag (BY)\""), "the lane still shows it: {v}");
+    assert_eq!(planned(&v), 10, "26.–30.10. (5) + 16.–20.11. (5): a Bavarian holiday is no day off in all of Germany");
+    let b = bridges(&v);
+    assert!(b.contains("Landesweiter Testtag") && !b.contains("Bayerischer Testtag"), "{b}");
+}
+
+#[tokio::test]
+async fn a_rule_names_each_calendar_once() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let mut cfg = c.get_json("/api/views").await.ok().json()["config"].clone();
+    let (a, b) = (format!("alice/{}", s.arbeit), format!("alice/{}", s.privat));
+    cfg["countdown"]["rules"] = json!([{ "categories": [], "cals": [a, b, a, b], "icon": "heart" }]);
+    let r = c.json(Method::PUT, "/api/views", cfg).await.ok().json();
+    assert_eq!(r["config"]["countdown"]["rules"][0]["cals"], json!([a, b]));
+}

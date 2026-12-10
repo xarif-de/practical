@@ -85,6 +85,24 @@ async fn the_change_stream_ends_when_the_server_stops() {
     assert!(ended.is_ok_and(|r| r.unwrap().is_ok()), "the stream ended after the stop signal");
 }
 
+#[tokio::test]
+async fn a_change_stream_that_falls_behind_asks_for_a_resync() {
+    use futures_util::StreamExt;
+    use tower::ServiceExt;
+    let s = seed().await;
+    let c = s.app.login("alice").await;
+    let req = axum::http::Request::builder().uri("/api/changes").header("cookie", c.cookie_header()).body(Body::empty()).unwrap();
+    let resp = s.app.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    // more changes than the channel holds (256, testkit) before the stream reads one
+    for n in 0..300 {
+        let _ = s.app.state.changes.send(crate::state::ChangeEvent { kind: "calendar", principal: "alice".into(), id: s.privat.clone(), synctoken: n });
+    }
+    let mut body = resp.into_body().into_data_stream();
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), body.next()).await.expect("a frame").expect("open").unwrap();
+    assert_eq!(std::str::from_utf8(&first).unwrap(), "event: resync\ndata: lagged\n\n");
+}
+
 /// Fails on the code before (no check): a database whose practical_* schema differs from what the
 /// migrations build, or that a newer binary migrated, is refused at start.
 #[tokio::test]

@@ -168,6 +168,7 @@ pub async fn add_member(state: &AppState, user: &Principal, gid: &str, member: &
 }
 
 pub async fn remove_member(state: &AppState, user: &Principal, gid: &str, member: &str) -> AppResult<RemoveOutcome> {
+    let _one = state.guards.group(gid).await;
     ensure_member(state, user, gid).await?;
     let members = state.principals().list_members(gid).await?;
     if !members.iter().any(|m| m == member) {

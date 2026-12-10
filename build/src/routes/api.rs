@@ -60,7 +60,10 @@ async fn changes(State(state): State<SharedState>, user: Principal) -> Sse<impl 
         async move {
             match ev {
                 Ok(ev) if mine.iter().any(|m| m == &ev.principal) => Some(Ok(Event::default().event("change").json_data(&ev).unwrap_or_else(|_| Event::default()))),
-                _ => None,
+                Ok(_) => None,
+                // the receiver fell behind the channel (256): changes were dropped unseen, so the page reloads its
+                // data as after a reconnect (it/http.rs `a_change_stream_that_falls_behind_asks_for_a_resync`)
+                Err(()) => Some(Ok(Event::default().event("resync").data("lagged"))),
             }
         }
     });

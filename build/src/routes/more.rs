@@ -227,8 +227,9 @@ pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, yea
     let (public_regions, school_regions) = (p.regions(false), p.regions(true));
     let public = if p.holidays_enabled { holidays::for_regions(state, "public", &public_regions, year, &ctx.lang).await? } else { vec![] };
     let school = if p.school_holidays_enabled { holidays::for_regions(state, "school", &school_regions, year, &ctx.lang).await? } else { vec![] };
-    let own = match p.own_region().filter(|_| p.holidays_enabled) {
-        Some(r) => holidays::for_regions(state, "public", &[r], year, &ctx.lang).await?,
+    // the own region's days off count whether or not the filter shows public holidays (a display switch only)
+    let own = match p.own_region() {
+        Some(r) => holidays::days_off(state, &r, year, &ctx.lang).await?,
         None => vec![],
     };
     // the view configurations, only for the view that shows them: the planner's marks, the vacation planner's own and
@@ -260,7 +261,7 @@ pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, yea
                 let Some((days, rules)) = &s.offer.vacation else { continue };
                 let v = instances.iter().filter(|i| rules.iter().any(|r| r.applies(i, &keys, Some(&s.id)))).cloned().collect();
                 let own = match &s.own_region {
-                    Some(r) => holidays::for_regions(state, "public", std::slice::from_ref(r), year, &ctx.lang).await?,
+                    Some(r) => holidays::days_off(state, r, year, &ctx.lang).await?,
                     None => vec![],
                 };
                 others.push(OtherVacation { label: s.label.clone(), days: *days, vacations: v, own });

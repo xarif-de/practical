@@ -49,6 +49,23 @@ async fn groups_life_cycle() {
 }
 
 #[tokio::test]
+async fn members_leaving_at_once_leave_no_orphan_group() {
+    let s = seed().await;
+    let app = &s.app;
+    // without the group lock both saw two members and both removed themselves: group.race1 orphaned (VM, 2026-12-10)
+    for k in 0..5 {
+        let gid = format!("group.race{k}");
+        app.group(&gid, "Race", &["alice", "bob"]).await;
+        let (a, b) = (app.principal("alice").await, app.principal("bob").await);
+        let (ra, rb) = tokio::join!(crate::domain::groups::remove_member(&app.state, &a, &gid, "alice"), crate::domain::groups::remove_member(&app.state, &b, &gid, "bob"));
+        let outcomes = [ra.unwrap(), rb.unwrap()];
+        assert_eq!(outcomes.iter().filter(|o| matches!(o, crate::domain::groups::RemoveOutcome::GroupTrashed)).count(), 1, "{gid}: the last one out trashes it");
+        let trashed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM practical_trashed_groups WHERE id = ?").bind(&gid).fetch_one(&app.state.db).await.unwrap();
+        assert_eq!(trashed, 1, "{gid}");
+    }
+}
+
+#[tokio::test]
 async fn calendars_and_addressbooks_life_cycle() {
     let s = seed().await;
     let mut c = s.app.login("alice").await;

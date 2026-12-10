@@ -243,7 +243,7 @@ async fn changes_and_elements(state: &SharedState, user: &Principal, lang: &str,
         for it in c.items.iter().take(PAGE_ITEMS) {
             let el = it.el();
             let coll = format!("{}/{}", it.principal, it.coll);
-            let exists = alive.contains(&(it.store.tag().to_string(), it.uid.clone()));
+            let exists = alive.contains(&(it.store.tag().to_string(), it.principal.clone(), it.coll.clone(), it.uid.clone()));
             let e = els.entry(el.clone()).or_insert_with(|| json!({ "kind": it.kind, "exists": exists }));
             e["coll"] = json!(coll);
             if !it.title.is_empty() {

@@ -57,7 +57,7 @@ async fn moves_contacts_tech_and_retention() {
     assert_eq!((mv.from.as_ref().map(|f| f.1.clone()), mv.coll.clone()), (Some(a.clone()), b.clone()));
     assert_eq!(mv.attrs[0], (crate::domain::history_text::COLL_KEY.to_string(), format!("alice/{a}"), format!("alice/{b}")));
     assert_eq!(all[1].items[0].el(), "cal:m");
-    assert!(alive(&app.state).await.unwrap().contains(&("ab".to_string(), id.clone())));
+    assert!(alive(&app.state).await.unwrap().contains(&("ab".to_string(), "alice".to_string(), ab.clone(), id.clone())));
     // another user sees none of it
     let bob = app.user("bob", "Bob").await;
     assert!(visible(&app.state, &bob).await.unwrap().is_empty());

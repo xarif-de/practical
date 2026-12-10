@@ -147,7 +147,8 @@ on every device.
 ### Holidays
 
 PractiCal shows public and school holidays for the regions you pick in the settings. You can pick more than one
-region. The first one is your own: vacation days and bridge days count by it.
+region. The first one is your own: vacation days and bridge days count by it, even while the filter hides public
+holidays. If your own region is a whole country, only its nationwide holidays count as days off.
 
 Where the holiday data comes from, and how to turn it off, is described in
 [configuration.md](configuration.md#holidays).
@@ -501,8 +502,9 @@ tick the calendars and address books you want. There are two ways to take them:
 You also choose who owns what you take over: you, or one of your groups. A group's calendar is
 shared with all its members, as if it had been created there. A sync into a group calendar runs on
 your sign-in, so it ends when you leave the group or the group goes to the trash. Every member of the
-group sees that sync on the calendar's page, with who set it up, and may change it, run it or end it —
-as they may delete the calendar itself.
+group sees that sync on the calendar's page, with who set it up, and may switch it to read only, run it or
+end it — as they may delete the calendar itself. Only the person who set it up may let it write to the other
+server again, because those writes go out under their sign-in; and only if that server lets them write there.
 
 If both sides changed the same appointment between two rounds, the other server wins — your version
 is kept in the change history, where you can bring it back.

@@ -332,6 +332,15 @@ test('rule mode: save and delete a rule for a new category', async ({ page }) =>
   expect(Object.keys(rules)).toEqual(expect.arrayContaining(['Urlaub', 'Arbeit']));
 });
 
+test('rule mode: a back link off this site is ignored', async ({ page }) => {
+  // the URL parser drops the tab: "/\t/evil.example" resolves to //evil.example
+  await page.goto('/calendar?rule=F3-Kat&back=%2F%09%2Fevil.example');
+  await page.locator('#ed.rulemode:not([hidden])').waitFor();
+  await page.locator('#ed-close').click();
+  await expect(page.locator('#ed')).toBeHidden();
+  expect(new URL(page.url()).pathname).toBe('/calendar');
+});
+
 test('rule mode from an event: stacks over it and returns to it, on the calendar and on the tasks page', async ({ page }) => {
   const errors = []; page.on('pageerror', e => errors.push(String(e)));
   await page.goto('/calendar?view=day&date=2026-11-16');

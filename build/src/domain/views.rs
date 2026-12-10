@@ -158,8 +158,9 @@ impl ViewConfig {
                     return Err("err-views-rule");
                 }
                 if let Some(c) = &mut r.cals {
-                    c.retain(|k| key_ok(k));
-                    c.dedup();
+                    // each key once, first place kept (`dedup` drops adjacent repeats only: [a, b, a] stayed)
+                    let mut seen = HashSet::new();
+                    c.retain(|k| key_ok(k) && seen.insert(k.clone()));
                     if c.len() > CALS_MAX {
                         return Err("err-views-rule");
                     }

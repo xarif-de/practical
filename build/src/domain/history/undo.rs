@@ -285,37 +285,57 @@ pub async fn undo(state: &AppState, user: &Principal, id: i64, confirmed: bool) 
         return Ok(Err(p));
     }
     let mut g = begin(state, Actor { src: "undo", who: user.id.clone(), label: None, reverts: Some(id) }).await;
+    let mut failed = None;
     for op in &p.ops {
-        match op {
-            Op::Delete(k) => {
-                delete_obj(state, k).await?;
-                g.object(k.0, &k.1, &k.2, &k.3);
-            }
-            Op::Restore(k, text) => {
-                put_text(state, k, text, true).await?;
-                g.object(k.0, &k.1, &k.2, &k.3);
-            }
-            Op::Put(k, now, before, keys) => {
-                put_text(state, k, &ht::revert(k.0, now, before, keys), true).await?;
-                g.object(k.0, &k.1, &k.2, &k.3);
-            }
-            Op::Move { at, back, text } => {
-                put_text(state, back, text, true).await?;
-                delete_obj(state, at).await?;
-                g.object(at.0, &at.1, &at.2, &at.3);
-                g.object(back.0, &back.1, &back.2, &back.3);
-            }
+        if let Err(e) = apply(state, &mut g, op).await {
+            failed = Some(e);
+            break;
         }
     }
-    // the category rules and view rules the change wrote go back too, if they are as it left them (the edit's author only)
+    // what was applied is recorded even when an op failed partway: the objects already changed (it/history.rs
+    // `an_undo_failing_partway_records_what_it_did`)
+    let n = g.commit().await;
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    // the category rules and view rules the change wrote go back too, if they are as it left them (the edit's
+    // author only); the undo records the reverse, so undoing it puts them forward again with its objects
     if let Some((who, scope, before, after)) = settings_of(state, id).await?
         && who == user.id
-        && !crate::domain::categories::restore_settings(state, &who, &scope, &before, &after).await?
     {
-        tracing::info!("undo {id}: category rules or views changed since, left as they are");
+        if !crate::domain::categories::restore_settings(state, &who, &scope, &before, &after).await? {
+            tracing::info!("undo {id}: category rules or views changed since, left as they are");
+        } else if let Some(n) = n {
+            super::record_settings(state, n, &who, &scope, &after, &before).await?;
+        }
     }
-    match g.commit().await {
+    match n {
         Some(n) => Ok(Ok(n)),
         None => Err(AppError::conflict("err-undo-nothing")),
+    }
+}
+
+/// One op of an undo. Its objects are named in `g` before the writes: [`Guard::commit`] records only what moved,
+/// so a move whose restore went through before its delete failed is recorded too.
+async fn apply(state: &AppState, g: &mut Guard<'_>, op: &Op) -> AppResult<()> {
+    match op {
+        Op::Delete(k) => {
+            g.object(k.0, &k.1, &k.2, &k.3);
+            delete_obj(state, k).await
+        }
+        Op::Restore(k, text) => {
+            g.object(k.0, &k.1, &k.2, &k.3);
+            put_text(state, k, text, true).await
+        }
+        Op::Put(k, now, before, keys) => {
+            g.object(k.0, &k.1, &k.2, &k.3);
+            put_text(state, k, &ht::revert(k.0, now, before, keys), true).await
+        }
+        Op::Move { at, back, text } => {
+            g.object(at.0, &at.1, &at.2, &at.3);
+            g.object(back.0, &back.1, &back.2, &back.3);
+            put_text(state, back, text, true).await?;
+            delete_obj(state, at).await
+        }
     }
 }

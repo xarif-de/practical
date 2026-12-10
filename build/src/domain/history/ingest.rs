@@ -71,8 +71,10 @@ pub(super) async fn read_obj<'e>(db: impl sqlx::SqliteExecutor<'e>, store: Store
     Ok(row.map(|r| r.get("t")))
 }
 
-async fn last_act(db: &mut SqliteConnection, store: Store, uid: &str) -> AppResult<Option<String>> {
-    Ok(sqlx::query("SELECT act FROM practical_history_items WHERE store = ? AND uid = ? ORDER BY change_id DESC LIMIT 1").bind(store.tag()).bind(uid).fetch_optional(db).await?.map(|r| r.get("act")))
+/// The last recorded act on the object `uid` in collection `p/c` (a UID is unique within a collection only: another
+/// user's object with it is another object)
+async fn last_act(db: &mut SqliteConnection, store: Store, p: &str, c: &str, uid: &str) -> AppResult<Option<String>> {
+    Ok(sqlx::query("SELECT act FROM practical_history_items WHERE store = ? AND uid = ? AND principal = ? AND coll = ? ORDER BY change_id DESC LIMIT 1").bind(store.tag()).bind(uid).bind(p).bind(c).fetch_optional(db).await?.map(|r| r.get("act")))
 }
 
 pub(super) async fn blob<'e>(db: impl sqlx::SqliteExecutor<'e>, h: &str) -> AppResult<Option<String>> {
@@ -189,7 +191,7 @@ pub(super) async fn ingest(state: &AppState, actor: Option<(&Actor, &HashSet<Obj
             let text = now.as_deref().or(before.as_deref()).unwrap_or("");
             let uid = ht::uid(text).unwrap_or_else(|| id.clone());
             // back after a recorded delete (trash restore, undo): a restore, not a new object
-            let act = if act == "create" && last_act(&mut tx, store, &uid).await?.as_deref() == Some("delete") { "restore" } else { act };
+            let act = if act == "create" && last_act(&mut tx, store, &p, &c, &uid).await?.as_deref() == Some("delete") { "restore" } else { act };
             let (kind, title, born) = (ht::kind(store, text), ht::title(store, text), born(store, act, text));
             let after = match &now {
                 Some(t) => Some(put_head(&mut tx, store, &p, &c, &id, &uid, t).await?),
@@ -339,17 +341,23 @@ async fn write_change(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, src: &str, w
 
 /// `n` undid `r`: `r` is undone; if `r` brought objects into being, every later change of them
 /// is inactive now, linked to `n`; and what `r` itself had made inactive counts again.
+///
+/// An object is its UID in its collection, followed through its moves (`from_principal`/`from_coll`) between `r`
+/// and `n`: an object of another user with the same UID (an invitation in each invitee's calendar) is another
+/// object, and its changes stay active (it/history.rs `undoing_a_create_leaves_another_users_object_of_that_uid_alone`).
 async fn mark_reverted(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, r: i64, n: i64) -> AppResult<()> {
     sqlx::query("UPDATE practical_history_changes SET undone_by = ? WHERE id = ?").bind(n).bind(r).execute(&mut **tx).await?;
     sqlx::query(
-        "UPDATE practical_history_changes SET inactive_by = ? WHERE id > ? AND id < ? AND undone_by IS NULL AND inactive_by IS NULL AND id IN (
-           SELECT i.change_id FROM practical_history_items i JOIN practical_history_items o ON o.store = i.store AND o.uid = i.uid
-           WHERE o.change_id = ? AND o.act IN ('create', 'restore'))",
+        "WITH RECURSIVE at(store, uid, principal, coll) AS (
+           SELECT store, uid, principal, coll FROM practical_history_items WHERE change_id = ?1 AND act IN ('create', 'restore')
+           UNION
+           SELECT m.store, m.uid, m.principal, m.coll FROM practical_history_items m JOIN at ON m.store = at.store AND m.uid = at.uid AND m.from_principal = at.principal AND m.from_coll = at.coll
+           WHERE m.act = 'move' AND m.change_id > ?1 AND m.change_id < ?2)
+         UPDATE practical_history_changes SET inactive_by = ?2 WHERE id > ?1 AND id < ?2 AND undone_by IS NULL AND inactive_by IS NULL AND id IN (
+           SELECT i.change_id FROM practical_history_items i JOIN at ON i.store = at.store AND i.uid = at.uid AND i.principal = at.principal AND i.coll = at.coll)",
     )
-    .bind(n)
     .bind(r)
     .bind(n)
-    .bind(r)
     .execute(&mut **tx)
     .await?;
     sqlx::query("UPDATE practical_history_changes SET inactive_by = NULL WHERE inactive_by = ?").bind(r).execute(&mut **tx).await?;

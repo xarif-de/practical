@@ -56,7 +56,7 @@ async fn fetch_all(dav: &Dav, kind: Kind, href: &str) -> AppResult<Vec<String>> 
 
 /// The remote collection's own metadata, so the local copy starts with its name and colour instead
 /// of a placeholder.
-async fn meta(dav: &Dav, kind: Kind, href: &str) -> AppResult<super::dav::Collection> {
+pub(super) async fn meta(dav: &Dav, kind: Kind, href: &str) -> AppResult<super::dav::Collection> {
     let principal = dav.principal().await?;
     let home = href.trim_end_matches('/').rsplit_once('/').map_or_else(|| href.to_string(), |(h, _)| format!("{h}/"));
     dav.collections(&home, kind, &principal)

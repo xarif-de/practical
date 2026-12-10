@@ -122,6 +122,10 @@ pub struct Guards {
     /// one lock per user around the read-modify-write of `practical_user_settings` (`prefs::get` → change
     /// a field → `prefs::set` writes the whole row): two saves at once otherwise lose one of them
     pub prefs: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    /// one lock per group around a member's leaving (`groups::remove_member` counts the members, then removes one or
+    /// trashes the group): two last-but-one members leaving at once otherwise both remove themselves and leave a
+    /// group with no member outside the trash (it/settings.rs `members_leaving_at_once_leave_no_orphan_group`)
+    pub groups: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     /// failed password logins (`auth::LoginThrottle`)
     pub login: crate::auth::LoginThrottle,
 }
@@ -130,6 +134,12 @@ impl Guards {
     /// The user's settings lock; hold the guard from `prefs::get` until after `prefs::set`.
     pub async fn prefs(&self, user: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let m = self.prefs.lock().unwrap().entry(user.to_string()).or_default().clone();
+        m.lock_owned().await
+    }
+
+    /// The group's membership lock; hold the guard from counting the members until the removal or trashing.
+    pub async fn group(&self, gid: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let m = self.groups.lock().unwrap().entry(gid.to_string()).or_default().clone();
         m.lock_owned().await
     }
 
@@ -452,6 +462,14 @@ fn access_error(e: rustical_store::Error) -> AppError {
 /// [`Collections::ensure_calendar`]) or for an [`Authorized`] collection.
 pub struct Collections<'a>(&'a AppState);
 
+/// One field of a sharee's view of a share (`ShareViewUpdate`: `None` leaves it, `Some(None)` follows the owner):
+/// empty or the owner's value (`any_case`: a colour) follows the owner, so a later change of the owner's shows. The
+/// settings form posts name and colour together; storing both pinned the one not changed
+/// (it/sharing.rs `a_sharee_keeps_following_what_it_did_not_change`).
+fn view_value(v: Option<String>, owner: Option<&str>, any_case: bool) -> Option<Option<String>> {
+    v.map(|v| Some(v).filter(|v| !v.is_empty() && !owner.is_some_and(|o| if any_case { o.eq_ignore_ascii_case(v) } else { o == v })))
+}
+
 impl Collections<'_> {
     fn authorized(resolved: Resolved, home: &str, name: &str) -> Authorized {
         Authorized { resolved, home: home.to_string(), name: name.to_string() }
@@ -759,7 +777,8 @@ impl Collections<'_> {
             }
             return Ok(s.calendars.update_calendar(a.owner(), a.id(), c).await?);
         }
-        let update = ShareViewUpdate { displayname: name.map(|n| Some(n).filter(|n| !n.is_empty())), color: color.map(|c| Some(c).filter(|c| !c.is_empty())), order: None };
+        let o = s.calendars.get_calendar(a.owner(), a.id(), false).await?;
+        let update = ShareViewUpdate { displayname: view_value(name, o.meta.displayname.as_deref(), false), color: view_value(color, o.meta.color.as_deref(), true), order: None };
         Ok(s.shares.update_calendar_share_view(a.home(), a.name(), update).await?)
     }
 
@@ -777,7 +796,9 @@ impl Collections<'_> {
             }
             return Ok(s.addressbooks.update_addressbook(a.owner(), a.id(), ab).await?);
         }
-        let update = ShareViewUpdate { displayname: name.map(|n| Some(n).filter(|n| !n.is_empty())), color: color.map(|c| Some(c).filter(|c| !c.is_empty())), order: None };
+        let o = s.addressbooks.get_addressbook(a.owner(), a.id(), false).await?;
+        let o_color: Option<String> = sqlx::query_scalar("SELECT color FROM practical_addressbook_colors WHERE principal = ? AND id = ?").bind(a.owner()).bind(a.id()).fetch_optional(&s.db).await?;
+        let update = ShareViewUpdate { displayname: view_value(name, o.displayname.as_deref(), false), color: view_value(color, o_color.as_deref(), true), order: None };
         Ok(s.shares.update_addressbook_share_view(a.home(), a.name(), update).await?)
     }
 
