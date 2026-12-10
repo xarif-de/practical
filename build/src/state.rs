@@ -109,6 +109,8 @@ pub struct Caches {
     pub history: crate::routes::history::HistoryCache,
     /// the read-only calendars and uploader devices (`domain::uploader::index`), kept until a write to them
     pub uploader: crate::domain::uploader::IndexCache,
+    /// how far each event calendar's alarms reach from their anchors (`domain::push::reach`)
+    pub reach: crate::domain::push::ReachCache,
 }
 
 /// Process-wide state of the HTTP layer; every part starts empty.

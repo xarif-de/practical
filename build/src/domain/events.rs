@@ -72,6 +72,9 @@ pub struct Instance {
     pub alarm_minutes: Option<i64>,
     /// every relative alarm as minutes before the start (RELATED=END ones shifted by the duration)
     pub alarms: Vec<i64>,
+    /// every alarm as it fires (absolute ones too), in VALARM order: the push loop's (`Trigger::fire`)
+    #[serde(skip)]
+    pub triggers: Vec<Trigger>,
     pub is_group: bool,
     /// STATUS:CANCELLED — the views strike it through
     pub cancelled: bool,
@@ -159,11 +162,11 @@ impl MasterText {
     }
 }
 
-fn instance_from(ev: &IcalEvent, cal: &CalInfo, object_id: &str, tz: chrono_tz::Tz, recurring: bool, alarms: Vec<i64>) -> Instance {
-    instance_with(ev, &MasterText::of(ev), cal, object_id, tz, recurring, alarms)
+fn instance_from(ev: &IcalEvent, cal: &CalInfo, object_id: &str, tz: chrono_tz::Tz, recurring: bool, (alarms, triggers): (Vec<i64>, Vec<Trigger>)) -> Instance {
+    instance_with(ev, &MasterText::of(ev), cal, object_id, tz, recurring, (alarms, triggers))
 }
 
-fn instance_with(ev: &IcalEvent, text: &MasterText, cal: &CalInfo, object_id: &str, tz: chrono_tz::Tz, recurring: bool, alarms: Vec<i64>) -> Instance {
+fn instance_with(ev: &IcalEvent, text: &MasterText, cal: &CalInfo, object_id: &str, tz: chrono_tz::Tz, recurring: bool, (alarms, triggers): (Vec<i64>, Vec<Trigger>)) -> Instance {
     let (start, all_day) = ical::local(&ev.dtstart.0, tz);
     let end = if all_day {
         // Whole days: DTEND is an exclusive DATE. Go through the duration, not the converted
@@ -197,6 +200,7 @@ fn instance_with(ev: &IcalEvent, text: &MasterText, cal: &CalInfo, object_id: &s
         categories: text.categories.clone(),
         alarm_minutes: alarms.first().copied(),
         alarms,
+        triggers,
         is_group: cal.is_group,
         cancelled: text.cancelled,
     }
@@ -406,7 +410,7 @@ fn expand_object(obj: &CalendarObject, cal: &CalInfo, id: &str, tz: chrono_tz::T
     let recurring = ical::has_rules(main);
     // the expansion builds generated instances without VALARMs (`ical::expand_recurrence`), so a series
     // would never remind; an instance without own alarms takes the master's
-    let master_alarms = alarm_offsets(main);
+    let master_alarms = (alarm_offsets(main), Trigger::of_event(main, tz));
     let light = if recurring && heavy_bytes(main) > light_min { light_master(&obj.get_ics()) } else { None };
     let expanded = match light.as_ref().map(|l| l.get_inner().get_inner()) {
         Some(CalendarInnerData::Event(lm, lov)) => expand_series(lm, ws, we, lov),
@@ -414,7 +418,7 @@ fn expand_object(obj: &CalendarObject, cal: &CalInfo, id: &str, tz: chrono_tz::T
     };
     let master_text = light.is_some().then(|| MasterText::of(main));
     for ev in &expanded {
-        let alarms = if ev.alarms.is_empty() { master_alarms.clone() } else { alarm_offsets(ev) };
+        let alarms = if ev.alarms.is_empty() { master_alarms.clone() } else { (alarm_offsets(ev), Trigger::of_event(ev, tz)) };
         let inst = match &master_text {
             Some(t) if ical::prop(ev, LIGHT_MARK).is_some() => instance_with(ev, t, cal, id, tz, recurring, alarms),
             _ => instance_from(ev, cal, id, tz, recurring, alarms),
@@ -498,7 +502,7 @@ const INSTANCE_CACHE_MAX_DAYS: i64 = 120;
 /// 16 of allocator overhead (macOS `heap` size classes; synthetic DB: 6.0 MB estimated for 5.7 MB live-heap growth).
 fn est_bytes(v: &[Instance]) -> usize {
     let a = |n: usize| if n == 0 { 0 } else { n.div_ceil(16) * 16 + 16 };
-    v.iter().map(|i| std::mem::size_of::<Instance>() + [i.principal.len(), i.cal_id.len(), i.object_id.len(), i.uid.len(), i.summary.len(), i.location.len(), i.description.len(), i.color.len()].iter().map(|n| a(*n)).sum::<usize>() + a(i.categories.len() * 24) + i.categories.iter().map(|c| a(c.len())).sum::<usize>() + a(i.alarms.len() * 8)).sum::<usize>() + 64
+    v.iter().map(|i| std::mem::size_of::<Instance>() + [i.principal.len(), i.cal_id.len(), i.object_id.len(), i.uid.len(), i.summary.len(), i.location.len(), i.description.len(), i.color.len()].iter().map(|n| a(*n)).sum::<usize>() + a(i.categories.len() * 24) + i.categories.iter().map(|c| a(c.len())).sum::<usize>() + a(i.alarms.len() * 8) + a(i.triggers.len() * std::mem::size_of::<Trigger>())).sum::<usize>() + 64
 }
 
 impl InstanceCache {

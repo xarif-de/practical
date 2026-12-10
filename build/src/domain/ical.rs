@@ -211,6 +211,12 @@ pub const MAX_DURATION_SECS: i64 = 400 * 366 * 86_400;
 /// `T` with `nH`, `nM`, `nS` in that order; a bare `P`/`PT` is zero), but bounded: ASCII digits only, at most nine
 /// per component, the total within `MAX_DURATION_SECS`. Anything else is `None` and the caller skips the value.
 pub fn parse_duration(s: &str) -> Option<chrono::Duration> {
+    parse_duration_parts(s).map(|(days, secs)| chrono::Duration::seconds(days * 86_400 + secs))
+}
+
+/// `parse_duration` split as RFC 5545 §3.3.6 counts it: (days, seconds), both carrying the sign. Days (`nW`, `nD`)
+/// are nominal — the same wall-clock time n days on, 23 or 25 h across a DST change — the `T` part is exact.
+pub fn parse_duration_parts(s: &str) -> Option<(i64, i64)> {
     fn num(r: &str) -> Option<(i64, &str)> {
         let n = r.bytes().take_while(u8::is_ascii_digit).count();
         if n == 0 || n > 9 {
@@ -224,17 +230,17 @@ pub fn parse_duration(s: &str) -> Option<chrono::Duration> {
         _ => (false, s),
     };
     let mut r = s.strip_prefix('P')?;
-    let mut secs = 0i64;
+    let (mut days, mut secs) = (0i64, 0i64);
     if let Some((n, rest)) = num(r) {
         if let Some(rest) = rest.strip_prefix('W') {
             if !rest.is_empty() {
                 return None;
             }
-            secs = n * 604_800;
+            days = n * 7;
             r = rest;
         } else {
             r = rest.strip_prefix('D')?;
-            secs = n * 86_400;
+            days = n;
         }
     }
     if !r.is_empty() {
@@ -251,7 +257,8 @@ pub fn parse_duration(s: &str) -> Option<chrono::Duration> {
             return None;
         }
     }
-    (secs <= MAX_DURATION_SECS).then(|| chrono::Duration::seconds(if neg { -secs } else { secs }))
+    let sign = if neg { -1 } else { 1 };
+    (days * 86_400 + secs <= MAX_DURATION_SECS).then_some((sign * days, sign * secs))
 }
 
 /// The years a date PractiCal writes or a view asks for may have: four digits, as an iCalendar DATE carries
@@ -294,6 +301,19 @@ pub fn vtimezone(tzid: &str) -> Option<String> {
 /// Wall-clock in `tz` → UTC (first mapping on DST gaps/overlaps).
 pub fn to_utc(dt: NaiveDateTime, tz: chrono_tz::Tz) -> chrono::DateTime<chrono::Utc> {
     tz.from_local_datetime(&dt).earliest().unwrap_or_else(|| tz.from_utc_datetime(&dt)).with_timezone(&chrono::Utc)
+}
+
+/// Wall-clock in `tz` → UTC as RFC 5545 §3.3.5 reads a local time: a time the DST change repeats is its first
+/// occurrence, a time it skips takes the UTC offset before the gap (02:30 on Berlin's spring day = 03:30 CEST).
+/// `to_utc` reads a skipped time as UTC instead (pinned in ical/pinned.rs); reminders use this one.
+pub fn wall_to_utc(dt: NaiveDateTime, tz: chrono_tz::Tz) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::Offset;
+    if let Some(t) = tz.from_local_datetime(&dt).earliest() {
+        return Some(t.with_timezone(&chrono::Utc));
+    }
+    // no zone changes its offset twice within a day: the offset a day before is the one before the gap
+    let before = tz.offset_from_utc_datetime(&dt.checked_sub_signed(chrono::Duration::days(1))?).fix();
+    Some(chrono::Utc.from_utc_datetime(&dt.checked_sub_signed(chrono::Duration::seconds(before.local_minus_utc() as i64))?))
 }
 
 #[cfg(test)]

@@ -122,23 +122,24 @@ fn only_an_open_task_in_the_window_reminds() {
 #[test]
 fn a_reminder_anchors_on_what_the_task_has() {
     let d = |h: u32| NaiveDate::from_ymd_opt(2026, 9, 24).unwrap().and_hms_opt(h, 0, 0).unwrap();
-    let al = |minutes: i64, related_end: bool| Alarm { minutes, related_end, ..Default::default() };
+    let al = |minutes: i64, end: bool| events::Trigger::Rel { end, days: 0, secs: -minutes * 60 };
+    let at = |t: events::Trigger, s: Option<NaiveDateTime>, du: Option<NaiveDateTime>| reminder_at(&t, s, du, tz()).map(|u| u.with_timezone(&tz()).naive_local());
 
     // both dates: each side counts from its own anchor
-    assert_eq!(reminder_at(&al(120, false), Some(d(9)), Some(d(17))), Some(d(7)));
-    assert_eq!(reminder_at(&al(120, true), Some(d(9)), Some(d(17))), Some(d(15)));
+    assert_eq!(at(al(120, false), Some(d(9)), Some(d(17))), Some(d(7)));
+    assert_eq!(at(al(120, true), Some(d(9)), Some(d(17))), Some(d(15)));
     // only a due date: both sides fall back to it
-    assert_eq!(reminder_at(&al(60, false), None, Some(d(17))), Some(d(16)));
-    assert_eq!(reminder_at(&al(60, true), None, Some(d(17))), Some(d(16)));
+    assert_eq!(at(al(60, false), None, Some(d(17))), Some(d(16)));
+    assert_eq!(at(al(60, true), None, Some(d(17))), Some(d(16)));
     // only a start: likewise
-    assert_eq!(reminder_at(&al(60, true), Some(d(9)), None), Some(d(8)));
+    assert_eq!(at(al(60, true), Some(d(9)), None), Some(d(8)));
     // a negative offset is "after"
-    assert_eq!(reminder_at(&al(-60, true), None, Some(d(17))), Some(d(18)));
+    assert_eq!(at(al(-60, true), None, Some(d(17))), Some(d(18)));
     // no date at all: nothing to count from
-    assert_eq!(reminder_at(&al(60, false), None, None), None);
+    assert_eq!(at(al(60, false), None, None), None);
     // an absolute trigger wins over every anchor
-    let abs = Alarm { at: Some(d(6)), minutes: 999, ..Default::default() };
-    assert_eq!(reminder_at(&abs, Some(d(9)), Some(d(17))), Some(d(6)));
+    let abs = events::Trigger::At(ical::to_utc(d(6), tz()));
+    assert_eq!(at(abs, Some(d(9)), Some(d(17))), Some(d(6)));
 }
 
 /// A DUE with a foreign TZID must arrive as the right wall-clock in the user's zone.
