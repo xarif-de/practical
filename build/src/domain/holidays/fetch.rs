@@ -148,6 +148,15 @@ pub async fn for_regions(state: &AppState, kind: &str, regions: &[String], year:
     Ok(merge(regions, per))
 }
 
+/// The public holidays that are a day off in `region` (vacation days, bridge days, long weekends): the ones that
+/// cover it whole. A bare country ("DE") is not off on a regional holiday (Fronleichnam: DE-BW, DE-BY, …);
+/// [`merge`] tags exactly those for a single region. Test: it/views.rs `a_whole_country_is_off_on_nationwide_holidays_only`.
+pub async fn days_off(state: &AppState, region: &str, year: i32, lang: &str) -> AppResult<Vec<Holiday>> {
+    let mut hs = for_regions(state, "public", &[region.to_string()], year, lang).await?;
+    hs.retain(|h| h.tags.is_empty());
+    Ok(hs)
+}
+
 pub(super) fn merge(regions: &[String], per: Vec<Vec<Holiday>>) -> Vec<Holiday> {
     // (holiday, codes it applies to, indexes of the chosen regions it fully covers)
     let mut acc: Vec<(Holiday, Vec<String>, std::collections::BTreeSet<usize>)> = vec![];

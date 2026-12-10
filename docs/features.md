@@ -147,7 +147,8 @@ on every device.
 ### Holidays
 
 PractiCal shows public and school holidays for the regions you pick in the settings. You can pick more than one
-region. The first one is your own: vacation days and bridge days count by it.
+region. The first one is your own: vacation days and bridge days count by it, even while the filter hides public
+holidays. If your own region is a whole country, only its nationwide holidays count as days off.
 
 Where the holiday data comes from, and how to turn it off, is described in
 [configuration.md](configuration.md#holidays).
