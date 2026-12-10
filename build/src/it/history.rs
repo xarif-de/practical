@@ -422,3 +422,66 @@ async fn plans_from_the_bounded_read_match_plans_from_all() {
     }
     assert!(warned, "some plan warns about later changes");
 }
+
+#[tokio::test]
+async fn undoing_a_create_leaves_another_users_object_of_that_uid_alone() {
+    let s = seed().await;
+    let app = &s.app;
+    let bobs = app.calendar("bob", "Bobs", "#ff9f0a", &["VEVENT"]).await;
+    crate::domain::history::poll(&app.state).await;
+    // one invitation, one UID, in alice's and in bob's calendar
+    let ics = |sum: &str| crate::testkit::vevent("invite-1", sum, "DTSTART:20261020T100000Z\nDTEND:20261020T110000Z");
+    app.put_ics("alice", &s.privat, "inv", &ics("Einladung")).await;
+    crate::domain::history::poll(&app.state).await;
+    app.put_ics("bob", &bobs, "inv", &ics("Einladung")).await;
+    crate::domain::history::poll(&app.state).await;
+    app.put_ics("bob", &bobs, "inv", &ics("Einladung Bob")).await;
+    crate::domain::history::poll(&app.state).await;
+    let (mut a, mut b) = (app.login("alice").await, app.login("bob").await);
+    let mine = a.get_json("/api/history").await.ok().json()["changes"].as_array().unwrap().last().unwrap()["id"].as_i64().unwrap();
+    a.json(Method::POST, &format!("/api/history/{mine}/undo"), json!({ "confirm": true })).await.ok();
+    let h = b.get_json("/api/history").await.ok().json();
+    let upd = h["changes"].as_array().unwrap().last().unwrap();
+    assert_eq!(upd["items"][0]["title"], "Einladung Bob");
+    assert!(upd["inactiveBy"].is_null() && upd["undo"]["ok"] == true, "bob's own change stays undoable: {upd}");
+    assert_eq!(h["els"]["cal:invite-1"]["exists"], true);
+    // alice's is gone, though bob's object of that UID exists
+    let h = a.get_json("/api/history").await.ok().json();
+    assert_eq!(h["els"]["cal:invite-1"]["exists"], false, "{}", h["els"]);
+    // and back: a restore of hers
+    let undo = h["changes"].as_array().unwrap().last().unwrap()["id"].as_i64().unwrap();
+    a.json(Method::POST, &format!("/api/history/{undo}/undo"), json!({ "confirm": true })).await.ok();
+    let h = a.get_json("/api/history").await.ok().json();
+    assert_eq!(h["changes"].as_array().unwrap().last().unwrap()["items"][0]["act"], "restore");
+}
+
+#[tokio::test]
+async fn an_undo_failing_partway_records_what_it_did() {
+    use crate::domain::history::{Actor, begin};
+    use crate::domain::history_text::Store;
+    use rustical_store::CalendarReadStore;
+    let app = crate::testkit::TestApp::new().await;
+    let alice = app.user("alice", "Alice Beispiel").await;
+    let cal = app.calendar("alice", "Privat", "#3478f6", &["VEVENT"]).await;
+    let ev = |uid: &str, sum: &str| crate::testkit::vevent(uid, sum, "DTSTART:20261020T100000Z\nDTEND:20261020T110000Z");
+    app.put_ics("alice", &cal, "a", &ev("a", "A")).await;
+    app.put_ics("alice", &cal, "b", &ev("b", "B")).await;
+    crate::domain::history::poll(&app.state).await;
+    // one UI change of two objects, a before b
+    let mut g = begin(&app.state, Actor::ui(&alice)).await;
+    app.put_ics("alice", &cal, "a", &ev("a", "A2")).await;
+    app.put_ics("alice", &cal, "b", &ev("b", "B2")).await;
+    g.object(Store::Cal, "alice", &cal, "a");
+    g.object(Store::Cal, "alice", &cal, "b");
+    let n = g.commit().await.unwrap();
+    // the store refuses every write of b: the undo reverts a, then fails
+    sqlx::raw_sql("CREATE TRIGGER refuse_b_ins BEFORE INSERT ON calendarobjects WHEN NEW.id = 'b' BEGIN SELECT RAISE(ABORT, 'refused'); END;
+                   CREATE TRIGGER refuse_b_upd BEFORE UPDATE ON calendarobjects WHEN NEW.id = 'b' BEGIN SELECT RAISE(ABORT, 'refused'); END;").execute(&app.state.db).await.unwrap();
+    assert!(crate::domain::history::undo(&app.state, &alice, n, true).await.is_err());
+    let a = app.state.raw().calendars.get_object("alice", &cal, "a", false).await.unwrap().get_ics().to_string();
+    assert!(a.contains("SUMMARY:A\r\n"), "{a}");
+    let all = crate::domain::history::visible(&app.state, &alice).await.unwrap();
+    let last = all.last().unwrap();
+    let got: Vec<&str> = last.items.iter().map(|i| i.object_id.as_str()).collect();
+    assert_eq!((last.src.as_str(), last.reverts, got), ("undo", Some(n), vec!["a"]), "the revert of a is the undo's, not a device's");
+}

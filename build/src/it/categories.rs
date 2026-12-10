@@ -126,6 +126,28 @@ async fn an_undo_leaves_settings_changed_since_alone() {
 }
 
 #[tokio::test]
+async fn undoing_the_undo_of_a_rename_moves_the_rules_forward_again() {
+    let w = world().await;
+    let mut c = w.app.login("alice").await;
+    c.json(Method::PUT, "/api/category-rules/Meins?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#ff0000" } } })).await.ok();
+    let rules0 = c.get_json("/api/category-rules?scope=event").await.ok().json();
+    c.json(Method::POST, "/api/categories/edit", json!({ "scope": "event", "name": "Meins", "to": "Mir", "apply": true })).await.ok();
+    let rules1 = c.get_json("/api/category-rules?scope=event").await.ok().json();
+    assert_ne!(rules0, rules1);
+    let last = |h: Value| h["changes"].as_array().unwrap().last().unwrap()["id"].as_i64().unwrap();
+    let id = last(c.get_json("/api/history").await.ok().json());
+    let u = c.json(Method::POST, &format!("/api/history/{id}/undo"), json!({ "confirm": true })).await.ok().json()["id"].as_i64().unwrap();
+    assert_eq!(c.get_json("/api/category-rules?scope=event").await.ok().json(), rules0);
+    // the undo of the undo: the events carry the new name again, and the rules follow it
+    let r = c.json(Method::POST, &format!("/api/history/{u}/undo"), json!({ "confirm": true })).await.ok().json()["id"].as_i64().unwrap();
+    assert_eq!(cats_of(&w.app, "alice", &w.own, "a2").await, "CATEGORIES:Ausflug,Mir");
+    assert_eq!(c.get_json("/api/category-rules?scope=event").await.ok().json(), rules1);
+    // and once more back
+    c.json(Method::POST, &format!("/api/history/{r}/undo"), json!({ "confirm": true })).await.ok();
+    assert_eq!(c.get_json("/api/category-rules?scope=event").await.ok().json(), rules0);
+}
+
+#[tokio::test]
 async fn a_whole_delete_takes_the_rule_and_leaves_the_view_rule_and_read_only_calendars_never_change() {
     let w = world().await;
     let mut c = w.app.login("alice").await;
