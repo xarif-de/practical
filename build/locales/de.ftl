@@ -392,6 +392,7 @@ err-changed-contact = Der Kontakt wurde anderswo geändert – bitte neu laden.
 err-changed-event = Der Termin wurde anderswo geändert – bitte neu laden.
 err-move-uid = Im Zielkalender gibt es diesen Termin schon (gleiche UID). Verschieben abgebrochen.
 err-move-uid-contact = Im Ziel-Adressbuch gibt es diesen Kontakt schon (gleiche UID). Verschieben abgebrochen.
+err-contact-date = Das ist kein gültiges Datum: { $date }
 err-purge-not-trashed = Endgültig löschen geht nur aus dem Papierkorb.
 err-occurrence-move = Ein einzelner Termin einer Serie bleibt im Kalender seiner Serie.
 err-changed-task = Die Aufgabe wurde anderswo geändert – bitte neu laden.

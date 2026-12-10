@@ -146,6 +146,21 @@ test('table: inline edit of phone and e-mail cells persists', async ({ page }) =
   expect(c.emails[0].value).toBe('ines@example.org');
 });
 
+test('table: inline birthday takes d.m.yy and d.m.; an impossible date is refused, not deleted', async ({ page }) => {
+  const key = await seedContact(page, 'F3 Bea', 'Birthday', { birthday: '1970-01-01' });
+  await table(page);
+  const cell = page.locator(`.sheet tr[data-key="${key}"] td[data-f="birthday"]`);
+  const edit = async v => { await cell.click(); await cell.fill(v); const put = waitFor(page, 'PUT', /^\/api\/contacts\//); await cell.press('Enter'); return put; };
+  expect((await edit('2.4.85')).ok()).toBe(true);
+  expect((await api(page, 'GET', `/api/contacts/${key}`)).birthday).toBe('1985-04-02');
+  expect((await edit('24.12.')).ok()).toBe(true);
+  expect((await api(page, 'GET', `/api/contacts/${key}`)).birthday).toBe('--12-24');
+  expect((await edit('31.2.1990')).status()).toBe(400);
+  await expect(page.locator('.toast')).toContainText('1990-02-31');
+  await expect(cell).toHaveText('24.12.');
+  expect((await api(page, 'GET', `/api/contacts/${key}`)).birthday).toBe('--12-24');
+});
+
 test('table: a card cell opens that card alone and saves the contact', async ({ page }) => {
   const key = await seedContact(page, 'F3 Sol', 'Solo');
   await table(page);

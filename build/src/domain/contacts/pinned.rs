@@ -76,9 +76,44 @@ fn partial_dates() {
     for (iso, label) in [("1984-03-12", "12.03.1984"), ("--03-12", "12.03."), ("", ""), ("x", "x")] {
         assert_eq!(fmt_partial(iso), label);
     }
-    assert_eq!(partial_to_vcard("1984-03-12"), Some("19840312".into()));
-    assert_eq!(partial_to_vcard("--03-12"), Some("--0312".into()));
-    assert_eq!(partial_to_vcard("März"), None);
+    let v = |d: &str, apple: bool| date_value(d, apple).map_err(|e| e.to_string());
+    assert_eq!(v("1984-03-12", false), Ok(Some((String::new(), "19840312".into()))));
+    assert_eq!(v("--03-12", false), Ok(Some((String::new(), "--0312".into()))));
+    assert_eq!(v(" ", false), Ok(None));
+    // Apple's year-less form for a card written in it; a date with a year stays as it is
+    assert_eq!(v("--03-12", true), Ok(Some((";X-APPLE-OMIT-YEAR=1604".into(), "1604-03-12".into()))));
+    assert_eq!(v("1984-03-12", true), Ok(Some((String::new(), "19840312".into()))));
+    // no date, or a day that does not exist: refused, never written as it is or dropped
+    for bad in ["März", "12.5.90", "1990-02-31", "--02-30", "--13-01", "1990-00-10", "1991-02-29"] {
+        assert!(matches!(date_value(bad, false), Err(AppError::BadRequest(m)) if m.key == "err-contact-date"), "{bad}");
+    }
+    assert!(v("--02-29", false).is_ok() && v("1992-02-29", false).is_ok());
+}
+
+#[test]
+fn apple_groups_org_units_and_year_less_dates_survive_a_save() {
+    let stored = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:apple\r\nFN:Ada Apfel\r\nN:Apfel;Ada;;;\r\nORG:ACME;Einkauf;Team Nord;Halle\\; 2\r\nitem1.EMAIL;type=INTERNET:ada@example.org\r\nitem1.X-ABLabel:Verein\r\nitem2.X-ABDATE;type=pref:2010-06-12\r\nitem2.X-ABLabel:_$!<Anniversary>!$_\r\nitem3.TEL:+49 1\r\nitem3.X-ABLabel:Ferienhaus\r\nBDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15\r\nEND:VCARD\r\n";
+    let c = read(stored);
+    assert_eq!((c.birthday.as_str(), c.birthday_label().as_str()), ("--03-15", "15.03."));
+    assert_eq!((c.emails[0].group.as_str(), c.phones[0].group.as_str()), ("item1", "item3"));
+    assert_eq!((c.dates[0].label.as_str(), c.dates[0].date.as_str(), c.dates[0].group.as_str()), ("Anniversary", "2010-06-12", "item2"));
+    assert_eq!((c.org.as_str(), c.department.as_str()), ("ACME", "Einkauf"));
+    // the contact JSON back as the input (what the editor and the table send)
+    let mut i: ContactInput = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+    let kept = Kept::of(stored);
+    let out = build_vcf("apple", &i, &kept).unwrap();
+    for want in ["ORG:ACME;Einkauf;Team Nord;Halle\\; 2", "item1.EMAIL:ada@example.org", "item1.X-ABLabel:Verein", "item2.X-ABDATE:20100612", "item2.X-ABLabel:_$!<Anniversary>!$_", "item3.TEL:+49 1", "item3.X-ABLabel:Ferienhaus", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15"] {
+        assert!(out.split("\r\n").any(|l| l == want), "{want} missing:\n{out}");
+    }
+    assert_eq!(out.matches("X-ABLabel").count(), 3, "{out}");
+    let again = read(&out);
+    assert_eq!((again.birthday.as_str(), again.dates[0].label.as_str()), ("--03-15", "Anniversary"));
+    // a new label replaces Apple's; a removed value takes its label along; a year makes the birthday a plain one
+    i.dates[0].label = "Hochzeit".into();
+    i.phones.clear();
+    i.birthday = "1990-03-15".into();
+    let out = build_vcf("apple", &i, &kept).unwrap();
+    assert!(out.contains("\r\nitem2.X-ABLabel:Hochzeit\r\n") && !out.contains("Anniversary") && !out.contains("Ferienhaus") && out.contains("\r\nBDAY:19900315\r\n"), "{out}");
 }
 
 #[test]
@@ -88,11 +123,11 @@ fn writing() {
         "emails": [{ "kind": "home", "value": "a@example.org", "pref": true }, { "kind": "", "value": "b@example.org", "pref": true }, { "kind": "weird kind!", "value": "c@example.org" }, { "kind": "work", "value": " " }],
         "phones": [{ "kind": "cell", "value": "+49; 1" }], "addresses": [{ "kind": "home", "city": "Dresden" }, { "kind": "work" }],
         "urls": [{ "kind": "blog", "value": "https://x.example/a,b" }], "impp": [{ "kind": "Matrix chat", "value": "@a:x" }, { "kind": "Signal", "value": "+49" }],
-        "related": [{ "kind": "spouse", "value": "Bo" }], "dates": [{ "label": "Namens Tag", "date": "--07-24" }, { "label": "x", "date": "bad" }],
-        "birthday": "1985-04-02", "anniversary": "nope", "categories": ["A,B", ""], "note": "n;1"
+        "related": [{ "kind": "spouse", "value": "Bo" }], "dates": [{ "label": "Namens Tag", "date": "--07-24" }, { "label": "x", "date": "" }],
+        "birthday": "1985-04-02", "anniversary": "", "categories": ["A,B", ""], "note": "n;1"
     }))
     .unwrap();
-    let vcf = build_vcf("uid-9", &i, &["X-KEEP:1".to_string()]).unwrap();
+    let vcf = build_vcf("uid-9", &i, &Kept::only(&["X-KEEP:1"])).unwrap();
     let lines: Vec<&str> = vcf.split("\r\n").filter(|l| !l.starts_with("REV:")).collect();
     assert_eq!(lines, [
         "BEGIN:VCARD", "VERSION:3.0", "PRODID:-//xarif.de//PractiCal//DE", "UID:uid-9", "FN:Anna Schmidt", "N:Schmidt;Anna;;Dr.;",
@@ -100,9 +135,9 @@ fn writing() {
         "ADR;TYPE=HOME:;;;Dresden;;;", "URL;TYPE=BLOG:https://x.example/a,b", "IMPP:@a:x", "IMPP;X-SERVICE-TYPE=Signal:+49", "RELATED;TYPE=SPOUSE;VALUE=text:Bo",
         "X-ABDATE:--0724", "BDAY:19850402", "CATEGORIES:A\\,B", r"NOTE:n\;1", "X-KEEP:1", "END:VCARD", "",
     ]);
-    assert!(matches!(build_vcf("u", &ContactInput::default(), &[]), Err(AppError::BadRequest(m)) if m == "name required"));
+    assert!(matches!(build_vcf("u", &ContactInput::default(), &Kept::default()), Err(AppError::BadRequest(m)) if m == "name required"));
     let only_full = ContactInput { full_name: "ACME".into(), ..Default::default() };
-    assert!(build_vcf("u", &only_full, &[]).unwrap().contains("\r\nFN:ACME\r\nN:;;;;\r\n"));
+    assert!(build_vcf("u", &only_full, &Kept::default()).unwrap().contains("\r\nFN:ACME\r\nN:;;;;\r\n"));
     assert_eq!(type_pref("", false), "");
     assert_eq!(type_param("x-custom"), ";TYPE=X-CUSTOM");
     assert_eq!(word(" a_b-1 "), Some("a_b-1"));

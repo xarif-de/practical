@@ -8,6 +8,7 @@
       "city": "Dresden",
       "code": "01067",
       "country": "Deutschland",
+      "group": "item2",
       "kind": "home",
       "pref": true,
       "region": "Sachsen",
@@ -29,6 +30,7 @@
   "department": "Forschung",
   "emails": [
     {
+      "group": "item1",
       "kind": "home",
       "pref": true,
       "value": "erika@example.org"
@@ -76,6 +78,7 @@
   "uid": "erika",
   "urls": [
     {
+      "group": "item3",
       "kind": "",
       "pref": true,
       "value": "https://example.org"

@@ -71,12 +71,77 @@ pub(super) fn word(v: &str) -> Option<&str> {
     (!v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(v)
 }
 
-pub(super) fn partial_to_vcard(v: &str) -> Option<String> {
+/// A date of the form as vCard (parameters, value): `19840312`, `--0312`, or Apple's year-less form
+/// (`;X-APPLE-OMIT-YEAR=1604`, `1604-03-12`) for a card written in it (`Kept::omit_year`). Empty → None; text that is
+/// no date, or a day that does not exist (31 February, month 13), → 400 `err-contact-date`: never a silently
+/// deleted or an impossible BDAY (`it::api_more::an_invalid_birthday_is_refused_not_deleted`).
+pub(super) fn date_value(v: &str, apple: bool) -> AppResult<Option<(String, String)>> {
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(None);
+    }
     let n = norm_partial(v);
-    if n.is_empty() { None } else if let Some(md) = n.strip_prefix("--") { Some(format!("--{}", md.replace('-', ""))) } else { Some(n.replace('-', "")) }
+    // a year-less date checked in a leap year: 29 February exists
+    let real = partial_parts(&n).is_some_and(|(y, m, d)| NaiveDate::from_ymd_opt(y.unwrap_or(2000), m, d).is_some());
+    if !real {
+        return Err(AppError::bad1("err-contact-date", "date", v));
+    }
+    Ok(Some(match n.strip_prefix("--") {
+        Some(_) if apple => (";X-APPLE-OMIT-YEAR=1604".into(), format!("1604{}", &n[1..])),
+        Some(md) => (String::new(), format!("--{}", md.replace('-', ""))),
+        None => (String::new(), n.replace('-', "")),
+    }))
 }
 
-pub fn build_vcf(uid: &str, i: &ContactInput, preserved: &[String]) -> AppResult<String> {
+/// `itemN.` for a value that came in Apple's group `itemN` (`Typed::group`), else nothing.
+fn grouped(g: &str) -> String {
+    word(g).map(|g| format!("{g}.")).unwrap_or_default()
+}
+
+/// A property value split at its unescaped `;` (the parts stay escaped).
+fn split_escaped(v: &str) -> Vec<&str> {
+    let (mut out, mut start, mut esc) = (vec![], 0, false);
+    for (i, c) in v.char_indices() {
+        match c {
+            '\\' if !esc => esc = true,
+            ';' if !esc => {
+                out.push(&v[start..i]);
+                start = i + 1;
+            }
+            _ => esc = false,
+        }
+    }
+    out.push(&v[start..]);
+    out
+}
+
+/// What a save takes over from the stored card besides the form: the lines the editor does not model
+/// (`preserved_lines`), the ORG units after organisation and department, and whether the card writes year-less
+/// dates in Apple's form (`RawLine::partial`).
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    pub lines: Vec<String>,
+    /// ORG units 3… as written (escaped): `ORG:ACME;Einkauf;Team Nord` keeps `Team Nord`
+    pub org_rest: Vec<String>,
+    pub omit_year: bool,
+}
+
+impl Kept {
+    pub fn of(vcf: &str) -> Self {
+        let raw = raw_lines(vcf);
+        let org_rest = raw.iter().find(|l| l.name == "ORG").map(|l| split_escaped(&l.value).into_iter().skip(2).map(str::to_string).collect()).unwrap_or_default();
+        let omit_year = raw.iter().any(|l| l.param("X-APPLE-OMIT-YEAR").is_some());
+        // a bare parameter among the kept lines as TYPE, or caldata rejects the saved card
+        Kept { lines: preserved_lines(&bare_params_as_type(vcf)), org_rest, omit_year }
+    }
+    /// Only these lines (a card without ORG units or Apple dates).
+    #[cfg(test)]
+    pub fn only(lines: &[&str]) -> Self {
+        Kept { lines: lines.iter().map(|l| l.to_string()).collect(), ..Default::default() }
+    }
+}
+
+pub fn build_vcf(uid: &str, i: &ContactInput, kept: &Kept) -> AppResult<String> {
     let given = i.given.trim();
     let family = i.family.trim();
     let mut full = i.full_name.trim().to_string();
@@ -98,54 +163,69 @@ pub fn build_vcf(uid: &str, i: &ContactInput, preserved: &[String]) -> AppResult
     if !i.nickname.trim().is_empty() {
         l.push(format!("NICKNAME:{}", ical::escape(i.nickname.trim())));
     }
-    if !i.org.trim().is_empty() || !i.department.trim().is_empty() {
-        l.push(format!("ORG:{};{}", ical::escape(i.org.trim()), ical::escape(i.department.trim())));
+    if !i.org.trim().is_empty() || !i.department.trim().is_empty() || kept.org_rest.iter().any(|u| !u.is_empty()) {
+        let units: Vec<String> = [ical::escape(i.org.trim()), ical::escape(i.department.trim())].into_iter().chain(kept.org_rest.iter().cloned()).collect();
+        l.push(format!("ORG:{}", units.join(";")));
     }
     if !i.title.trim().is_empty() {
         l.push(format!("TITLE:{}", ical::escape(i.title.trim())));
     }
     for e in &i.emails {
         if !e.value.trim().is_empty() {
-            l.push(format!("EMAIL{}:{}", type_pref(&e.kind, e.pref), ical::escape(e.value.trim())));
+            l.push(format!("{}EMAIL{}:{}", grouped(&e.group), type_pref(&e.kind, e.pref), ical::escape(e.value.trim())));
         }
     }
     for p in &i.phones {
         if !p.value.trim().is_empty() {
-            l.push(format!("TEL{}:{}", type_pref(&p.kind, p.pref), ical::escape(p.value.trim())));
+            l.push(format!("{}TEL{}:{}", grouped(&p.group), type_pref(&p.kind, p.pref), ical::escape(p.value.trim())));
         }
     }
     for a in &i.addresses {
         if !a.one_line().is_empty() {
-            l.push(format!("ADR{}:;;{};{};{};{};{}", type_pref(&a.kind, a.pref), ical::escape(a.street.trim()), ical::escape(a.city.trim()), ical::escape(a.region.trim()), ical::escape(a.code.trim()), ical::escape(a.country.trim())));
+            l.push(format!("{}ADR{}:;;{};{};{};{};{}", grouped(&a.group), type_pref(&a.kind, a.pref), ical::escape(a.street.trim()), ical::escape(a.city.trim()), ical::escape(a.region.trim()), ical::escape(a.code.trim()), ical::escape(a.country.trim())));
         }
     }
     for u in &i.urls {
         if !u.value.trim().is_empty() {
-            l.push(format!("URL{}:{}", type_param(&u.kind), u.value.trim()));
+            l.push(format!("{}URL{}:{}", grouped(&u.group), type_param(&u.kind), u.value.trim()));
         }
     }
     for m in &i.impp {
         if !m.value.trim().is_empty() {
             let svc = word(&m.kind).map(|w| format!(";X-SERVICE-TYPE={w}")).unwrap_or_default();
-            l.push(format!("IMPP{svc}:{}", ical::escape(m.value.trim())));
+            l.push(format!("{}IMPP{svc}:{}", grouped(&m.group), ical::escape(m.value.trim())));
         }
     }
     for r in &i.related {
         if !r.value.trim().is_empty() {
-            l.push(format!("RELATED{};VALUE=text:{}", type_param(&r.kind), ical::escape(r.value.trim())));
+            l.push(format!("{}RELATED{};VALUE=text:{}", grouped(&r.group), type_param(&r.kind), ical::escape(r.value.trim())));
         }
     }
+    let kept_raw: Vec<(String, RawLine)> = kept.lines.iter().filter_map(|x| Some((x.clone(), raw_lines(x).into_iter().next()?))).collect();
+    // groups whose `X-ABLabel` this card writes itself (a grouped X-ABDATE)
+    let mut labelled: Vec<String> = vec![];
     for d in &i.dates {
-        if let Some(v) = partial_to_vcard(&d.date) {
+        let Some((p, v)) = date_value(&d.date, kept.omit_year)? else { continue };
+        let g = grouped(&d.group);
+        if g.is_empty() {
             let label = word(&d.label).map(|w| format!(";X-ABLABEL={w}")).unwrap_or_default();
-            l.push(format!("X-ABDATE{label}:{v}"));
+            l.push(format!("X-ABDATE{label}{p}:{v}"));
+            continue;
         }
+        l.push(format!("{g}X-ABDATE{p}:{v}"));
+        let label = d.label.trim();
+        if !label.is_empty() {
+            // the stored label as written when it still reads the same (`_$!<Anniversary>!$_` stays Apple's built-in one)
+            let same = kept_raw.iter().find(|(_, r)| r.name == "X-ABLABEL" && r.group.eq_ignore_ascii_case(&d.group) && apple_label(&r.value) == label);
+            l.push(format!("{g}X-ABLabel:{}", same.map_or_else(|| ical::escape(label), |(_, r)| r.value.clone())));
+        }
+        labelled.push(d.group.to_ascii_lowercase());
     }
-    if let Some(b) = partial_to_vcard(&i.birthday) {
-        l.push(format!("BDAY:{b}"));
+    if let Some((p, b)) = date_value(&i.birthday, kept.omit_year)? {
+        l.push(format!("BDAY{p}:{b}"));
     }
-    if let Some(a) = partial_to_vcard(&i.anniversary) {
-        l.push(format!("ANNIVERSARY:{a}"));
+    if let Some((p, a)) = date_value(&i.anniversary, kept.omit_year)? {
+        l.push(format!("ANNIVERSARY{p}:{a}"));
     }
     let cats: Vec<String> = i.categories.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).map(ical::escape).collect();
     if !cats.is_empty() {
@@ -154,7 +234,13 @@ pub fn build_vcf(uid: &str, i: &ContactInput, preserved: &[String]) -> AppResult
     if !i.note.trim().is_empty() {
         l.push(format!("NOTE:{}", ical::escape(i.note.trim())));
     }
-    l.extend(preserved.iter().cloned());
+    // an `itemN.X-ABLabel` stays with its value: dropped when this card wrote its own, or no line of its group is left
+    let written: Vec<String> = l.iter().filter_map(|x| x.split([';', ':']).next()?.split_once('.').map(|(g, _)| g.to_ascii_lowercase())).collect();
+    let others: Vec<String> = kept_raw.iter().filter(|(_, r)| r.name != "X-ABLABEL" && !r.group.is_empty()).map(|(_, r)| r.group.to_ascii_lowercase()).collect();
+    l.extend(kept_raw.into_iter().filter(|(_, r)| r.name != "X-ABLABEL" || r.group.is_empty() || {
+        let g = r.group.to_ascii_lowercase();
+        !labelled.contains(&g) && (written.contains(&g) || others.contains(&g))
+    }).map(|(x, _)| x));
     l.push("END:VCARD".into());
     Ok(l.iter().map(|x| ical::fold(x)).collect::<Vec<_>>().join("\r\n") + "\r\n")
 }
@@ -183,7 +269,7 @@ pub async fn create_contact_from(state: &AppState, user: &Principal, i: ContactI
         return Err(AppError::conflict("err-move-uid-contact"));
     }
     let uid = keep.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let kept = old.map(|o| preserved_lines(&bare_params_as_type(o))).unwrap_or_default();
+    let kept = old.map(Kept::of).unwrap_or_default();
     let obj = AddressObject::from_vcf(build_vcf(&uid, &i, &kept)?)?;
     state.collections().put_address_object(&ab, &uid, obj, keep.is_some(), None).await?;
     Ok(uid)
@@ -200,9 +286,7 @@ pub async fn update_contact(state: &AppState, user: &Principal, object_id: &str,
         return Err(AppError::conflict("err-changed-contact"));
     }
     let uid = parse_vcf(&existing)?.get_uid().unwrap_or(object_id).to_string();
-    // the lines kept as written: a bare parameter among them as TYPE, or caldata rejects the saved card
-    let keep = preserved_lines(&bare_params_as_type(&existing));
-    let obj = AddressObject::from_vcf(build_vcf(&uid, &i, &keep)?)?;
+    let obj = AddressObject::from_vcf(build_vcf(&uid, &i, &Kept::of(&existing))?)?;
     state.collections().put_address_object(&ab, object_id, obj, true, Some(&etag)).await?;
     Ok(())
 }

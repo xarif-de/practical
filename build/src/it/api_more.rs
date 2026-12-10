@@ -311,6 +311,51 @@ async fn a_card_with_bare_parameters_shows_everywhere() {
     assert!(saved.contains("NICKNAME:Ottilein") && saved.contains("TEL;TYPE=CELL:0151 222") && rustical_ical::AddressObject::from_vcf(saved.clone()).is_ok(), "{saved}");
 }
 
+/// A contact saved unchanged from its JSON (the editor, a table cell) keeps what another client wrote that the form
+/// shows in part: ORG units after the department, Apple's `itemN.` groups with their `itemN.X-ABLabel`, and
+/// Apple's year-less birthday (`X-APPLE-OMIT-YEAR`), which reads as one without a year.
+#[tokio::test]
+async fn a_save_keeps_org_units_apple_groups_and_year_less_birthdays() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_vcf("alice", &s.freunde, "apple", "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:apple\r\nFN:Ada Apfel\r\nN:Apfel;Ada;;;\r\nORG:ACME;Einkauf;Team Nord\r\nitem1.EMAIL;type=INTERNET:ada@example.org\r\nitem1.X-ABLabel:Verein\r\nitem2.X-ABDATE:2010-06-12\r\nitem2.X-ABLabel:_$!<Anniversary>!$_\r\nBDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15\r\nEND:VCARD\r\n").await;
+    let path = format!("/api/contacts/alice/{}/apple", s.freunde);
+    let d = c.get_json(&path).await.ok().json();
+    assert_eq!((d["birthday"].as_str(), d["dates"][0]["label"].as_str(), d["emails"][0]["group"].as_str()), (Some("--03-15"), Some("Anniversary"), Some("item1")));
+    let table = c.get("/contacts?view=table").await;
+    assert!(table.ok().body.contains(">15.03.<") && !table.body.contains("1604"));
+    c.json(Method::PUT, &path, d).await.ok();
+    let vcf = c.get_json(&format!("{path}/vcf")).await.ok().body.clone();
+    for want in ["ORG:ACME;Einkauf;Team Nord", "item1.EMAIL:ada@example.org", "item1.X-ABLabel:Verein", "item2.X-ABDATE:20100612", "item2.X-ABLabel:_$!<Anniversary>!$_", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15"] {
+        assert!(vcf.split("\r\n").any(|l| l == want), "{want} missing:\n{vcf}");
+    }
+}
+
+/// A birthday the server cannot read, or a day that does not exist, is refused with a message (the table cell used
+/// to send what was typed: the card lost its BDAY, or kept 31 February); an empty one still clears it.
+#[tokio::test]
+async fn an_invalid_birthday_is_refused_not_deleted() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let path = format!("/api/contacts/alice/{}/anna", s.freunde);
+    let d = c.get_json(&path).await.ok().json();
+    for bad in ["12.5.90", "1990-02-31", "--13-01"] {
+        let mut b = d.clone();
+        b["birthday"] = json!(bad);
+        let r = c.json(Method::PUT, &path, b).await;
+        assert!(r.status == StatusCode::BAD_REQUEST && r.body.starts_with("Das ist kein gültiges Datum") && r.body.contains(bad), "{bad}: {} {}", r.status, r.body);
+        assert_eq!(c.get_json(&path).await.ok().json()["birthday"], "1985-04-02", "{bad}");
+    }
+    let mut b = d.clone();
+    b["birthday"] = json!("--02-29");
+    c.json(Method::PUT, &path, b).await.ok();
+    assert_eq!(c.get_json(&path).await.ok().json()["birthday"], "--02-29");
+    let mut b = c.get_json(&path).await.json();
+    b["birthday"] = json!("");
+    c.json(Method::PUT, &path, b).await.ok();
+    assert!(!c.get_json(&format!("{path}/vcf")).await.ok().body.contains("BDAY"));
+}
+
 #[tokio::test]
 async fn own_error_texts_speak_the_session_language_api_clients_read_english() {
     let s = seed().await;

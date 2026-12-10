@@ -32,6 +32,9 @@ pub struct Typed {
     /// TYPE=PREF (vCard 3) / PREF=1 (vCard 4): the number or address to use first
     #[serde(default)]
     pub pref: bool,
+    /// Apple's `itemN` group the value came in (`RawLine::group`): written again, so `itemN.X-ABLabel` stays its label
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 /// ADR components we edit (PO box and extended address are dropped on write).
@@ -50,6 +53,8 @@ pub struct Address {
     pub country: String,
     #[serde(default)]
     pub pref: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 impl Address {
@@ -64,6 +69,8 @@ impl Address {
 pub struct Dated {
     pub label: String,
     pub date: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
