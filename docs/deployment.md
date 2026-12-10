@@ -53,8 +53,13 @@ Both programs update the database schema themselves when they start:
 Run exactly one replica. All data lives in one SQLite file on a `ReadWriteOnce` volume, which only one node can
 mount at a time.
 
-The simple choice is `strategy: Recreate`: the old pod stops before the new one starts. A rolling update also works
-on a single node, because SQLite serialises the writes during the short overlap.
+Use `strategy: Recreate`: the old pod stops before the new one starts. Do not use a rolling update. During its
+overlap two PractiCal processes run on the same database, and PractiCal relies on being the only one:
+
+- The change history holds its lock inside the process. A second process can record your edits as edits of a
+  device, or miss them.
+- Reminders check their sent-log before they go out and note them afterwards. Two processes can both send the
+  same reminder.
 
 ### Turn off service links
 
