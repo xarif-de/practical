@@ -20,6 +20,7 @@ mod sessions;
 mod settings;
 mod shares;
 mod sharing;
+mod sync_uid;
 mod units;
 mod uploader;
 mod validators;

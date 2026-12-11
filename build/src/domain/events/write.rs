@@ -152,11 +152,11 @@ fn rewritten(cal: &crate::state::Authorized, object_id: &str, existing: &Calenda
     Ok(CalendarObject::import(&ics, None)?)
 }
 
-/// Moves event `(p, c, object_id)` into the calendar `input` names (as a CalDAV MOVE: same UID, object id = UID), saved
+/// Moves event `(p, c, object_id)` into the calendar `input` names (as a CalDAV MOVE: same UID, object id = UID or a trashed holder's), saved
 /// from `input` like `update_event` — overrides, attachments and every line the editor does not model go along. Read
 /// in the version the editor showed (`etag`), and deleted at the source only in that version (a change by someone else
-/// in between: refused, nothing deleted). A sharee moves only what it sees in full. A live event with the UID in the
-/// target: `err-move-uid`. Returns the new object id.
+/// in between: refused, nothing deleted). A sharee moves only what it sees in full; between two calendars of one owner the
+/// owner's reminders go along. A live event with the UID in the target: `err-move-uid`. Returns the new object id.
 pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_id): (&str, &str, &str), input: EventInput, etag: &str, default_tz: chrono_tz::Tz) -> AppResult<String> {
     let source = collections::ensure_calendar(state, user, p, c, Need::Read).await?;
     // before the copy: out of a read-only calendar the delete would fail after it, one more copy per retry
@@ -174,17 +174,23 @@ pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_
     let obj = rewritten(&source, object_id, &existing, &input, tz)?;
     confirm_visibility(&target, &obj, input.confirm_visibility)?;
     let uid = existing.get_uid().to_string();
-    // a live object with the UID there, under any name: RustiCal's overwrite is a REPLACE on (calendar, UID), which
-    // would silently delete it (calendar_store put_object); a trashed one is not listed and may be replaced
+    // a live object with the UID there, under any name: the same event already is in the target
     if state.collections().objects(&target).await?.iter().any(|(_, o)| o.get_uid() == uid) {
         return Err(AppError::conflict("err-move-uid"));
     }
-    match state.collections().put_object(&target, &uid, obj, true, None).await {
+    // a trashed one holds the UID too (`Collections::id_of_uid`): overwritten under its id, so it comes back as this event
+    let id = state.collections().id_of_uid(&target, &uid).await?.map_or_else(|| uid.clone(), |(id, _)| id);
+    match state.collections().put_object(&target, &id, obj, true, None).await {
         Err(AppError::Store(rustical_store::Error::AlreadyExists)) => return Err(AppError::conflict("err-move-uid")),
         r => r?,
     };
+    // through a share the moved event keeps none of the owner's reminders (`carry_owner_alarms`); the copy is stored,
+    // so a failure is logged and the move completes
+    if let Err(e) = state.collections().carry_owner_alarms((&source, object_id), (&target, &id)).await {
+        tracing::warn!("move of {}/{}/{object_id}: the owner's reminders not carried onto {id}: {e}", source.owner(), source.id());
+    }
     state.collections().delete_object(&source, object_id, Some(&existing.get_etag())).await?;
-    Ok(uid)
+    Ok(id)
 }
 
 /// One occurrence of a series saved on its own (`input.occurrence`, its local start): its override is written from the
@@ -277,8 +283,11 @@ pub async fn update_following(state: &AppState, user: &Principal, object_id: &st
         let _ = state.collections().put_object(&cal, object_id, back, true, None).await;
         return Err(e.into());
     }
-    // through a share the new part carries none of the owner's reminders: the series' go along (owner's store)
-    state.collections().carry_owner_alarms(&cal, object_id, &uid).await?;
+    // through a share the new part carries none of the owner's reminders: the series' go along (owner's store). Both
+    // parts are stored by now, so a failure here is logged: an error would tell the editor the split did not happen
+    if let Err(e) = state.collections().carry_owner_alarms((&cal, object_id), (&cal, &uid)).await {
+        tracing::warn!("split of {}/{}/{object_id}: the owner's reminders not carried onto {uid}: {e}", cal.owner(), cal.id());
+    }
     Ok(Some(uid))
 }
 

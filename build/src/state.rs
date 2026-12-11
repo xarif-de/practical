@@ -675,27 +675,55 @@ impl Collections<'_> {
         Ok(refused)
     }
 
-    /// Into the trash bin (always, through a share)
-    /// The owner's reminders of the series `from` onto its new part `to` (both in `a`'s calendar): a series split through a
-    /// share writes the part from the split on as a new object, and the share keeps a write's alarms only from what is
-    /// stored under its id (rustical_ical visibility.rs `with_stored_alarms`) — nothing, so the owner's reminders of the
-    /// series would end at the split. Written to the owner's store directly: alarms only, which a sharee never sees.
-    pub async fn carry_owner_alarms(&self, a: &Authorized, from: &str, to: &str) -> AppResult<()> {
-        if a.is_own() {
+    /// The owner's reminders of `from` onto `to`, both objects of one owner's calendars written through shares: a series
+    /// split writes the part from the split on as a new object, a move writes the event into the other calendar under a
+    /// new id, and a share keeps a write's alarms only from what is stored under its id (rustical_ical visibility.rs
+    /// `with_stored_alarms`) — nothing, so the owner's reminders would end there. Written to the owner's store directly:
+    /// alarms only, which a sharee never sees. Nothing when `to` is the writer's own calendar (its alarms came with the
+    /// write) or the two belong to different owners (the reminders were the source owner's, not the target's).
+    pub async fn carry_owner_alarms(&self, (from_cal, from): (&Authorized, &str), (to_cal, to): (&Authorized, &str)) -> AppResult<()> {
+        if to_cal.is_own() || from_cal.owner() != to_cal.owner() {
             return Ok(());
         }
         let s = self.0;
-        let old = s.calendars.get_object(a.owner(), a.id(), from, false).await?;
+        let old = s.calendars.get_object(from_cal.owner(), from_cal.id(), from, false).await?;
         let alarms = crate::domain::events::master_alarms(&old.get_ics());
         if alarms.is_empty() {
             return Ok(());
         }
-        let new = s.calendars.get_object(a.owner(), a.id(), to, false).await?;
+        let new = s.calendars.get_object(to_cal.owner(), to_cal.id(), to, false).await?;
         let obj = rustical_ical::CalendarObject::import(&crate::domain::events::with_master_alarms(&new.get_ics(), &alarms), None)?;
-        s.calendars.put_object(a.owner(), a.id(), to, obj, true).await?;
+        s.calendars.put_object(to_cal.owner(), to_cal.id(), to, obj, true).await?;
         Ok(())
     }
 
+    /// The id under which `a` holds `uid` and whether that object is in the trash bin; None: no object holds it. RustiCal
+    /// keeps a UID once per calendar, trash included (UNIQUE (principal, cal_id, uid), migration
+    /// 20251101181540_add_calendar_uid), and its overwrite replaces only the row of the id given (calendar_store
+    /// `put_object_impl`: `ON CONFLICT (principal, cal_id, id)`, which also clears `deleted_at`): a write of a held UID
+    /// under another id answers AlreadyExists, under this one it overwrites — a trashed object comes back
+    /// (it::sync_uid). The store reads a trashed object only by its id (`get_object` show_deleted), so this reads its
+    /// table, as `history::ingest` does. Through a share always None: a sharee never writes the owner's trash
+    /// (share_store `put_copy_object`: `CopyRule::TrashHref`) and a hidden object's UID is the store's to refuse.
+    pub async fn id_of_uid(&self, a: &Authorized, uid: &str) -> AppResult<Option<(String, bool)>> {
+        if !a.is_own() {
+            return Ok(None);
+        }
+        let row = sqlx::query("SELECT id, deleted_at IS NOT NULL AS trashed FROM calendarobjects WHERE principal = ? AND cal_id = ? AND uid = ?").bind(a.owner()).bind(a.id()).bind(uid).fetch_optional(&self.0.db).await?;
+        Ok(row.map(|r| (sqlx::Row::get(&r, "id"), sqlx::Row::get(&r, "trashed"))))
+    }
+
+    /// Every UID `a` holds in its trash bin, with the id it holds it under (uid → id): what [`Self::id_of_uid`] answers
+    /// for a trashed object, for a whole calendar in one query. Through a share empty, for the same reason.
+    pub async fn trashed_ids_by_uid(&self, a: &Authorized) -> AppResult<std::collections::HashMap<String, String>> {
+        if !a.is_own() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let rows = sqlx::query("SELECT id, uid FROM calendarobjects WHERE principal = ? AND cal_id = ? AND deleted_at IS NOT NULL").bind(a.owner()).bind(a.id()).fetch_all(&self.0.db).await?;
+        Ok(rows.iter().map(|r| (sqlx::Row::get::<String, _>(r, "uid"), sqlx::Row::get::<String, _>(r, "id"))).collect())
+    }
+
+    /// Into the trash bin (always, through a share)
     pub async fn delete_object(&self, a: &Authorized, object_id: &str, etag: Option<&str>) -> AppResult<()> {
         a.checked(Need::Write)?;
         let if_match = etag.and_then(|e| e.parse::<rustical_store::shared::ETag>().ok()).map(IfMatch::from);

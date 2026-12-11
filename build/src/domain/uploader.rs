@@ -558,23 +558,29 @@ async fn create(state: &AppState, user: &Principal, owner: &str, device: &Device
 async fn apply(state: &AppState, owner: &str, cal: &str, window: &Window, want: HashMap<String, CalendarObject>, g: &mut history::Guard<'_>) -> AppResult<Counts> {
     // the device's own calendar of its owner (`upload` checked the owner)
     let (a, _) = state.collections().own_calendar(owner, cal, false).await?;
-    let have: HashMap<String, CalendarObject> = state.collections().objects(&a).await?.into_iter().collect();
+    /* Matched by UID, not by id: RustiCal holds a UID once per calendar, its trash included (`Collections::id_of_uid`),
+       and a CalDAV client (RustiCal grants it write) may have stored one of the device's events under a name of its
+       own. Matched by id, such an object blocked every upload with 409 (it::sync_uid). Its id is kept; a trashed
+       one comes back under its id. */
+    let have: HashMap<String, (String, CalendarObject)> = state.collections().objects(&a).await?.into_iter().map(|(id, o)| (o.get_uid().to_string(), (id, o))).collect();
+    let trashed = state.collections().trashed_ids_by_uid(&a).await?;
     let mut n = Counts::default();
     let mut puts = vec![];
     for (id, obj) in want.iter() {
-        match have.get(id) {
-            Some(old) if old.get_ics() == obj.get_ics() => n.unchanged += 1,
-            Some(_) => {
+        match have.get(obj.get_uid()) {
+            Some((_, old)) if old.get_ics() == obj.get_ics() => n.unchanged += 1,
+            Some((held, _)) => {
                 n.updated += 1;
-                puts.push((id.clone(), obj.clone()));
+                puts.push((held.clone(), obj.clone()));
             }
             None => {
                 n.created += 1;
-                puts.push((id.clone(), obj.clone()));
+                puts.push((trashed.get(obj.get_uid()).unwrap_or(id).clone(), obj.clone()));
             }
         }
     }
-    let gone: Vec<&String> = have.iter().filter(|(id, o)| !want.contains_key(*id) && !before(o, window.start)).map(|(id, _)| id).collect();
+    let uids: HashSet<&str> = want.values().map(CalendarObject::get_uid).collect();
+    let gone: Vec<&String> = have.iter().filter(|(uid, (_, o))| !uids.contains(uid.as_str()) && !before(o, window.start)).map(|(_, (id, _))| id).collect();
     for (id, _) in &puts {
         g.object(Store::Cal, owner, cal, id);
     }

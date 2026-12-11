@@ -296,9 +296,11 @@ fn store_chunk(chunk: &[(String, String)]) -> AppResult<Vec<(String, CalendarObj
 }
 
 /// Imports every VEVENT/VTODO/VJOURNAL object of an .ics file into an EXISTING
-/// calendar; objects with a known UID are overwritten (merge) under the name the calendar has them by: RustiCal's
-/// overwrite is `REPLACE INTO` on UNIQUE(principal, cal_id, uid), so a write under another name would delete
-/// that object without a change-log entry for its name (`it::settings::an_import_keeps_the_name_of_a_known_uid`). Written in chunks of `IMPORT_CHUNK` objects (one
+/// calendar; objects with a known UID are overwritten (merge) under the name the calendar has them by: RustiCal holds a
+/// UID once per calendar and refuses it under another name (`Collections::id_of_uid`;
+/// `it::settings::an_import_keeps_the_name_of_a_known_uid`). In an own calendar that includes its trash bin: a trashed
+/// object with a UID of the file comes back under its name with the file's content, as a live one is overwritten
+/// (it::sync_uid). Written in chunks of `IMPORT_CHUNK` objects (one
 /// transaction each, so other users' saves get the write lock in between) after the whole file was checked.
 /// Returns (stored, refused, without reminders): through a share an object its rules refuse is skipped, the rest is
 /// written (`Collections::put_copy_objects_skipping`), and the reminders the file carries are dropped (a share keeps
@@ -311,7 +313,8 @@ pub async fn import_calendar(state: &AppState, user: &Principal, principal: &str
         return Err(AppError::bad("err-no-calendar-objects"));
     }
     // a known UID is replaced under the name it has (through a share a new name with it would be refused)
-    let known: std::collections::HashMap<String, String> = state.collections().objects(&cal).await?.into_iter().map(|(id, o)| (o.get_uid().to_string(), id)).collect();
+    let mut known: std::collections::HashMap<String, String> = state.collections().objects(&cal).await?.into_iter().map(|(id, o)| (o.get_uid().to_string(), id)).collect();
+    known.extend(state.collections().trashed_ids_by_uid(&cal).await?);
     let named = |chunk: &[(String, String)]| -> AppResult<Vec<(String, CalendarObject)>> { Ok(store_chunk(chunk)?.into_iter().map(|(uid, o)| (known.get(&uid).cloned().unwrap_or(uid), o)).collect()) };
     if cal.is_own() {
         for chunk in objects.chunks(IMPORT_CHUNK) {

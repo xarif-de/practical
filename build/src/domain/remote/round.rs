@@ -123,6 +123,15 @@ async fn put_local(state: &AppState, link: &Link, object_id: &str, text: &str) -
     Ok(fp)
 }
 
+/// The id under which the link's calendar holds `uid`, live or trashed ([`crate::state::Collections::id_of_uid`]); an
+/// address book has no such constraint (RustiCal keeps no UNIQUE uid for cards), so None.
+async fn held(state: &AppState, link: &Link, uid: &str) -> AppResult<Option<String>> {
+    match link.kind {
+        Kind::Cal => Ok(state.collections().id_of_uid(&local(state, link).await?, uid).await?.map(|(id, _)| id)),
+        Kind::Ab => Ok(None),
+    }
+}
+
 async fn del_local(state: &AppState, link: &Link, object_id: &str) -> AppResult<()> {
     let mut g = history::begin(state, history::Actor::sync(&link.principal)).await;
     g.object(store_of(link.kind), &link.owner, &link.local_id, object_id);
@@ -268,8 +277,13 @@ pub async fn run(state: &AppState, link: &Link, dav: &Dav, force_full: bool) -> 
                 rep.refused += 1;
                 continue;
             };
-            // the local id is the UID; an href change is a mapping update, not a new object
-            let object_id = by_href.get(href.as_str()).map_or_else(|| uid.clone(), |m| m.object_id.clone());
+            // the local id is the UID; an href change is a mapping update, not a new object. A calendar object the
+            // calendar already holds under another id (a client named it, or an href move trashed it in the deletions
+            // above) keeps that id: a write under any other one is refused while it holds the UID (`Collections::id_of_uid`)
+            let object_id = match by_href.get(href.as_str()) {
+                Some(m) => m.object_id.clone(),
+                None => held(state, link, &uid).await?.unwrap_or_else(|| uid.clone()),
+            };
             /* Conditional: if what is stored differs from what the two sides last agreed on, the
                object changed during this round or behind our back — a conflict, not a plain write.
                Only asked where there IS an agreement: `by_id` first, so a first pull of 10 000
