@@ -59,7 +59,7 @@
   window.askRich = (text, html, yes, no) =>
     askBox(text, practical.dbtn('second', 'x', no, 'data-a="0"', 'Esc') + practical.dbtn('btn-primary', 'check', yes, 'data-a="1"', '↵'), true, html).then(v => v === '1');
   /* a choice of calendars (settings "Kategorien": rename, delete; a category colour's recolour): `rows` [{key, name,
-     by, color, section, count, affects, affects_more}] (GET /api/categories/where) as checkboxes — own ones (groups'
+     by, color, section, count, affects, affects_hidden}] (GET /api/categories/where) as checkboxes — own ones (groups'
      included) ticked, write shares not, read-only ones shown dimmed and never ticked; `field` (a rename) adds the name field
      above; `note(rows ticked)` is the line under the list, followed by the warning that a ticked write share's change
      cannot be undone. Resolves { cals, value } or null (cancel, Escape). "Yes"

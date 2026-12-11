@@ -119,55 +119,58 @@ pub struct Carrier {
     pub color: String,
     pub section: Section,
     pub count: usize,
-    /// a write share's owner, when they keep a rule or a view rule naming the category: their name (if they share their
-    /// category rules), else counted
+    /// a write share's owner: named when they share their category rules and keep a rule or a view rule naming the
+    /// category ([`affected`])
     pub affects: Vec<String>,
-    pub affects_more: usize,
+    /// a write share's owner who keeps their rules to themselves, unnamed: a number per person within this answer (the
+    /// same for each of their calendars), so the dialog counts people, not calendars; no more than `by` tells
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affects_hidden: Option<usize>,
 }
 
 /// The calendars carrying category `name` in the scope, own first, then by section and name.
 pub async fn carriers(state: &AppState, user: &Principal, scope: &str, name: &str) -> AppResult<Vec<Carrier>> {
     let k = key(name);
     let mut out = vec![];
+    let mut hidden: HashMap<String, usize> = HashMap::new();
     for cal in events::visible_calendars(state, user, None).await? {
         let count = events::object_meta(state, &cal).await?.objs.iter().filter(|o| o.event == (scope == "event") && o.categories.iter().any(|c| key(c) == k)).count();
         if count == 0 {
             continue;
         }
         let section = section_of(&cal);
-        let (affects, affects_more) = if section == Section::Write { affected(state, user, &cal, scope, &k).await? } else { (vec![], 0) };
-        out.push(Carrier { key: format!("{}/{}", cal.principal, cal.id), name: cal.displayname.clone(), by: cal.label().map(str::to_string), color: cal.color.clone(), section, count, affects, affects_more });
+        let (affects, opted_out) = if section == Section::Write { affected(state, user, &cal, scope, &k).await? } else { (vec![], false) };
+        let n = hidden.len() + 1;
+        let affects_hidden = opted_out.then(|| *hidden.entry(cal.owner.clone()).or_insert(n));
+        out.push(Carrier { key: format!("{}/{}", cal.principal, cal.id), name: cal.displayname.clone(), by: cal.label().map(str::to_string), color: cal.color.clone(), section, count, affects, affects_hidden });
     }
     out.sort_by(|a, b| a.section.cmp(&b.section).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
 }
 
-/// The owner of the write share `cal`, if they name category `k` in a rule of theirs: (their name when they share
-/// their category rules, else counted).
-async fn affected(state: &AppState, user: &Principal, cal: &CalInfo, scope: &str, k: &str) -> AppResult<(Vec<String>, usize)> {
-    let people = vec![cal.owner.clone()];
-    let (mut named, mut more) = (vec![], 0);
-    for p in people.into_iter().filter(|p| *p != user.id) {
-        let Some(who) = state.principals().get_principal(&p).await? else { continue };
-        if who.principal_type != rustical_store::auth::PrincipalType::Individual {
-            continue;
-        }
-        let rule = catrules::stored(&state.db, &p, scope).await?.keys().any(|n| key(n) == k);
-        let view = scope == "event" && {
-            let c = views::load(&state.db, &p).await?;
-            c.year.rules.iter().chain(c.countdown.rules.iter()).chain(c.vacation.rules.iter()).any(|r| r.categories.iter().any(|n| key(n) == k))
-        };
-        if !rule && !view {
-            continue;
-        }
-        if catrules::shares(&state.db, &p).await? {
-            named.push(who.displayname.clone().unwrap_or(p));
-        } else {
-            more += 1;
-        }
+/// The owner of the write share `cal`, as the edit dialog warns about them: named when they share their category rules
+/// and name category `k` in a rule or a view rule of theirs; `true` (unnamed, `Carrier::affects_hidden`) whenever they
+/// keep their rules to themselves, whatever they keep, so the answer says nothing about their rules (a writer can put
+/// any category into their calendar and ask; test
+/// `it::categories::the_dialog_names_the_people_whose_rules_a_change_in_a_shared_calendar_touches`).
+async fn affected(state: &AppState, user: &Principal, cal: &CalInfo, scope: &str, k: &str) -> AppResult<(Vec<String>, bool)> {
+    let p = &cal.owner;
+    if *p == user.id {
+        return Ok((vec![], false));
     }
-    named.sort_by_key(|n| n.to_lowercase());
-    Ok((named, more))
+    let Some(who) = state.principals().get_principal(p).await? else { return Ok((vec![], false)) };
+    if who.principal_type != rustical_store::auth::PrincipalType::Individual {
+        return Ok((vec![], false));
+    }
+    if !catrules::shares(&state.db, p).await? {
+        return Ok((vec![], true));
+    }
+    let rule = catrules::stored(&state.db, p, scope).await?.keys().any(|n| key(n) == k);
+    let view = scope == "event" && {
+        let c = views::load(&state.db, p).await?;
+        c.year.rules.iter().chain(c.countdown.rules.iter()).chain(c.vacation.rules.iter()).any(|r| r.categories.iter().any(|n| key(n) == k))
+    };
+    Ok((if rule || view { vec![who.displayname.clone().unwrap_or_else(|| p.clone())] } else { vec![] }, false))
 }
 
 /// What an edit of category `name` would change: the objects ("principal/calendar/object") in the chosen calendars
@@ -288,30 +291,14 @@ pub async fn restore_settings(state: &AppState, principal: &str, scope: &str, be
     Ok(true)
 }
 
-/// The people the user shares calendars with either way, or a group with (persons only, never the user): those whose
-/// category rules the user may take over, and who may take the user's. (id, name), by name.
+/// The people who share a calendar with the user: the owners of the shares the user receives, directly or through a
+/// group the user is in (persons only, never the user). Their category rules are offered to the user ([`offers`]).
+/// Nothing else connects: a share needs no consent from its sharee and anyone in a group adds members, so a share the
+/// user gives or a group alone would hand a person's rules to whoever shares with them or adds them (tests
+/// `it::categories::only_people_sharing_with_the_viewer_offer_their_rules`). (id, name), by name.
 pub async fn people(state: &AppState, user: &Principal) -> AppResult<Vec<(String, String)>> {
     use rustical_store::auth::PrincipalType;
-    let mut ids: HashSet<String> = HashSet::new();
-    for g in crate::domain::groups::list_for_user(state, user).await? {
-        ids.extend(g.members);
-    }
-    for cal in events::visible_calendars(state, user, None).await? {
-        if cal.view.is_copy() {
-            ids.insert(cal.owner.clone());
-        } else if let Ok(shares) = state.collections().calendar_shares(&cal.auth).await {
-            for sh in shares {
-                match state.principals().get_principal(&sh.sharee).await? {
-                    Some(p) if p.principal_type == PrincipalType::Group => ids.extend(state.principals().list_members(&p.id).await?),
-                    Some(p) => {
-                        ids.insert(p.id);
-                    }
-                    None => {}
-                }
-            }
-        }
-    }
-    ids.remove(&user.id);
+    let ids: HashSet<String> = collections::calendars_for(state, user, false).await?.into_iter().filter(|c| c.view.is_copy() && c.owner != user.id).map(|c| c.owner).collect();
     let mut out = vec![];
     for id in ids {
         let Some(p) = state.principals().get_principal(&id).await? else { continue };

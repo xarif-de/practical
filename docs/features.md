@@ -297,10 +297,13 @@ owner of a shared calendar when their rules or views use the category. You can u
 history, together with the rule and view changes it made. Changes in a calendar someone shares with you belong to
 that person's history, so you cannot undo them from yours; the dialog says so when you tick such a calendar.
 
-Your category rules are your own. By default, people who share calendars or a group with you can see your rule for a
-category they see too. When their rule differs from yours, the category shows their name: click it to compare the two
-rules and adopt theirs. To keep your rules to yourself, switch off **Share my category rules** under Settings →
-Categories.
+Your category rules are your own. By default, when you share a calendar with someone (directly, or with a group they
+are in), they can see your rule for a category they see too. Being in a group together, or them sharing a calendar
+with you, is not enough. In turn, when someone shares a calendar with you and their rule differs from yours, the
+category shows their name: click it to compare the two rules and adopt theirs. To keep your rules to yourself, switch
+off **Share my category rules** under Settings → Categories. People who can write to your calendars then only see, in
+their rename and delete dialog, that the rules of one more person may be affected, never whether you have a rule for
+that category.
 
 **Title templates** need no setup. When you type the title of an earlier event, PractiCal offers that event as a
 template.

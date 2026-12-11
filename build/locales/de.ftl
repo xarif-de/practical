@@ -35,7 +35,7 @@ tab-categories = Kategorien
 cat-hint = Eine Kategorie kann Einstellungen eines Termins vorbelegen (Vorlage, im Termin änderbar) oder festlegen (Vorgabe, im Termin gesperrt). Bei mehreren Kategorien gewinnt die im Termin weiter oben stehende. Vorgaben gelten nur in dieser Oberfläche und in deinen eigenen Kalendern samt denen deiner Gruppen; in geteilten Kalendern belegen sie neue Termine nur vor. Andere Kalender-Apps ändern frei.
 cat-share-label = Regeln teilen
 cat-share = Meine Kategorie-Regeln teilen
-cat-share-hint = Personen, mit denen du Kalender teilst oder in einer Gruppe bist, sehen deine Regel zu einer Kategorie, die sie selbst sehen, und können sie übernehmen. Ihre Regeln erscheinen hier bei der Kategorie, wenn sie von deiner abweichen.
+cat-share-hint = Wenn du jemandem einen Kalender freigibst, sieht diese Person deine Regel zu einer Kategorie, die sie selbst sieht, und kann sie übernehmen. Eine gemeinsame Gruppe reicht dafür nicht. Umgekehrt erscheint die Regel einer Person, die dir einen Kalender freigibt, hier bei der Kategorie, wenn sie von deiner abweicht.
 cat-count = { $n ->
     [one] { $n } Termin
    *[other] { $n } Termine

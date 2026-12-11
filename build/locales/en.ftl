@@ -35,7 +35,7 @@ tab-categories = Categories
 cat-hint = A category can prefill settings of an event (template, editable in the event) or fix them (lock, not editable in the event). With several categories the one higher up in the event wins. Locks hold in this UI only, and in your own calendars and your groups'; in shared calendars they only prefill new events. Other calendar apps change freely.
 cat-share-label = Share rules
 cat-share = Share my category rules
-cat-share-hint = People you share calendars with or are in a group with see your rule for a category they see themselves, and can adopt it. Their rules show here next to the category when they differ from yours.
+cat-share-hint = When you share a calendar with someone, they see your rule for a category they see themselves, and can adopt it. Being in a group together is not enough. In turn, the rule of someone who shares a calendar with you shows here next to the category when it differs from yours.
 cat-count = { $n ->
     [one] { $n } event
    *[other] { $n } events

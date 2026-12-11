@@ -5,7 +5,7 @@ use super::*;
 
 /// One row of settings "Kategorien": the category, how many objects carry it, whether the user keeps a rule for it,
 /// where it is used (`categories::Section`; a category only kept or only ruled is the user's own), whether two
-/// spellings of it carry different rules, and the people whose different rule the user may take over.
+/// spellings of it carry different rules, and (`?others=1`) the people whose different rule the user may take over.
 #[derive(serde::Serialize)]
 pub struct CategoryInfo {
     pub name: String,
@@ -37,16 +37,30 @@ pub(super) fn scope_of(q: &ScopeQ) -> &str {
     }
 }
 
+#[derive(serde::Deserialize, Default)]
+pub struct CategoriesQ {
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// "1": fill `others` (`categories::offers`, most of the call's time: only settings "Kategorien" shows them)
+    #[serde(default)]
+    pub others: Option<String>,
+}
+
 /// Every category of the visible calendars with its count, plus rule-only and kept categories (`catrules::placeholder`,
-/// count 0); one per name in any case (`categories::key`). `PageView`: a page context, so the call extends the session
-/// as before (it/sessions.rs).
-pub(super) async fn categories(State(state): State<SharedState>, user: Principal, PageView(..): PageView, Query(q): Query<ScopeQ>) -> AppResult<Json<Vec<CategoryInfo>>> {
+/// count 0); one per name in any case (`categories::key`); `others` only with `?others=1`. `PageView`: a page context,
+/// so the call extends the session as before (it/sessions.rs).
+pub(super) async fn categories(State(state): State<SharedState>, user: Principal, PageView(..): PageView, Query(q): Query<CategoriesQ>) -> AppResult<Json<Vec<CategoryInfo>>> {
     use crate::domain::categories::{self, Section, key};
-    let scope = scope_of(&q);
+    let sq = ScopeQ { scope: q.scope };
+    let scope = scope_of(&sq);
     let stored = crate::domain::catrules::stored(&state.db, &user.id, scope).await?;
     let used = categories::index(&state, &user, scope).await?;
-    let seen: std::collections::HashSet<String> = used.iter().map(|u| key(&u.name)).collect();
-    let mut offers = categories::offers(&state, &user, scope, &seen, &stored).await?;
+    let mut offers = if q.others.as_deref() == Some("1") {
+        let seen: std::collections::HashSet<String> = used.iter().map(|u| key(&u.name)).collect();
+        categories::offers(&state, &user, scope, &seen, &stored).await?
+    } else {
+        Default::default()
+    };
     let ruled = |n: &str| crate::domain::catrules::find(&stored, n).is_some_and(|(_, r)| !r.is_empty());
     let mut out: Vec<CategoryInfo> = used
         .into_iter()
@@ -78,7 +92,7 @@ pub(super) async fn category_where(State(state): State<SharedState>, user: Princ
 }
 
 /// The rules other people keep for a category that differ from the user's (`categories::offers`; only for a category
-/// the user sees, only from people who share their rules).
+/// the user sees, only from people who share a calendar with the user and their rules).
 pub(super) async fn category_offers(State(state): State<SharedState>, user: Principal, Query(q): Query<NameQ>) -> AppResult<Json<Vec<crate::domain::categories::Offered>>> {
     use crate::domain::categories::{self, key};
     let sq = ScopeQ { scope: q.scope };
@@ -124,8 +138,8 @@ pub(super) struct Sharing {
     share: bool,
 }
 
-/// Whether the user's category rules are offered to the people who share calendars or a group with them (on unless
-/// switched off).
+/// Whether the user's category rules are offered to the people the user shares calendars with (`categories::people`
+/// seen from their side; on unless switched off).
 pub(super) async fn rule_sharing_get(State(state): State<SharedState>, user: Principal) -> AppResult<Json<Sharing>> {
     Ok(Json(Sharing { share: crate::domain::catrules::shares(&state.db, &user.id).await? }))
 }
