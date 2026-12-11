@@ -162,3 +162,114 @@ async fn a_rule_names_each_calendar_once() {
     let r = c.json(Method::PUT, "/api/views", cfg).await.ok().json();
     assert_eq!(r["config"]["countdown"]["rules"][0]["cals"], json!([a, b]));
 }
+
+/// Holiday cache rows for alice's region DE-SN in German (her language): (date, name), one day each.
+async fn holidays(app: &crate::testkit::TestApp, year: i32, kind: &str, list: &[(&str, &str)]) {
+    let v: Vec<serde_json::Value> = list.iter().map(|(d, n)| json!({ "start": d, "end": d, "name": n, "kind": kind, "nationwide": kind == "public", "source": "test", "regions": [] })).collect();
+    crate::domain::holidays::cache_put_for_test(&app.state, "DE", "DE-SN", year, &format!("{kind}2-de"), &serde_json::Value::Array(v).to_string()).await;
+}
+
+/// The countdown counts from today whatever date is picked (it showed the picked year's items), and reaches a year
+/// ahead into next year's public holidays too (in December it had none); next year's Neujahr stands for the new year.
+#[tokio::test]
+async fn the_countdown_counts_from_today_into_next_years_holidays() {
+    use chrono::{Datelike, Duration};
+    let s = seed().await;
+    let today = crate::clock::today_in(&chrono_tz::Europe::Berlin);
+    let (y, ny) = (today.year(), today.year() + 1);
+    let soon = today + Duration::days(5);
+    s.app.put_ics("alice", &s.privat, "bald", &vevent("bald", "Reise Bald", &format!("DTSTART;VALUE=DATE:{}\nDTEND;VALUE=DATE:{}\nCATEGORIES:Urlaub", soon.format("%Y%m%d"), (soon + Duration::days(1)).format("%Y%m%d")))).await;
+    // the seed's rows stay for 2026; every other year read gets its own (no view asks OpenHolidays)
+    for yr in (y - 2..=ny + 2).filter(|yr| *yr != 2026) {
+        holidays(&s.app, yr, "public", &[]).await;
+        holidays(&s.app, yr, "school", &[]).await;
+    }
+    holidays(&s.app, ny, "public", &[(&format!("{ny}-01-01"), "Neujahr Test")]).await;
+    let mut c = s.app.login("alice").await;
+    for picked in [today.to_string(), format!("{ny}-06-01"), format!("{}-06-01", y - 2)] {
+        let b = c.get(&format!("/calendar?view=countdown&date={picked}&fragment=1")).await.ok().body.clone();
+        assert!(b.contains("<h3>Reise Bald</h3>"), "{picked}: {b}");
+        // (on 1 Jan of a leap year next year's lies 366 days ahead: past the wall's year)
+        if (chrono::NaiveDate::from_ymd_opt(ny, 1, 1).unwrap() - today).num_days() <= 365 {
+            assert!(b.contains("<h3>Neujahr Test</h3>") && !b.contains("<h3>Neues Jahr</h3>"), "{picked}: next year's holiday, once: {b}");
+        }
+    }
+    // without next year's holidays the new year keeps its own tile
+    holidays(&s.app, ny, "public", &[]).await;
+    let b = c.get(&format!("/calendar?view=countdown&date={today}&fragment=1")).await.ok().body.clone();
+    assert!(b.contains("<h3>Neues Jahr</h3>"), "{b}");
+}
+
+/// The free weekends at the year's edge: Sat 31 Dec 2022 is followed by Sun 1 Jan 2023 (its entry makes it busy); Sat
+/// 30 Dec 2028 by Mon 1 Jan 2029 (a holiday: long); Sat 1 Jan 2022 follows Fri 31 Dec 2021 (a holiday: long).
+#[tokio::test]
+async fn weekends_at_the_year_boundary_look_into_the_next_and_last_year() {
+    let s = seed().await;
+    for yr in [2021, 2022, 2023, 2027, 2028, 2029] {
+        holidays(&s.app, yr, "public", &[]).await;
+        holidays(&s.app, yr, "school", &[]).await;
+    }
+    holidays(&s.app, 2021, "public", &[("2021-12-31", "Silvestertesttag")]).await;
+    holidays(&s.app, 2028, "public", &[("2028-05-01", "Tag der Arbeit")]).await;
+    holidays(&s.app, 2029, "public", &[("2029-01-01", "Neujahr")]).await;
+    s.app.put_ics("alice", &s.privat, "nyd", &vevent("nyd", "Neujahrsbrunch", "DTSTART;TZID=Europe/Berlin:20230101T110000\nDTEND;TZID=Europe/Berlin:20230101T130000")).await;
+    let mut c = s.app.login("alice").await;
+    let cell = |b: &str, d: &str| {
+        let at = b.find(&format!("data-date=\"{d}\"")).unwrap_or_else(|| panic!("no cell {d}"));
+        let st = b[..at].rfind("<div class=\"we ").unwrap();
+        b[st..at + b[at..].find("</div>").unwrap()].to_string()
+    };
+    let b = c.get("/calendar?view=weekends&date=2028-06-01&fragment=1").await.ok().body.clone();
+    assert!(cell(&b, "2028-04-29").contains(" long"), "control: Monday 1 May");
+    assert!(cell(&b, "2028-12-30").contains(" long"), "{}", cell(&b, "2028-12-30"));
+    let b = c.get("/calendar?view=weekends&date=2022-06-01&fragment=1").await.ok().body.clone();
+    let last = cell(&b, "2022-12-31");
+    assert!(last.contains("we busy") && last.contains("Neujahrsbrunch"), "{last}");
+    assert!(cell(&b, "2022-01-01").contains(" long"), "{}", cell(&b, "2022-01-01"));
+    assert!(!cell(&b, "2022-01-08").contains(" long"), "control: an ordinary weekend");
+}
+
+/// The year in numbers counts per ISO week of the year's own ISO year: 30 Dec 2025 lies in week 1 of 2026 and 1 Jan
+/// 2027 in week 53 of 2026 — neither joins the shown year's week 1 or 53.
+#[tokio::test]
+async fn numbers_count_weeks_of_the_years_own_iso_year() {
+    let s = seed().await;
+    for yr in [2025, 2027] {
+        holidays(&s.app, yr, "public", &[]).await;
+        holidays(&s.app, yr, "school", &[]).await;
+    }
+    s.app.put_ics("alice", &s.privat, "n1", &vevent("n1", "Neujahrstermin", "DTSTART;TZID=Europe/Berlin:20250101T100000\nDTEND;TZID=Europe/Berlin:20250101T110000")).await;
+    s.app.put_ics("alice", &s.privat, "n2", &vevent("n2", "Jahresendtermin", "DTSTART;TZID=Europe/Berlin:20251230T100000\nDTEND;TZID=Europe/Berlin:20251230T110000")).await;
+    s.app.put_ics("alice", &s.privat, "j1", &vevent("j1", "Jahresanfang", "DTSTART;TZID=Europe/Berlin:20270101T110000\nDTEND;TZID=Europe/Berlin:20270101T120000")).await;
+    let mut c = s.app.login("alice").await;
+    let l = crate::testkit::lang("de");
+    let bar = |b: &str, w: u32| {
+        let k = format!("title=\"{}: ", l.week_short(w));
+        let at = b.find(&k).unwrap_or_else(|| panic!("no bar {w}"));
+        b[at + k.len()..at + k.len() + b[at + k.len()..].find('"').unwrap()].to_string()
+    };
+    let b = c.get("/calendar?view=numbers&date=2025-06-01&fragment=1").await.ok().body.clone();
+    assert_eq!(bar(&b, 1), "1", "week 1 of 2025 holds 1 Jan only");
+    let b = c.get("/calendar?view=numbers&date=2027-06-01&fragment=1").await.ok().body.clone();
+    assert_eq!(bar(&b, 53), "0", "2027 has no week 53");
+}
+
+/// The weekends view reads the year before or after only where its first or last weekend touches it: 2026 (Thu 1 Jan,
+/// Thu 31 Dec) reads 2026 alone, 2022 (Sat 1 Jan, Sat 31 Dec) both neighbours, 2028 (Sat 1 Jan, Sun 31 Dec) too, 2027
+/// (Fri 1 Jan, Fri 31 Dec) neither. Each read may be a network fetch on a cold cache.
+#[tokio::test]
+async fn weekends_read_the_neighbouring_years_only_where_a_weekend_touches_them() {
+    let s = seed().await;
+    for yr in 2021..=2029 {
+        if yr != 2026 {
+            holidays(&s.app, yr, "public", &[]).await;
+            holidays(&s.app, yr, "school", &[]).await;
+        }
+    }
+    let mut c = s.app.login("alice").await;
+    for (year, read) in [(2026, vec![2026]), (2027, vec![2027]), (2022, vec![2021, 2022, 2023]), (2028, vec![2027, 2028, 2029])] {
+        s.app.state.caches.holidays.clear();
+        c.get(&format!("/calendar?view=weekends&date={year}-06-01&fragment=1")).await.ok();
+        assert_eq!(s.app.state.caches.holidays.years_read("DE", "DE-SN"), read, "{year}");
+    }
+}

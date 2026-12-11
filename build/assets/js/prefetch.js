@@ -5,7 +5,9 @@
    every own write (a non-GET fetch, of this tab or — localStorage 'practical.write' — another one) and the live
    stream closing drop all entries, those still in flight included. Only while the stream is open
    (practical.stream) and never on Save-Data. The server answers a prefetch (Purpose: prefetch) without touching
-   the session's data and with 204 while a flash is pending (sessions.rs): only a 200 is kept. */
+   the session's data and with 204 while a flash is pending (sessions.rs): only a 200 is kept, and only one not
+   redirected — a session that ended sends it on to the login page, which answers 200 too (the navigation then
+   fetches itself and practical.req goes to the login: e2e prefetch.spec.mjs). */
 (function () {
   const P = window.practical, f0 = window.fetch.bind(window), TTL = 30000, MAX = 8, HOVER_MS = 65;
   const m = new Map(); let gen = 0, live = false;
@@ -20,7 +22,7 @@
     const k = String(url), e = m.get(k);
     if (!on() || (e && Date.now() - e.t < TTL)) return;
     if (m.size >= MAX) m.delete(m.keys().next().value);
-    m.set(k, { t: Date.now(), g: gen, p: f0(k, { headers: { Accept: accept, Purpose: 'prefetch' } }).then(r => r.status === 200 ? r.text() : null).catch(() => null) });
+    m.set(k, { t: Date.now(), g: gen, p: f0(k, { headers: { Accept: accept, Purpose: 'prefetch' } }).then(r => r.status === 200 && !r.redirected ? r.text() : null).catch(() => null) });
   };
   P.prefetched = async url => {
     const k = String(url), e = m.get(k); if (!e) return null;

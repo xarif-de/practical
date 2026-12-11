@@ -124,7 +124,7 @@
 //! | [`routes::history::HistoryCache`] | user → key of everything the document is made of | LRU above 6 MiB |
 //! | [`domain::search::IndexCache`] | user → fingerprint of (cache_key, synctoken, name; a calendar's colour) of the user's collections | rebuilt in part on a change; dropped after 30 min idle |
 //! | [`domain::uploader::IndexCache`] | generation of the read-only calendars and uploader devices | every write to them bumps it (PractiCal's own tables only) |
-//! | [`domain::holidays::MemCache`] | (country, subdivision, year, kind-lang) | `cache_put` drops the key; ≤ 512 keys; freshness by `fetched_at` |
+//! | [`domain::holidays::MemCache`] | (country, subdivision, year, kind-lang) | `cache_put` drops the key; ≤ 512 keys; freshness by `fetched_at`; a key whose sources all failed is not asked again for 10 min |
 //! | [`sessions::DbStore`] (memory part) | session id | write-through; expired records dropped on writes, at most every 10 min |
 //! | [`domain::geo::Geo`] | request string → places | 7 days; throttle 1 request/s per provider |
 //! | [`domain::history::PlanMemo`] | — | lives for one request |

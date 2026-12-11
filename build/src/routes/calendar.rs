@@ -181,14 +181,19 @@ pub async fn render_view(state: &SharedState, user: &Principal, ctx: &PageCtx, v
             // the document in the middle shows links, coordinates, the rule and the marking, none of
             // which an Instance carries — they are read for the handful of events of THIS day only,
             // never for the whole window. A calendar the user may see but not own is skipped.
+            // An occurrence a RECURRENCE-ID override changed has its own note, status and links: read per object
+            // once, with the day's starts of its occurrences (`events::day_details`, keyed `render::occurrence_key`).
             let mut details = std::collections::HashMap::new();
-            for i in inst.iter().filter(|i| i.start_date() <= date && i.last_date() >= date) {
+            let today: Vec<&events::Instance> = inst.iter().filter(|i| i.start_date() <= date && i.last_date() >= date).collect();
+            for i in &today {
                 if details.contains_key(&i.key()) {
                     continue;
                 }
                 // the calendar resolved once for the page (an entry of another one is no entry of this view)
                 let Some(c) = cals.iter().find(|c| c.principal == i.principal && c.id == i.cal_id) else { continue };
-                if let Ok(d) = events::event_detail(state, &c.auth, &i.object_id, vc.tz, Some(c.read_only), None).await {
+                let starts: Vec<chrono::NaiveDateTime> = today.iter().filter(|o| o.recurring && o.key() == i.key()).map(|o| o.start).collect();
+                if let Ok((d, own)) = events::day_details(state, &c.auth, &i.object_id, vc.tz, c.read_only, &starts).await {
+                    details.extend(own.into_iter().map(|(at, d)| (render::occurrence_key(&i.key(), at), d)));
                     details.insert(i.key(), d);
                 }
             }

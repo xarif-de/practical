@@ -42,6 +42,94 @@ async fn task_create_tick_update_delete() {
     assert_eq!(c.get_json(&path).await.status, StatusCode::NOT_FOUND);
 }
 
+async fn stored(app: &TestApp, owner: &str, cal: &str, id: &str) -> String {
+    use rustical_store::CalendarReadStore;
+    app.state.raw().calendars.get_object(owner, cal, id, false).await.unwrap().get_ics().replace("\r\n ", "")
+}
+
+/// A task keeps the zone form its DTSTART/DUE are stored in (`events::TimeForm`), as an event does: a tick and a save
+/// from a Berlin page leave a New York, UTC or floating task's times (and with them the weekdays its RRULE names) as
+/// stored, and every TZID keeps its VTIMEZONE — a foreign zone used to lose it (400) and a UTC task to move to Berlin.
+#[tokio::test]
+async fn a_task_save_keeps_its_stored_zone() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let alarm = "BEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT1H\nDESCRIPTION:x\nEND:VALARM";
+    let cases = [
+        ("ny", format!("DTSTART;TZID=America/New_York:20261012T200000\nDUE;TZID=America/New_York:20261012T210000\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=4\nEXDATE;TZID=America/New_York:20261019T200000\n{alarm}"), vec!["DTSTART;TZID=America/New_York:20261012T200000\r\n", "DUE;TZID=America/New_York:20261012T210000\r\n", "EXDATE;TZID=America/New_York:20261019T200000\r\n", "TZID:America/New_York\r\n"]),
+        ("nydue", format!("DUE;TZID=America/New_York:20261015T170000\n{alarm}"), vec!["DUE;TZID=America/New_York:20261015T170000\r\n", "TZID:America/New_York\r\n"]),
+        ("utc", "DTSTART:20261012T230000Z\nDUE:20261012T233000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=4".into(), vec!["DTSTART:20261012T230000Z\r\n", "DUE:20261012T233000Z\r\n"]),
+        ("fl", "DUE:20261015T170000".into(), vec!["DUE:20261015T170000\r\n"]),
+        ("be", "DUE;TZID=Europe/Berlin:20261015T170000".into(), vec!["DUE;TZID=Europe/Berlin:20261015T170000\r\n", "TZID:Europe/Berlin\r\n"]),
+    ];
+    for (id, body, kept) in &cases {
+        s.app.put_ics("alice", &s.aufgaben, id, &crate::testkit::vtodo(id, id, body)).await;
+        let path = format!("/api/tasks/alice/{}/{id}", s.aufgaben);
+        let before = c.get_json(&path).await.ok().json();
+        // the tick box, ticked and unticked; then the detail sent back as the editor saves it
+        for done in [true, false] {
+            c.json(Method::PUT, &path, json!({ "principal": "alice", "cal_id": s.aufgaben, "summary": "", "completed": done })).await.ok();
+        }
+        let mut b = c.get_json(&path).await.ok().json();
+        b["summary"] = json!(format!("{id} 2"));
+        c.json(Method::PUT, &path, b).await.ok();
+        let after = c.get_json(&path).await.ok().json();
+        assert_eq!((&after["start"], &after["due"]), (&before["start"], &before["due"]), "{id}: the shown times moved");
+        let ics = stored(&s.app, "alice", &s.aufgaben, id).await;
+        for k in kept {
+            assert!(ics.contains(k), "{id}: {k:?} missing in\n{ics}");
+        }
+        assert!(!ics.contains("TZID=Europe/Berlin") || *id == "be", "{id}: rewritten into the writer's zone\n{ics}");
+    }
+    // a changed time is taken in the page's zone and written in the stored one: 03:00 in Berlin is 21:00 in New York
+    let path = format!("/api/tasks/alice/{}/ny", s.aufgaben);
+    let mut b = c.get_json(&path).await.ok().json();
+    (b["start"], b["due"]) = (json!("2026-10-13T03:00:00"), json!("2026-10-13T04:00:00"));
+    c.json(Method::PUT, &path, b).await.ok();
+    let ics = stored(&s.app, "alice", &s.aufgaben, "ny").await;
+    assert!(ics.contains("DTSTART;TZID=America/New_York:20261012T210000\r\n") && ics.contains("DUE;TZID=America/New_York:20261012T220000\r\n") && ics.contains("BYDAY=MO"), "{ics}");
+    // an override in another zone than the master keeps its VTIMEZONE too
+    let ovr = crate::testkit::ics("BEGIN:VTODO\nUID:ov\nDTSTAMP:20260901T000000Z\nSUMMARY:ov\nDTSTART;TZID=America/New_York:20261012T200000\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VTODO\nBEGIN:VTODO\nUID:ov\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=America/New_York:20261019T200000\nSUMMARY:ov moved\nDTSTART;TZID=America/Chicago:20261019T200000\nEND:VTODO");
+    s.app.put_ics("alice", &s.aufgaben, "ov", &ovr).await;
+    let path = format!("/api/tasks/alice/{}/ov", s.aufgaben);
+    c.json(Method::PUT, &path, json!({ "principal": "alice", "cal_id": s.aufgaben, "summary": "", "completed": true })).await.ok();
+    let ics = stored(&s.app, "alice", &s.aufgaben, "ov").await;
+    assert!(ics.contains("TZID:America/Chicago\r\n") && ics.contains("TZID:America/New_York\r\n") && ics.contains("DTSTART;TZID=America/New_York:20261012T200000\r\n"), "{ics}");
+    // a new task is written in the writer's zone
+    let id = c.json(Method::POST, "/api/tasks", json!({ "principal": "alice", "cal_id": s.aufgaben, "summary": "neu", "due": "2026-10-20T09:00", "due_all_day": false })).await.ok().json()["id"].as_str().unwrap().to_string();
+    let ics = stored(&s.app, "alice", &s.aufgaben, &id).await;
+    assert!(ics.contains("DUE;TZID=Europe/Berlin:20261020T090000\r\n") && ics.contains("TZID:Europe/Berlin\r\n"), "{ics}");
+}
+
+/// A TZID parameter another client wrote in lower case (`;tzid=`, RFC 5545 §3.2) on a carried-over line keeps its
+/// VTIMEZONE on a tick, an editor save and an event save (the unit test `vtimezones_for_reads_a_tzid_in_any_case`
+/// covers text that reaches `vtimezones_for` in lower case).
+#[tokio::test]
+async fn a_lowercase_tzid_keeps_its_vtimezone() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let wrap = |body: &str| format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//test//EN\r\n{}\r\n{}\r\n{}\r\nEND:VCALENDAR\r\n", crate::domain::ical::vtimezone("Europe/Berlin").unwrap().trim_end(), crate::domain::ical::vtimezone("America/New_York").unwrap().trim_end(), body.replace('\n', "\r\n"));
+    // a task: an EXDATE another client wrote with a lower-case parameter name (carried over verbatim)
+    s.app.put_ics("alice", &s.aufgaben, "lc", &wrap("BEGIN:VTODO\nUID:lc\nDTSTAMP:20260901T000000Z\nSUMMARY:lc\nDUE;TZID=Europe/Berlin:20261012T170000\nRRULE:FREQ=WEEKLY;COUNT=4\nEXDATE;tzid=America/New_York:20261019T110000\nEND:VTODO")).await;
+    // the store writes parameter names back in upper case (caldata's serialiser): the carried line arrives as `TZID=`
+    assert!(stored(&s.app, "alice", &s.aufgaben, "lc").await.contains("EXDATE;TZID=America/New_York:20261019T110000"));
+    let path = format!("/api/tasks/alice/{}/lc", s.aufgaben);
+    c.json(Method::PUT, &path, json!({ "principal": "alice", "cal_id": s.aufgaben, "summary": "", "completed": true })).await.ok();
+    let mut b = c.get_json(&path).await.ok().json();
+    b["summary"] = json!("lc 2");
+    c.json(Method::PUT, &path, b).await.ok();
+    let ics = stored(&s.app, "alice", &s.aufgaben, "lc").await;
+    assert!(ics.contains("TZID:America/New_York\r\n") && ics.to_ascii_uppercase().contains("EXDATE;TZID=AMERICA/NEW_YORK:20261019T110000"), "{ics}");
+    // an event: an override in another zone, its TZID in lower case
+    s.app.put_ics("alice", &s.privat, "lce", &wrap("BEGIN:VEVENT\nUID:lce\nDTSTAMP:20260901T000000Z\nSUMMARY:lce\nDTSTART;TZID=Europe/Berlin:20261012T170000\nDTEND;TZID=Europe/Berlin:20261012T180000\nRRULE:FREQ=WEEKLY;COUNT=4\nEND:VEVENT\nBEGIN:VEVENT\nUID:lce\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:20261019T170000\nSUMMARY:lce moved\nDTSTART;tzid=America/New_York:20261019T090000\nDTEND;tzid=America/New_York:20261019T100000\nEND:VEVENT")).await;
+    let path = format!("/api/events/alice/{}/lce", s.privat);
+    let mut b = c.get_json(&path).await.ok().json();
+    b["summary"] = json!("lce 2");
+    c.json(Method::PUT, &path, b).await.ok();
+    let ics = stored(&s.app, "alice", &s.privat, "lce").await;
+    assert!(ics.contains("TZID:America/New_York\r\n") && ics.contains("SUMMARY:lce 2"), "{ics}");
+}
+
 #[tokio::test]
 async fn done_tasks_are_paged() {
     let s = seed().await;

@@ -84,6 +84,38 @@ async fn day_view_document_carries_the_details() {
         .has("10 Minuten vorher");
 }
 
+/// The article of the day document whose title is `h3`.
+fn article<'a>(body: &'a str, h3: &str) -> &'a str {
+    let at = body.find(&format!("<h3>{h3}</h3>")).unwrap_or_else(|| panic!("no entry {h3}"));
+    let st = body[..at].rfind("<article").unwrap();
+    &body[st..at + body[at..].find("</article>").unwrap()]
+}
+
+/// An occurrence a RECURRENCE-ID override changed shows its own note, links and status in the day's document (it showed
+/// the series' and missed the cancelled mark); the other occurrences show the series' — in a zone series and a UTC one.
+#[tokio::test]
+async fn day_view_shows_an_overrides_own_details() {
+    let s = seed().await;
+    let series = crate::testkit::ics("BEGIN:VEVENT\nUID:ovr\nDTSTAMP:20260901T000000Z\nSUMMARY:Serie\nDTSTART;TZID=Europe/Berlin:20261020T100000\nDTEND;TZID=Europe/Berlin:20261020T110000\nRRULE:FREQ=DAILY;COUNT=3\nDESCRIPTION:Masternotiz\nURL:https://example.org/master\nSTATUS:CONFIRMED\nEND:VEVENT\nBEGIN:VEVENT\nUID:ovr\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:20261021T100000\nSUMMARY:Serie geaendert\nDTSTART;TZID=Europe/Berlin:20261021T120000\nDTEND;TZID=Europe/Berlin:20261021T130000\nDESCRIPTION:Ausnahmenotiz\nURL:https://example.org/override\nSTATUS:CANCELLED\nEND:VEVENT");
+    s.app.put_ics("alice", &s.privat, "ovr", &series).await;
+    let utc = crate::testkit::ics("BEGIN:VEVENT\nUID:ovu\nDTSTAMP:20260901T000000Z\nSUMMARY:UTC-Serie\nDTSTART:20261020T220000Z\nDTEND:20261020T223000Z\nRRULE:FREQ=DAILY;COUNT=3\nDESCRIPTION:UTC-Masternotiz\nEND:VEVENT\nBEGIN:VEVENT\nUID:ovu\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID:20261020T220000Z\nSUMMARY:UTC-Serie\nDTSTART:20261020T220000Z\nDTEND:20261020T223000Z\nDESCRIPTION:UTC-Ausnahme\nEND:VEVENT");
+    s.app.put_ics("alice", &s.privat, "ovu", &utc).await;
+    let mut c = s.app.login("alice").await;
+    let b = c.get("/calendar?view=day&date=2026-10-21&fragment=1").await.ok().body.clone();
+    let a = article(&b, "Serie geaendert");
+    assert!(a.contains("Ausnahmenotiz") && !a.contains("Masternotiz"), "{a}");
+    assert!(a.contains("example.org/override") && !a.contains("example.org/master"), "{a}");
+    assert!(a.contains("thumbs-down") && a.contains("Täglich"), "the cancelled mark and the series' rule: {a}");
+    // 22:00 UTC on the 20th is 00:00 on the 21st in Berlin: that occurrence is the UTC series' override
+    let u = article(&b, "UTC-Serie");
+    assert!(u.contains("UTC-Ausnahme") && !u.contains("UTC-Masternotiz"), "{u}");
+    let b = c.get("/calendar?view=day&date=2026-10-22&fragment=1").await.ok().body.clone();
+    let a = article(&b, "Serie");
+    assert!(a.contains("Masternotiz") && a.contains("example.org/master") && !a.contains("thumbs-down"), "an unchanged occurrence: the series' details: {a}");
+    let u = article(&b, "UTC-Serie");
+    assert!(u.contains("UTC-Masternotiz"), "{u}");
+}
+
 #[tokio::test]
 async fn contacts_list_and_table() {
     let s = seed().await;

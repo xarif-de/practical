@@ -136,6 +136,12 @@ fn day_note(i: &Instance, d: Option<&EventDetail>, left: &mut usize) -> String {
     note
 }
 
+/// The key of one occurrence's own details in the day view's map (an override's, `events::day_details`); the series'
+/// details are keyed `Instance::key`.
+pub fn occurrence_key(key: &str, start: chrono::NaiveDateTime) -> String {
+    format!("{key}@{start}")
+}
+
 pub fn day_view(view_date: NaiveDate, today: NaiveDate, instances: &[Instance], l: &L, cal_names: &str, details: &HashMap<String, EventDetail>, hol: &Hols) -> String {
     let idx = by_day(instances, view_date, view_date + Duration::days(1));
     let (ds, de) = day_window(view_date);
@@ -157,14 +163,15 @@ pub fn day_view(view_date: NaiveDate, today: NaiveDate, instances: &[Instance], 
         let _ = write!(doc, "<div class=\"dbody\"><div class=\"mbox\" style=\"--mc:{cols}\"><svg class=\"metro\" aria-hidden=\"true\"></svg>");
     }
     for i in &evs {
+        let d = i.recurring.then(|| details.get(&occurrence_key(&i.key(), i.start))).flatten().or_else(|| details.get(&i.key()));
         let m = sl.iter().find(|x| std::ptr::eq(x.ev, *i)).map(|x| format!(" data-m=\"{} {} {} {}\" style=\"--c:{}\"", timeline::num(x.s), timeline::num(x.e), x.col, u8::from(i.cancelled), E(&i.color))).unwrap_or_default();
         let time = if i.all_day { l.t("v-all-day").to_string() } else if i.end > i.start { format!("{}–{}", i.time_label(), i.end_label()) } else { i.time_label() };
         // a series occurrence's start time: the editor opened on it asks whether this one alone or the series changes
         let at = if i.recurring { format!(" data-at=\"{}\"", i.start.format("%H:%M:%S")) } else { String::new() };
         let _ = write!(doc, "<article class=\"lnk\" data-key=\"{}\" data-date=\"{}\"{at}{m}><time>{time}</time><div><h3>{}</h3>{}{}</div></article>",
             e(&i.key()), i.start_date(), e(&i.summary),
-            day_note(i, details.get(&i.key()), &mut notes_left),
-            day_facts(i, details.get(&i.key()), l));
+            day_note(i, d, &mut notes_left),
+            day_facts(i, d, l));
     }
     if !axis.is_empty() {
         // the axis can be folded away like the editor's day line (js/timelines.js, localStorage `daytl`)

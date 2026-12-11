@@ -414,3 +414,13 @@ fn allday_date_override_replaces_its_occurrence() {
         assert_eq!(got, ["2026-10-07 true Serie", "2026-10-14 true Serie", "2026-10-22 true Verschoben", "2026-10-28 true Umbenannt", "2026-11-04 true Serie"], "{zone}");
     }
 }
+
+/// A TZID parameter name in any case (RFC 5545 §3.2) needs its VTIMEZONE, in the lines and in a carried-over block.
+#[test]
+fn vtimezones_for_reads_a_tzid_in_any_case() {
+    let lines = vec!["DTSTART;tzid=America/New_York:20261012T090000".to_string()];
+    let extra = vec!["BEGIN:VEVENT\r\nRECURRENCE-ID;TzId=Europe/London:20261019T090000\r\nEND:VEVENT".to_string()];
+    let v = vtimezones_for(&lines, &extra, None).unwrap();
+    assert!(v.contains("TZID:America/New_York") && v.contains("TZID:Europe/London"), "{v}");
+    assert!(vtimezones_for(&["SUMMARY:tzid=x".to_string()], &[], None).is_none(), "a value, no parameter");
+}

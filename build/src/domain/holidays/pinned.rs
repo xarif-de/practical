@@ -83,3 +83,50 @@ async fn regions_named_and_sourced() {
     assert!(c.windows(2).all(|w| fold(&w[0].name) <= fold(&w[1].name)));
     assert!(c.iter().any(|r| r.code == "DE" && r.name == "Germany" && r.school));
 }
+
+/// A key whose sources all failed is not asked again for `FAILED_RETRY`: the views read up to three years per region,
+/// and each failing source held the request (a stale answer stays the answer); a write of the key ends the pause.
+#[tokio::test]
+async fn failed_sources_are_not_asked_again_at_once() {
+    let app = TestApp::new().await;
+    // the sources' proxy: counts the connections and drops each (every source fails)
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let t = tries.clone();
+    tokio::spawn(async move {
+        while let Ok((s, _)) = l.accept().await {
+            t.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(s);
+        }
+    });
+    let state = std::sync::Arc::new(crate::state::AppState::new(crate::state::StateParts {
+        remote_http: crate::domain::remote::client(&[]),
+        config: app.state.config.clone(),
+        db: app.state.db.clone(),
+        i18n: app.state.i18n.clone(),
+        changes: app.state.changes.clone(),
+        dev_reload: app.state.dev_reload.clone(),
+        http: reqwest::Client::builder().proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).unwrap()).build().unwrap(),
+        vapid: None,
+        started_at: app.state.started_at,
+    }));
+    let n = || tries.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(get(&state, "public", "DE", "DE-SN", 2031, "de").await.unwrap().is_empty());
+    let first = n();
+    assert!(first > 0, "the sources were asked");
+    for _ in 0..3 {
+        assert!(get(&state, "public", "DE", "DE-SN", 2031, "de").await.unwrap().is_empty());
+    }
+    assert_eq!(n(), first, "asked again within the pause");
+    // a stale row stays the answer during the pause
+    sqlx::query("INSERT INTO practical_holidays (country, subdivision, year, kind, json, fetched_at) VALUES ('DE', 'DE-SN', 2032, 'public2-de', ?, '2000-01-01 00:00:00')").bind(serde_json::json!([h("2032-05-01", "2032-05-01", "Alt")]).to_string()).execute(&state.db).await.unwrap();
+    assert_eq!(get(&state, "public", "DE", "DE-SN", 2032, "de").await.unwrap()[0].name, "Alt");
+    let second = n();
+    assert!(second > first);
+    assert_eq!(get(&state, "public", "DE", "DE-SN", 2032, "de").await.unwrap()[0].name, "Alt");
+    assert_eq!(n(), second);
+    // an answer written for the key ends its pause
+    cache_put(&state, "DE", "DE-SN", 2031, "public2-de", &serde_json::json!([h("2031-05-01", "2031-05-01", "Neu")]).to_string()).await.unwrap();
+    assert_eq!(get(&state, "public", "DE", "DE-SN", 2031, "de").await.unwrap()[0].name, "Neu");
+}

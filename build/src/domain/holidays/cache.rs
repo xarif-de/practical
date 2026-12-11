@@ -34,8 +34,27 @@ pub(super) fn age_hours(fetched: Option<chrono::NaiveDateTime>) -> i64 {
 /// `get`'s rows of `practical_holidays`, parsed, so the views do not read and parse them per request.
 /// `cache_put` (the only writer) drops a key; freshness is judged from `fetched_at` on every read, as
 /// before. At most `MEM_MAX` keys (country × subdivision × year × kind-language).
+/// `.1`: keys whose sources all failed, with when (`get` asks them again only after `FAILED_RETRY`: a view reads up to
+/// three years per region, and each failing source would hold the request for up to `TIMEOUT`); `cache_put` drops one.
 #[derive(Default)]
-pub struct MemCache(pub(super) std::sync::Mutex<HashMap<(String, String, i32, String), (std::sync::Arc<Vec<Holiday>>, Option<chrono::NaiveDateTime>)>>);
+pub struct MemCache(pub(super) std::sync::Mutex<HashMap<(String, String, i32, String), (std::sync::Arc<Vec<Holiday>>, Option<chrono::NaiveDateTime>)>>, pub(super) std::sync::Mutex<HashMap<(String, String, i32, String), std::time::Instant>>);
+
+#[cfg(test)]
+impl MemCache {
+    /// The years read for (country, subdivision): what a view asked for
+    pub fn years_read(&self, country: &str, subdivision: &str) -> Vec<i32> {
+        let mut y: Vec<i32> = self.0.lock().unwrap().keys().filter(|k| k.0 == country && k.1 == subdivision).map(|k| k.2).collect();
+        y.sort();
+        y.dedup();
+        y
+    }
+    pub fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+}
+
+/// How long a key whose sources all failed is answered from what is cached (or nothing) without asking them again
+pub(super) const FAILED_RETRY: Duration = Duration::from_secs(600);
 
 pub(super) const MEM_MAX: usize = 512;
 
@@ -53,7 +72,9 @@ pub(super) async fn cache_put(state: &AppState, country: &str, subdivision: &str
         .bind(json)
         .execute(&state.db)
         .await?;
-    state.caches.holidays.0.lock().unwrap().remove(&(country.to_string(), subdivision.to_string(), year, kind.to_string()));
+    let k = (country.to_string(), subdivision.to_string(), year, kind.to_string());
+    state.caches.holidays.1.lock().unwrap().remove(&k);
+    state.caches.holidays.0.lock().unwrap().remove(&k);
     Ok(())
 }
 

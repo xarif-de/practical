@@ -140,3 +140,16 @@ test('hovering an entry prefetches what its editor shows; the click opens it fro
   await page.locator(`.v-month .ev[data-key="${key}"]`, { hasText: 'F6 Umbenannt' }).first().click({ position: { x: 12, y: 6 } }); // on its text
   await expect(page.locator('#ed:not([hidden]) #edh')).toHaveValue('F6 Umbenannt');
 });
+
+test('a prefetch sent on elsewhere is not kept: the login page of a session that ended never shows inside the view', async ({ page }) => {
+  await open(page, '/calendar?view=month&date=2026-06-10');
+  const url = BASE + '/calendar?view=month&date=2026-10-14&fragment=1';
+  const take = () => page.evaluate(async u => { practical.prefetch(u); const h = await practical.prefetched(u); return h === null ? null : h.slice(0, 200); }, url);
+  expect(await take()).not.toBeNull(); // the control: answered directly, it is kept
+  // a session that ended is sent on to /login (303), which answers a prefetch 200 when the session holds its CSRF value
+  // (sessions.rs `activity`: nothing written); here DEV_LOGIN signs /login in again, so another 200 page stands in
+  await page.route(url, r => r.fulfill({ status: 303, headers: { Location: '/settings' } }));
+  const pre = await page.evaluate(async u => { const r = await fetch(u, { headers: { Accept: 'text/html', Purpose: 'prefetch' } }); return [r.status, r.redirected]; }, url);
+  expect(pre).toEqual([200, true]);
+  expect(await take()).toBeNull();
+});

@@ -136,8 +136,19 @@ pub(super) fn is_managed(line: &str) -> bool {
     MANAGED.contains(&name.as_str())
 }
 
-pub(super) fn stamp_line(name: &str, dt: NaiveDateTime, all_day: bool, tz: chrono_tz::Tz) -> String {
-    if all_day { format!("{name};VALUE=DATE:{}", ical::fmt_date(dt.date())) } else { format!("{name};TZID={}:{}", tz.name(), ical::fmt_dt(dt)) }
+/// `dt`: a wall clock in `tz` (the writer's zone, as `stamp_of` reads it), written in `form` (`events::TimeForm`).
+pub(super) fn stamp_line(name: &str, dt: NaiveDateTime, all_day: bool, tz: chrono_tz::Tz, form: events::TimeForm) -> String {
+    if all_day { format!("{name};VALUE=DATE:{}", ical::fmt_date(dt.date())) } else { format!("{name}{}", form.write(dt, tz)) }
+}
+
+/// The forms DTSTART and DUE are written in: each its stored one (a zone, UTC or floating: the wall clock and with it
+/// the days a carried-over RRULE's BYDAY names stay, `events::TimeForm`); one not stored as a date-time takes the
+/// other's, and a new task, or one with neither, the writer's zone.
+fn stamp_forms(raw: Option<&events::RawMaster>, tz: chrono_tz::Tz) -> (events::TimeForm, events::TimeForm) {
+    let form = |name: &str| raw.and_then(|r| r.props.iter().find(|l| events::prop_name(l) == name)).and_then(|l| events::TimeForm::of_line(l, tz));
+    let (s, d) = (form("DTSTART"), form("DUE"));
+    let fallback = events::TimeForm::Zone(tz);
+    (s.or(d).unwrap_or(fallback), d.or(s).unwrap_or(fallback))
 }
 
 pub(super) fn build_vtodo(uid: &str, sequence: i64, i: &TaskInput, tz: chrono_tz::Tz, raw: Option<&events::RawMaster>) -> AppResult<Vec<String>> {
@@ -159,11 +170,12 @@ pub(super) fn build_vtodo(uid: &str, sequence: i64, i: &TaskInput, tz: chrono_tz
         format!("SEQUENCE:{sequence}"),
         format!("SUMMARY:{}", ical::escape(i.summary.trim())),
     ];
+    let (start_form, due_form) = stamp_forms(raw, tz);
     if let Some(s) = i.start {
-        l.push(stamp_line("DTSTART", s, i.start_all_day, tz));
+        l.push(stamp_line("DTSTART", s, i.start_all_day, tz, start_form));
     }
     if let Some(d) = i.due {
-        l.push(stamp_line("DUE", d, i.due_all_day, tz));
+        l.push(stamp_line("DUE", d, i.due_all_day, tz, due_form));
     }
     // the note: plain DESCRIPTION, with its formatted copies (richtext); `keep_rich`: untouched, they stay as stored
     let (note, keep_rich) = crate::domain::richtext::save(raw.map(|r| r.props.as_slice()), uid, &i.description, i.description_html.as_deref());
@@ -226,11 +238,6 @@ pub(super) fn build_vtodo(uid: &str, sequence: i64, i: &TaskInput, tz: chrono_tz
     Ok(l)
 }
 
-/// The line references a time zone (a TZID parameter, its name in any case): the object needs that VTIMEZONE.
-fn has_tzid(l: &str) -> bool {
-    ical::split_line(l).1.iter().any(|(k, _)| k == "TZID")
-}
-
 pub async fn create_task(state: &AppState, user: &Principal, mut i: TaskInput, tz: chrono_tz::Tz) -> AppResult<String> {
     let cal = collections::ensure_calendar(state, user, &i.principal, &i.cal_id, Need::Read).await?;
     collections::ensure_writable(state, &cal).await?;
@@ -238,8 +245,7 @@ pub async fn create_task(state: &AppState, user: &Principal, mut i: TaskInput, t
     normalize(&mut i, crate::clock::now().with_timezone(&tz).naive_local());
     let uid = uuid::Uuid::new_v4().to_string();
     let lines = build_vtodo(&uid, 0, &i, tz, None)?;
-    let vtz = lines.iter().any(|l| has_tzid(l)).then(|| ical::vtimezone(tz.name())).flatten();
-    let obj = CalendarObject::import(&ical::assemble(vtz, "VTODO", lines, &[]), None)?;
+    let obj = CalendarObject::import(&ical::assemble(events::vtimezones_for(&lines, &[], None), "VTODO", lines, &[]), None)?;
     events::confirm_visibility(&cal, &obj, i.confirm_visibility)?;
     state.collections().put_object(&cal, &uid, obj, false, None).await?;
     Ok(uid)
@@ -268,14 +274,8 @@ pub async fn update_task(state: &AppState, user: &Principal, object_id: &str, mu
     let sequence = ical::prop(t, "SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0) + 1;
     let (raw, extra) = events::split_component(&stored, "VTODO");
     let lines = build_vtodo(&uid, sequence, &i, tz, Some(&raw))?;
-    // a carried-over TZID must keep its definition; prefer the stored blocks over a generated one
-    let vtz = if !lines.iter().any(|l| has_tzid(l)) {
-        None
-    } else {
-        let blocks = events::vtimezone_blocks(&stored);
-        if blocks.is_empty() { ical::vtimezone(tz.name()) } else { Some(blocks.join("\r\n")) }
-    };
-    let obj = CalendarObject::import(&ical::assemble(vtz, "VTODO", lines, &extra), None)?;
+    // one VTIMEZONE per TZID the lines and the carried-over components name (`events::vtimezones_for`)
+    let obj = CalendarObject::import(&ical::assemble(events::vtimezones_for(&lines, &extra, Some(&stored)), "VTODO", lines, &extra), None)?;
     events::confirm_visibility(&cal, &obj, i.confirm_visibility)?;
     state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
     Ok(())
