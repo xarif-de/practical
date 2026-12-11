@@ -65,14 +65,9 @@ pub async fn get_event(state: &AppState, user: &Principal, principal: &str, cal_
     event_detail_scoped(state, &auth, object_id, tz, read_only, at, following).await
 }
 
-/// [`get_event`] in a calendar already resolved for this user (the day view holds its `CalInfo`s: one
-/// resolution per page, not one per entry). Both the editor and the day view's document show the note formatted, so the
-/// formatted copies are read too (`richtext::stored`, up to three sanitiser runs).
-pub async fn event_detail(state: &AppState, auth: &crate::state::Authorized, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>, at: Option<NaiveDateTime>) -> AppResult<EventDetail> {
-    event_detail_scoped(state, auth, object_id, tz, read_only, at, false).await
-}
-
-/// [`event_detail`] with `following`: the series from the occurrence at `at` on (`following_detail`), not it alone.
+/// [`get_event`] in a calendar already resolved; with `following` the series from the occurrence at `at` on
+/// (`following_detail`), not it alone. Both the editor and the day view's document ([`day_details`]) show the note
+/// formatted, so the formatted copies are read too (`richtext::stored`, up to three sanitiser runs).
 pub async fn event_detail_scoped(state: &AppState, auth: &crate::state::Authorized, object_id: &str, tz: chrono_tz::Tz, read_only: Option<bool>, at: Option<NaiveDateTime>, following: bool) -> AppResult<EventDetail> {
     let obj = state.collections().object(auth, object_id).await?;
     // through a share also: read access, or less than full visibility (a sharee changes only what it sees whole)
@@ -88,7 +83,26 @@ pub async fn event_detail_scoped(state: &AppState, auth: &crate::state::Authoriz
     Ok(d)
 }
 
-/// [`event_detail`] of an object in hand (a stored one, or one occurrence on its own: `occurrence_object`).
+/// The day view's details of one stored object, read once: the series' (or the single event's), plus one per local
+/// start in `starts` (`tz`) that a RECURRENCE-ID override holds — that occurrence's own note, status, links and marks
+/// (`occurrence_object`), with the series' rule for the rule row. An occurrence that cannot be read is left out (the
+/// series' details stand in). `read_only` as `CalInfo::read_only`; test: it/pages.rs `day_view_shows_an_overrides_own_details`.
+pub async fn day_details(state: &AppState, auth: &crate::state::Authorized, object_id: &str, tz: chrono_tz::Tz, read_only: bool, starts: &[NaiveDateTime]) -> AppResult<(EventDetail, Vec<(NaiveDateTime, EventDetail)>)> {
+    let obj = state.collections().object(auth, object_id).await?;
+    let read_only = read_only || !auth.allows(Need::Write) || auth.level(&obj) < crate::state::FULL_LEVEL;
+    let series = detail_of(&obj, auth, object_id, tz, read_only)?;
+    let CalendarInnerData::Event(_, overrides) = obj.get_inner().get_inner() else { return Ok((series, vec![])) };
+    let mut own = vec![];
+    for &at in starts.iter().filter(|at| overrides.iter().any(|o| ical::local(&o.dtstart.0, tz).0 == **at)) {
+        let Ok((one, _)) = occurrence_object(&obj, at, tz) else { continue };
+        let Ok(mut d) = detail_of(&one, auth, object_id, tz, read_only) else { continue };
+        (d.etag, d.occurrence, d.rrule, d.rrule_until) = (series.etag.clone(), Some(at), series.rrule.clone(), series.rrule_until);
+        own.push((at, d));
+    }
+    Ok((series, own))
+}
+
+/// [`event_detail_scoped`] of an object in hand (a stored one, or one occurrence on its own: `occurrence_object`).
 pub(super) fn detail_of(obj: &CalendarObject, auth: &crate::state::Authorized, object_id: &str, tz: chrono_tz::Tz, read_only: bool) -> AppResult<EventDetail> {
     let (principal, cal_id) = (auth.home(), auth.name());
     let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else {
