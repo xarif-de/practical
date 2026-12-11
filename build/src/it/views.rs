@@ -253,3 +253,23 @@ async fn numbers_count_weeks_of_the_years_own_iso_year() {
     let b = c.get("/calendar?view=numbers&date=2027-06-01&fragment=1").await.ok().body.clone();
     assert_eq!(bar(&b, 53), "0", "2027 has no week 53");
 }
+
+/// The weekends view reads the year before or after only where its first or last weekend touches it: 2026 (Thu 1 Jan,
+/// Thu 31 Dec) reads 2026 alone, 2022 (Sat 1 Jan, Sat 31 Dec) both neighbours, 2028 (Sat 1 Jan, Sun 31 Dec) too, 2027
+/// (Fri 1 Jan, Fri 31 Dec) neither. Each read may be a network fetch on a cold cache.
+#[tokio::test]
+async fn weekends_read_the_neighbouring_years_only_where_a_weekend_touches_them() {
+    let s = seed().await;
+    for yr in 2021..=2029 {
+        if yr != 2026 {
+            holidays(&s.app, yr, "public", &[]).await;
+            holidays(&s.app, yr, "school", &[]).await;
+        }
+    }
+    let mut c = s.app.login("alice").await;
+    for (year, read) in [(2026, vec![2026]), (2027, vec![2027]), (2022, vec![2021, 2022, 2023]), (2028, vec![2027, 2028, 2029])] {
+        s.app.state.caches.holidays.clear();
+        c.get(&format!("/calendar?view=weekends&date={year}-06-01&fragment=1")).await.ok();
+        assert_eq!(s.app.state.caches.holidays.years_read("DE", "DE-SN"), read, "{year}");
+    }
+}

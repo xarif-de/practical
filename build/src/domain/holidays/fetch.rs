@@ -62,7 +62,7 @@ pub async fn get(state: &AppState, kind: &str, country: &str, subdivision: &str,
                 if m.len() >= MEM_MAX {
                     m.clear();
                 }
-                m.insert(mk, r.clone());
+                m.insert(mk.clone(), r.clone());
             }
             r
         }
@@ -70,6 +70,10 @@ pub async fn get(state: &AppState, kind: &str, country: &str, subdivision: &str,
     let cached: Option<(Vec<Holiday>, bool)> = row.map(|(h, fetched)| ((*h).clone(), age_hours(fetched) < CACHE_DAYS * 24));
     if let Some((h, true)) = &cached {
         return Ok(h.clone());
+    }
+    // every source failed for this key a moment ago: the stale answer (or nothing) without another wait
+    if state.caches.holidays.1.lock().unwrap().get(&mk).is_some_and(|t| t.elapsed() < FAILED_RETRY) {
+        return Ok(cached.map(|(h, _)| h).unwrap_or_default());
     }
     let mut errors = vec![];
     let mut answer = None;
@@ -93,6 +97,11 @@ pub async fn get(state: &AppState, kind: &str, country: &str, subdivision: &str,
         None => {
             if !errors.is_empty() {
                 tracing::warn!("holidays {kind} {country}/{subdivision} {year}: every source failed: {}", errors.join("; "));
+                let mut f = state.caches.holidays.1.lock().unwrap();
+                if f.len() >= MEM_MAX {
+                    f.clear();
+                }
+                f.insert(mk, std::time::Instant::now());
             }
             Ok(cached.map(|(h, _)| h).unwrap_or_default())
         }

@@ -232,12 +232,14 @@ pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, yea
         Some(r) => holidays::days_off(state, &r, year, &ctx.lang).await?,
         None => vec![],
     };
-    // the free weekends' year ends on a weekend that reaches into the next one: Sat 31 Dec is followed by Sun 1 Jan (its
-    // entries count) and a Friday or Monday holiday next to the first or last weekend may lie in the year before or after
+    // the free weekends at the year's edges: the first one (Sat 1 Jan) follows Fri 31 Dec of the year before; the last
+    // one (Sat 30/31 Dec, or Sun 31 Dec) is followed by Mon 1/2 Jan of the next, and Sat 31 Dec by Sun 1 Jan (its entries
+    // count). Only then is the other year's list read (each may be a network fetch on a cold cache).
     if view == "weekends" {
-        let around = [year - 1, year + 1].into_iter().filter(|y| NaiveDate::from_ymd_opt(*y, 1, 1).is_some_and(crate::domain::ical::year_ok));
+        let dec31 = end.pred_opt().unwrap_or(end);
+        let around = [(year - 1, start.weekday() == Weekday::Sat), (year + 1, matches!(dec31.weekday(), Weekday::Sat | Weekday::Sun))];
         if let Some(r) = p.own_region() {
-            for y in around {
+            for (y, _) in around.into_iter().filter(|(y, need)| *need && NaiveDate::from_ymd_opt(*y, 1, 1).is_some_and(crate::domain::ical::year_ok)) {
                 own.extend(holidays::days_off(state, &r, y, &ctx.lang).await?);
             }
         }
