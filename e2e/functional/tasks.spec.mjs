@@ -129,6 +129,26 @@ test('ticking the task open in the docked pane: the pane lets it go (no older ve
   expect((await del).status()).toBe(200);
 });
 
+test('a task in a category whose rule locks a repeat (with a date-time UNTIL) opens and saves', async ({ page }) => {
+  const errors = []; page.on('pageerror', e => errors.push(String(e)));
+  await view(page, 'groups');
+  await api(page, 'PUT', '/api/category-rules/F3-Takt?scope=task', { repeat: { mode: 'lock', rrule: 'FREQ=DAILY;UNTIL=20261231T080000Z' } });
+  try {
+    const key = await seedTask(page, 'F3 Im Takt', { categories: ['F3-Takt'] });
+    await view(page, 'groups');
+    await item(page, key).click();
+    await expect(page.locator('#ed.docked #edh')).toHaveValue('F3 Im Takt');
+    await page.click('#ed-lock');
+    await page.fill('#edh', 'F3 Im Takt neu');
+    const saved = waitFor(page, 'PUT', /^\/api\/tasks\//);
+    await page.click('#ed-save');
+    expect((await saved).ok()).toBe(true);
+    expect((await get(page, key)).summary).toBe('F3 Im Takt neu');
+    expect(errors).toEqual([]);
+    await api(page, 'DELETE', `/api/tasks/${key}`);
+  } finally { await api(page, 'DELETE', '/api/category-rules/F3-Takt?scope=task').catch(() => {}); }
+});
+
 test('tick: completing asks (no keeps it open), reopening does not ask', async ({ page }) => {
   const key = await seedTask(page, 'F3 Abhaken', { due: '2026-10-16' });
   await view(page, 'groups');

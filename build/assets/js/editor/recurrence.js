@@ -49,9 +49,12 @@
   function rrUntil(r) { const u = r.untilRaw, day = r.end.until.replace(/-/g, ''); if (!u || u[0] !== r.end.until) return day; if (u[1].length <= 8) return u[1]; const mv = rrMove(); if (mv == null) return day; if (!mv) return u[1];
     const v = u[1], t = new Date(Date.UTC(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8), +v.slice(9, 11), +v.slice(11, 13), +v.slice(13, 15)) + mv * 6e4);
     return t.toISOString().slice(0, 19).replace(/[-:]/g, '') + (v.endsWith('Z') ? 'Z' : ''); }
-  // two rules alike for a category rule: parts in any order and case, WKST aside (the strip keeps a stored one; a rule set
-  // in the rule editor names none)
-  const rrCanon = r => String(r || '').toUpperCase().replace(/^RRULE:/, '').split(';').filter(p => p && !p.startsWith('WKST=')).sort().join(';');
+  // two rules alike for a category rule: parts in any order and case; WKST (default MO) only where it can move a date —
+  // WEEKLY with INTERVAL > 1 and more than one BYDAY, or a BYWEEKNO (RFC 5545 §3.3.10) — elsewhere a stored one is no
+  // difference (a rule set in the rule editor names none)
+  const rrCanon = r => { const ps = String(r || '').toUpperCase().replace(/^RRULE:/, '').split(';').filter(Boolean), kv = Object.fromEntries(ps.map(p => p.split('=')));
+    const wk = (kv.FREQ === 'WEEKLY' && +(kv.INTERVAL || 1) > 1 && (kv.BYDAY || '').includes(',')) || 'BYWEEKNO' in kv;
+    return ps.filter(p => !p.startsWith('WKST=')).concat(wk ? ['WKST=' + (kv.WKST || 'MO')] : []).sort().join(';'); };
   const rrSame = (a, b) => rrCanon(a) === rrCanon(b);
   const rrUnit = () => RT.tUnits.split('|')[RR_FREQS.indexOf(RR.freq)] || '';
   const rrOrdTxt = () => RT.tOrd.split('|')[RR.ordinal === -1 ? 4 : RR.ordinal - 1];

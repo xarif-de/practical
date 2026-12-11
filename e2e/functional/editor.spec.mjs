@@ -774,3 +774,21 @@ test('series: this and following opened on a moved occurrence moves the exceptio
     expect(await starts(page, keyOf(rest), '2026-11-23', '2026-12-10')).toEqual(['2026-11-30T12:00:00']); // the 23rd stays excluded
   } finally { for (const k of [key, rest && keyOf(rest)].filter(Boolean)) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
 });
+
+test('series: a rule lock differing only by a WKST that moves dates is applied', async ({ page }) => {
+  await page.goto('/calendar?view=day&date=2026-11-03');
+  // every other week on Tuesday and Sunday: with WKST=SU the Sunday after the start is another week than with Monday weeks
+  await api(page, 'PUT', '/api/category-rules/F2-Woche?scope=event', { repeat: { mode: 'lock', rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU' } });
+  let key = null;
+  try {
+    key = await make(page, { summary: 'F2 Woche', start: '2026-11-03T09:00:00', end: '2026-11-03T10:00:00', rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU', categories: ['F2-Woche'] });
+    await page.reload();
+    await openEdit(page, key, '2026-11-03', { scope: 'all' });
+    await save(page); // the lock adjusted the rule on opening: there is something to save
+    expect((await detail(page, key)).rrule).not.toMatch(/WKST=SU/);
+    expect(await starts(page, key, '2026-11-01', '2026-11-30')).toContain('2026-11-08T09:00:00'); // Monday weeks now
+  } finally {
+    if (key) await api(page, 'DELETE', `/api/events/${key}`).catch(() => {});
+    await api(page, 'DELETE', '/api/category-rules/F2-Woche?scope=event').catch(() => {});
+  }
+});
