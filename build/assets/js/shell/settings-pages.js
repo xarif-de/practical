@@ -291,7 +291,7 @@
       };
       // the calendars carrying a category (GET /api/categories/where) and the dialog's line on who else a choice touches
       const where = async name => { const r = practical.tell(await practical.req('/api/categories/where?scope=' + scope + '&name=' + encodeURIComponent(name))); return r.ok ? r.data : null; };
-      const affects = ts => { const names = [...new Set(ts.flatMap(r => r.affects || []))], more = ts.reduce((n, r) => n + (r.affects_more || 0), 0);
+      const affects = ts => { const names = [...new Set(ts.flatMap(r => r.affects || []))], more = new Set(ts.map(r => r.affects_hidden).filter(Boolean)).size; // people, not calendars
         return [names.length ? tr('js-cp-affects', { names: names.join(', ') }) : '', more ? tr('js-cp-affects-more', { n: more }) : ''].filter(Boolean).join(' '); };
       // rename (`to` undefined: asked here) or delete (`to` null): the calendars chosen, counted, asked where it destroys or merges, applied, reported
       const edit = async (name, del) => {

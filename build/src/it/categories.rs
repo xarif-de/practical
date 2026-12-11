@@ -179,26 +179,42 @@ async fn the_dialog_names_the_people_whose_rules_a_change_in_a_shared_calendar_t
     b.json(Method::PUT, "/api/category-rules/Rad?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#00ff00" } } })).await.ok();
     b.json(Method::PUT, "/api/category-rules/Sport?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#00ff00" } } })).await.ok();
     let at = c.get_json("/api/categories/where?scope=event&name=Rad").await.ok().json();
-    assert_eq!((at[0]["affects"].clone(), at[0]["affects_more"].clone()), (json!(["Bob Muster"]), json!(0)), "the write share's owner: {at}");
+    assert_eq!((at[0]["affects"].clone(), at[0]["affects_hidden"].clone()), (json!(["Bob Muster"]), Value::Null), "the write share's owner: {at}");
     // a group calendar is the members' own: no one is named
     let at = c.get_json("/api/categories/where?scope=event&name=Sport").await.ok().json();
-    assert_eq!((at[0]["affects"].clone(), at[0]["affects_more"].clone()), (json!([]), json!(0)), "{at}");
+    assert_eq!((at[0]["affects"].clone(), at[0]["affects_hidden"].clone()), (json!([]), Value::Null), "{at}");
     // bob keeps his rules to himself: counted, not named, and counted alike for a category he keeps no rule for, so
     // a writer learns nothing of his rules by tagging a guess in his calendar
     b.json(Method::PUT, "/api/category-sharing", json!({ "share": false })).await.ok();
     let at = c.get_json("/api/categories/where?scope=event&name=Rad").await.ok().json();
-    assert_eq!((at[0]["affects"].clone(), at[0]["affects_more"].clone()), (json!([]), json!(1)), "{at}");
+    assert_eq!((at[0]["affects"].clone(), at[0]["affects_hidden"].clone()), (json!([]), json!(1)), "{at}");
     let at = c.get_json("/api/categories/where?scope=event&name=Ausflug").await.ok().json();
     let bobs = at.as_array().unwrap().iter().find(|r| r["key"] == json!(w.bob_copy)).unwrap();
-    assert_eq!((bobs["affects"].clone(), bobs["affects_more"].clone()), (json!([]), json!(1)), "{at}");
+    assert_eq!((bobs["affects"].clone(), bobs["affects_hidden"].clone()), (json!([]), json!(1)), "{at}");
     // a read share's owner is never counted (nothing is written there)
     let carols = at.as_array().unwrap().iter().find(|r| r["key"] == json!(w.carol_copy)).unwrap();
-    assert_eq!(carols["affects_more"], json!(0), "{at}");
+    assert_eq!(carols.get("affects_hidden"), None, "{at}");
+    // one person, not one per calendar: bob shares a second calendar with alice for writing, dave (also private) one;
+    // bob's rows carry one number, dave's another, so the dialog says "2 more people" for all three ticked
+    let bob2 = w.app.calendar("bob", "Bobs Zweiter", "#ff9f0a", &["VEVENT"]).await;
+    w.app.put_ics("bob", &bob2, "b2", &ev("b2", "Rad")).await;
+    assert_eq!(b.post_form(&format!("/settings/calendars/bob/{bob2}/share"), &[("sharee", "alice"), ("access", "write")]).await.status, StatusCode::SEE_OTHER);
+    let dave = w.app.calendar("dave", "Daves Zweiter", "#a2845e", &["VEVENT"]).await;
+    w.app.put_ics("dave", &dave, "d2", &ev("d2", "Rad")).await;
+    let mut d = w.app.login("dave").await;
+    d.json(Method::PUT, "/api/category-sharing", json!({ "share": false })).await.ok();
+    assert_eq!(d.post_form(&format!("/settings/calendars/dave/{dave}/share"), &[("sharee", "alice"), ("access", "write")]).await.status, StatusCode::SEE_OTHER);
+    let at = c.get_json("/api/categories/where?scope=event&name=Rad").await.ok().json();
+    let mut by: Vec<(String, u64)> = at.as_array().unwrap().iter().map(|r| (r["by"].as_str().unwrap().to_string(), r["affects_hidden"].as_u64().unwrap())).collect();
+    by.sort();
+    assert_eq!(by.len(), 3, "{at}");
+    assert_eq!((by[0].0.as_str(), by[1].0.as_str(), by[2].0.as_str()), ("Bob Muster", "Bob Muster", "Dave Fremd"), "{at}");
+    assert!(by[0].1 == by[1].1 && by[0].1 != by[2].1, "{at}");
     // sharing again: a category he keeps no rule for names no one
     b.json(Method::PUT, "/api/category-sharing", json!({ "share": true })).await.ok();
     let at = c.get_json("/api/categories/where?scope=event&name=Ausflug").await.ok().json();
     let bobs = at.as_array().unwrap().iter().find(|r| r["key"] == json!(w.bob_copy)).unwrap();
-    assert_eq!((bobs["affects"].clone(), bobs["affects_more"].clone()), (json!([]), json!(0)), "{at}");
+    assert_eq!((bobs["affects"].clone(), bobs["affects_hidden"].clone()), (json!([]), Value::Null), "{at}");
 }
 
 /// A person's category rules are offered to the viewer only when that person shares a calendar with the viewer

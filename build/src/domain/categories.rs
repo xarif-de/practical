@@ -120,50 +120,57 @@ pub struct Carrier {
     pub section: Section,
     pub count: usize,
     /// a write share's owner: named when they share their category rules and keep a rule or a view rule naming the
-    /// category; counted in `affects_more` whenever they keep their rules to themselves ([`affected`])
+    /// category ([`affected`])
     pub affects: Vec<String>,
-    pub affects_more: usize,
+    /// a write share's owner who keeps their rules to themselves, unnamed: a number per person within this answer (the
+    /// same for each of their calendars), so the dialog counts people, not calendars; no more than `by` tells
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affects_hidden: Option<usize>,
 }
 
 /// The calendars carrying category `name` in the scope, own first, then by section and name.
 pub async fn carriers(state: &AppState, user: &Principal, scope: &str, name: &str) -> AppResult<Vec<Carrier>> {
     let k = key(name);
     let mut out = vec![];
+    let mut hidden: HashMap<String, usize> = HashMap::new();
     for cal in events::visible_calendars(state, user, None).await? {
         let count = events::object_meta(state, &cal).await?.objs.iter().filter(|o| o.event == (scope == "event") && o.categories.iter().any(|c| key(c) == k)).count();
         if count == 0 {
             continue;
         }
         let section = section_of(&cal);
-        let (affects, affects_more) = if section == Section::Write { affected(state, user, &cal, scope, &k).await? } else { (vec![], 0) };
-        out.push(Carrier { key: format!("{}/{}", cal.principal, cal.id), name: cal.displayname.clone(), by: cal.label().map(str::to_string), color: cal.color.clone(), section, count, affects, affects_more });
+        let (affects, opted_out) = if section == Section::Write { affected(state, user, &cal, scope, &k).await? } else { (vec![], false) };
+        let n = hidden.len() + 1;
+        let affects_hidden = opted_out.then(|| *hidden.entry(cal.owner.clone()).or_insert(n));
+        out.push(Carrier { key: format!("{}/{}", cal.principal, cal.id), name: cal.displayname.clone(), by: cal.label().map(str::to_string), color: cal.color.clone(), section, count, affects, affects_hidden });
     }
     out.sort_by(|a, b| a.section.cmp(&b.section).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
 }
 
 /// The owner of the write share `cal`, as the edit dialog warns about them: named when they share their category rules
-/// and name category `k` in a rule or a view rule of theirs; counted (`affects_more`) whenever they keep their rules to
-/// themselves, whatever they keep, so the count says nothing about their rules (a writer can put any category into
-/// their calendar and ask; test `it::categories::the_dialog_names_the_people_whose_rules_a_change_in_a_shared_calendar_touches`).
-async fn affected(state: &AppState, user: &Principal, cal: &CalInfo, scope: &str, k: &str) -> AppResult<(Vec<String>, usize)> {
+/// and name category `k` in a rule or a view rule of theirs; `true` (unnamed, `Carrier::affects_hidden`) whenever they
+/// keep their rules to themselves, whatever they keep, so the answer says nothing about their rules (a writer can put
+/// any category into their calendar and ask; test
+/// `it::categories::the_dialog_names_the_people_whose_rules_a_change_in_a_shared_calendar_touches`).
+async fn affected(state: &AppState, user: &Principal, cal: &CalInfo, scope: &str, k: &str) -> AppResult<(Vec<String>, bool)> {
     let p = &cal.owner;
     if *p == user.id {
-        return Ok((vec![], 0));
+        return Ok((vec![], false));
     }
-    let Some(who) = state.principals().get_principal(p).await? else { return Ok((vec![], 0)) };
+    let Some(who) = state.principals().get_principal(p).await? else { return Ok((vec![], false)) };
     if who.principal_type != rustical_store::auth::PrincipalType::Individual {
-        return Ok((vec![], 0));
+        return Ok((vec![], false));
     }
     if !catrules::shares(&state.db, p).await? {
-        return Ok((vec![], 1));
+        return Ok((vec![], true));
     }
     let rule = catrules::stored(&state.db, p, scope).await?.keys().any(|n| key(n) == k);
     let view = scope == "event" && {
         let c = views::load(&state.db, p).await?;
         c.year.rules.iter().chain(c.countdown.rules.iter()).chain(c.vacation.rules.iter()).any(|r| r.categories.iter().any(|n| key(n) == k))
     };
-    Ok(if rule || view { (vec![who.displayname.clone().unwrap_or_else(|| p.clone())], 0) } else { (vec![], 0) })
+    Ok((if rule || view { vec![who.displayname.clone().unwrap_or_else(|| p.clone())] } else { vec![] }, false))
 }
 
 /// What an edit of category `name` would change: the objects ("principal/calendar/object") in the chosen calendars
