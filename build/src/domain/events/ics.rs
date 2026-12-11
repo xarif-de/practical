@@ -158,7 +158,8 @@ impl TimeForm {
 pub(crate) fn vtimezones_for(lines: &[String], extra: &[String], stored: Option<&str>) -> Option<String> {
     let mut ids: Vec<String> = vec![];
     let unfolded: Vec<String> = extra.iter().flat_map(|b| unfold(&b.replace("\r\n", "\n"))).collect();
-    for l in lines.iter().chain(&unfolded).filter(|l| l.contains("TZID=")) {
+    // parameter names are case-insensitive (RFC 5545 §3.2: `;tzid=` from another client), as `split_line`'s keys
+    for l in lines.iter().chain(&unfolded).filter(|l| l.as_bytes().windows(5).any(|w| w.eq_ignore_ascii_case(b"TZID="))) {
         for (k, v) in ical::split_line(l).1 {
             if k == "TZID" && !ids.contains(&v) {
                 ids.push(v);

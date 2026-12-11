@@ -101,6 +101,35 @@ async fn a_task_save_keeps_its_stored_zone() {
     assert!(ics.contains("DUE;TZID=Europe/Berlin:20261020T090000\r\n") && ics.contains("TZID:Europe/Berlin\r\n"), "{ics}");
 }
 
+/// A TZID parameter another client wrote in lower case (`;tzid=`, RFC 5545 §3.2) on a carried-over line keeps its
+/// VTIMEZONE on a tick, an editor save and an event save (the unit test `vtimezones_for_reads_a_tzid_in_any_case`
+/// covers text that reaches `vtimezones_for` in lower case).
+#[tokio::test]
+async fn a_lowercase_tzid_keeps_its_vtimezone() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let wrap = |body: &str| format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//test//EN\r\n{}\r\n{}\r\n{}\r\nEND:VCALENDAR\r\n", crate::domain::ical::vtimezone("Europe/Berlin").unwrap().trim_end(), crate::domain::ical::vtimezone("America/New_York").unwrap().trim_end(), body.replace('\n', "\r\n"));
+    // a task: an EXDATE another client wrote with a lower-case parameter name (carried over verbatim)
+    s.app.put_ics("alice", &s.aufgaben, "lc", &wrap("BEGIN:VTODO\nUID:lc\nDTSTAMP:20260901T000000Z\nSUMMARY:lc\nDUE;TZID=Europe/Berlin:20261012T170000\nRRULE:FREQ=WEEKLY;COUNT=4\nEXDATE;tzid=America/New_York:20261019T110000\nEND:VTODO")).await;
+    // the store writes parameter names back in upper case (caldata's serialiser): the carried line arrives as `TZID=`
+    assert!(stored(&s.app, "alice", &s.aufgaben, "lc").await.contains("EXDATE;TZID=America/New_York:20261019T110000"));
+    let path = format!("/api/tasks/alice/{}/lc", s.aufgaben);
+    c.json(Method::PUT, &path, json!({ "principal": "alice", "cal_id": s.aufgaben, "summary": "", "completed": true })).await.ok();
+    let mut b = c.get_json(&path).await.ok().json();
+    b["summary"] = json!("lc 2");
+    c.json(Method::PUT, &path, b).await.ok();
+    let ics = stored(&s.app, "alice", &s.aufgaben, "lc").await;
+    assert!(ics.contains("TZID:America/New_York\r\n") && ics.to_ascii_uppercase().contains("EXDATE;TZID=AMERICA/NEW_YORK:20261019T110000"), "{ics}");
+    // an event: an override in another zone, its TZID in lower case
+    s.app.put_ics("alice", &s.privat, "lce", &wrap("BEGIN:VEVENT\nUID:lce\nDTSTAMP:20260901T000000Z\nSUMMARY:lce\nDTSTART;TZID=Europe/Berlin:20261012T170000\nDTEND;TZID=Europe/Berlin:20261012T180000\nRRULE:FREQ=WEEKLY;COUNT=4\nEND:VEVENT\nBEGIN:VEVENT\nUID:lce\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:20261019T170000\nSUMMARY:lce moved\nDTSTART;tzid=America/New_York:20261019T090000\nDTEND;tzid=America/New_York:20261019T100000\nEND:VEVENT")).await;
+    let path = format!("/api/events/alice/{}/lce", s.privat);
+    let mut b = c.get_json(&path).await.ok().json();
+    b["summary"] = json!("lce 2");
+    c.json(Method::PUT, &path, b).await.ok();
+    let ics = stored(&s.app, "alice", &s.privat, "lce").await;
+    assert!(ics.contains("TZID:America/New_York\r\n") && ics.contains("SUMMARY:lce 2"), "{ics}");
+}
+
 #[tokio::test]
 async fn done_tasks_are_paged() {
     let s = seed().await;
