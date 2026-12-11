@@ -126,6 +126,22 @@ test('delete a contact (asks first; "no" keeps it)', async ({ page }) => {
   expect(r.status()).toBe(404);
 });
 
+test('delete names the version shown: a contact changed elsewhere since stays', async ({ page }) => {
+  const key = await seedContact(page, 'F3 Vera', 'Veraltet');
+  await list(page);
+  await openContact(page, 'F3 Vera Veraltet');
+  const c = await api(page, 'GET', `/api/contacts/${key}`);
+  await api(page, 'PUT', `/api/contacts/${key}`, { ...c, nickname: 'Vee' }); // another tab
+  const gone = waitFor(page, 'DELETE', /^\/api\/contacts\//);
+  await page.click('#ct-delete');
+  await yes(page);
+  const r = await gone;
+  expect([r.status(), new URL(r.url()).searchParams.get('etag')]).toEqual([409, c.etag]);
+  await expect(page.locator('#ct-error')).not.toBeEmpty();
+  expect((await api(page, 'GET', `/api/contacts/${key}`)).nickname).toBe('Vee');
+  await api(page, 'DELETE', `/api/contacts/${key}`);
+});
+
 test('table: inline edit of phone and e-mail cells persists', async ({ page }) => {
   const key = await seedContact(page, 'F3 Ines', 'Inline', { phones: [{ kind: 'cell', value: '+49 1' }], emails: [{ kind: 'home', value: 'alt@example.org' }] });
   await table(page);

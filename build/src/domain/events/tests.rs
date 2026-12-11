@@ -424,3 +424,36 @@ fn vtimezones_for_reads_a_tzid_in_any_case() {
     assert!(v.contains("TZID:America/New_York") && v.contains("TZID:Europe/London"), "{v}");
     assert!(vtimezones_for(&["SUMMARY:tzid=x".to_string()], &[], None).is_none(), "a value, no parameter");
 }
+
+/// `snap_exdates`: an EXDATE of a series kept in UTC or New York (wall clocks in Berlin) off the occurrence time of its
+/// day — a day struck on the strip (date + the form's start time), a stored exception after the start moved to a day of
+/// another offset — becomes the start of that day's occurrence; an RDATE's time, a sub-daily rule, same-zone, floating
+/// and all-day events stay as sent.
+#[test]
+fn struck_day_of_a_foreign_zone_series_names_its_occurrence() {
+    let tz: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
+    let ny: chrono_tz::Tz = "America/New_York".parse().unwrap();
+    let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").unwrap();
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let daily = Some("FREQ=DAILY;COUNT=60");
+    // UTC 08:00 daily from 2 March (09:00 CET): 15 April's occurrence is 10:00 CEST in Berlin
+    let utc = v(&["2026-04-15T09:00:00", "2026-03-10T09:00:00", "2026-04-01T10:00:00", "2026-04-20T11:30:00"]);
+    assert_eq!(snap_exdates(&utc, t("2026-03-02T09:00:00"), daily, &[], false, tz, TimeForm::Utc), v(&["2026-04-15T10:00:00", "2026-03-10T09:00:00", "2026-04-01T10:00:00", "2026-04-20T10:00:00"]));
+    // the start moved from 2 March 09:00 CET (08:00Z) to 30 March 09:00 CEST (07:00Z): the kept 10:00 CEST exception
+    // (08:00Z) names the new 09:00 occurrence of its day
+    assert_eq!(snap_exdates(&v(&["2026-04-15T10:00:00"]), t("2026-03-30T09:00:00"), daily, &[], false, tz, TimeForm::Utc), v(&["2026-04-15T09:00:00"]));
+    // an extra date at its own time, excluded again, and a rule with hours of its own: as sent
+    let rd = v(&["2026-04-20T11:30:00"]);
+    assert_eq!(snap_exdates(&rd, t("2026-03-02T09:00:00"), daily, &rd, false, tz, TimeForm::Utc), rd);
+    assert_eq!(snap_exdates(&rd, t("2026-03-02T09:00:00"), Some("FREQ=DAILY;BYHOUR=9,12"), &[], false, tz, TimeForm::Utc), rd);
+    // New York Monday 20:00 (Tuesday 02:00 in Berlin from 13 October): in the week the US is still on summer time and
+    // Berlin no more, Monday 26 October 20:00 there is Tuesday 27 October 01:00 here
+    let weekly = Some("FREQ=WEEKLY;BYDAY=MO");
+    assert_eq!(snap_exdates(&v(&["2026-10-27T02:00:00", "2026-10-20T02:00:00", "2026-11-03T02:00:00"]), t("2026-10-13T02:00:00"), weekly, &[], false, tz, TimeForm::Zone(ny)), v(&["2026-10-27T01:00:00", "2026-10-20T02:00:00", "2026-11-03T02:00:00"]));
+    // nothing to put right: Berlin's own zone, floating, all-day, no rule
+    let same = v(&["2026-04-15T09:00:00"]);
+    assert_eq!(snap_exdates(&same, t("2026-03-02T09:00:00"), daily, &[], false, tz, TimeForm::Zone(tz)), same);
+    assert_eq!(snap_exdates(&same, t("2026-03-02T09:00:00"), daily, &[], false, tz, TimeForm::Floating), same);
+    assert_eq!(snap_exdates(&v(&["2026-04-15"]), t("2026-03-02T00:00:00"), daily, &[], true, tz, TimeForm::Utc), v(&["2026-04-15"]));
+    assert_eq!(snap_exdates(&same, t("2026-03-02T09:00:00"), None, &[], false, tz, TimeForm::Utc), same);
+}

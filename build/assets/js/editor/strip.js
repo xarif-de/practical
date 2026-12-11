@@ -11,7 +11,8 @@
     const s0 = rrStart(), freqs = RT.tFreqs.split('|'), longs = RT.tFreqsLong.split('|');
     const isRaw = RR.freq === 'RAW';
     rrBox.insertAdjacentHTML('beforeend', `<div class="rrsegs"><span class="seg" data-w="freq">${[''].concat(RR_FREQS).map((v, i) => `<button type="button" data-v="${v}" aria-pressed="${RR.freq === v}" title="${esc(longs[i])}">${esc(freqs[i])}</button>`).join('')}${isRaw ? `<button type="button" data-v="RAW" aria-pressed="true" title="${esc(RT.tCustom)}">${esc(RT.tCustomShort)}</button>` : ''}</span></div>`);
-    $('[data-w=freq]', rrBox).onclick = e => { const b = e.target.closest('button'); if (!b) return; RR.freq = b.dataset.v; if (RR.freq === 'WEEKLY' && !RR.byday.length) RR.byday = [DAYS[rrWd(s0)]]; rrSet(); };
+    $('[data-w=freq]', rrBox).onclick = e => { const b = e.target.closest('button'); if (!b) return; RR.freq = b.dataset.v; if (RR.freq === 'WEEKLY' && !RR.byday.length) RR.byday = [DAYS[rrWd(s0)]];
+      if (RR.freq === 'YEARLY' && !RR.bymonth && (RR.mode === 'ordinal' || RR.bymonthday)) RR.bymonth = s0.getMonth() + 1; /* a monthly day or nth weekday made yearly: in the start's month (without BYMONTH it would recur in every month / only in January) */ rrSet(); };
     if (!RR.freq) rrBox.insertAdjacentHTML('beforeend', `<div class="rrbottom"><button class="pillbtn ghost" type="button" disabled>${ico('ellipsis')}<span>${esc(RT.tInterval)}</span></button><button class="pillbtn ghost" type="button" disabled>${ico('to-line')}<span>${esc(RT.tEnd)}</span></button></div><hr class="rrsep">`); // no frequency yet: the row stays, inert
     if (RR.freq && !isRaw) {
       const u = rrUnit(), each = RT.tEach.split('|')[RR_FREQS.indexOf(RR.freq)];
@@ -84,6 +85,19 @@
   }
   // view mode rows for exceptions and extra dates (edited on the strip)
   const addDate = (list, iso) => { const r = addRow(list); $('.txt', r).textContent = iso ? fmtD(iso) : ''; return r; };
-  function rrInit(rule, untilLocal, exdates, rdates) { RR = rrParse(rule, untilLocal); RR.exdates = (exdates || []).map(x => x.slice(0, 10)); RR.rdates = (rdates || []).map(x => x.slice(0, 10)); rrMode = 'pattern'; rrPicking = false; rrFocus = null; rrClosePop(); RR.exdates.forEach(x => addDate('exdates', x)); RR.rdates.forEach(x => addDate('rdates', x)); rrRender(); }
-  const rrDates = list => RR[list].map(d => f.all_day.checked ? d : `${d}T${f.from.value || '00:00'}:00`);
+  /* the stored EXDATE/RDATE values (wall clocks of the reader's zone, as the detail has them) by day, and the form's start
+     time they were read with: a save sends them back as stored — moved only by as much as the start time was moved —, so
+     the exception of a series kept in UTC or another zone still names its occurrence on a day of another UTC offset, and an
+     extra date keeps its own time. A day clicked on the strip gets the form's start time (events/props.rs `snap_exdates`
+     puts a struck one on its occurrence) */
+  let rrKept = { exdates: {}, rdates: {} }, rrFrom0 = '', rrDate0 = '', rrAllDay0 = false;
+  const rrByDay = l => (l || []).reduce((m, x) => { (m[x.slice(0, 10)] = m[x.slice(0, 10)] || []).push(x); return m; }, {});
+  const rrMin = t => /^\d\d:\d\d/.test(t || '') ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : null;
+  const rrShift = (v, min) => { if (!min) return v; const t = new Date(Date.UTC(+v.slice(0, 4), +v.slice(5, 7) - 1, +v.slice(8, 10), +v.slice(11, 13), +v.slice(14, 16), +v.slice(17, 19) || 0) + min * 6e4); return t.toISOString().slice(0, 19); }; // wall clock arithmetic
+  function rrInit(rule, untilLocal, exdates, rdates) { RR = rrParse(rule, untilLocal); RR.exdates = [...new Set((exdates || []).map(x => x.slice(0, 10)))]; RR.rdates = [...new Set((rdates || []).map(x => x.slice(0, 10)))]; rrKept = { exdates: rrByDay(exdates), rdates: rrByDay(rdates) }; rrFrom0 = f.from ? f.from.value : ''; rrDate0 = f.date ? f.date.value : ''; rrAllDay0 = !!(f.all_day && f.all_day.checked); rrMode = 'pattern'; rrPicking = false; rrFocus = null; rrClosePop(); $$('[data-list=exdates] .row, [data-list=rdates] .row', form).forEach(x => x.remove()); /* a second call (a category rule's lock) lists them once */ RR.exdates.forEach(x => addDate('exdates', x)); RR.rdates.forEach(x => addDate('rdates', x)); rrRender(); }
+  // minutes the start time moved since rrInit (0: unknown); null once the start date or all-day changed (rrUntil)
+  // (the task editor has no date, time or all-day field: nothing moved)
+  const rrMove = () => { if (!f.date || !f.from || !f.all_day) return 0; if (f.date.value !== rrDate0 || f.all_day.checked !== rrAllDay0) return null; const a = rrMin(f.from.value), b = rrMin(rrFrom0); return a != null && b != null ? a - b : 0; };
+  const rrDates = list => { if (TASK || !f.from || !f.all_day) return []; const a = rrMin(f.from.value), b = rrMin(rrFrom0), move = a != null && b != null ? a - b : 0;
+    return RR[list].flatMap(d => { const kept = (rrKept[list][d] || []).filter(v => (v.length > 10) !== f.all_day.checked); return kept.length ? kept.map(v => f.all_day.checked ? v : rrShift(v, move)) : [f.all_day.checked ? d : `${d}T${f.from.value || '00:00'}:00`]; }); };
   addEventListener('keydown', e => { if (e.key === 'Escape' && rrPicking && !ed.hidden) { e.stopImmediatePropagation(); rrPicking = false; rrRender(); } }, true);

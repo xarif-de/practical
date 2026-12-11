@@ -359,6 +359,38 @@ pub(super) fn date_lines(name: &str, values: &[String], all_day: bool, tz: chron
     out
 }
 
+/// EXDATE values (wall clocks in `tz`, the writer's zone) of a series kept in UTC or another zone than `tz` (`form`), put
+/// on the occurrence of their local day. Every occurrence of a rule without BYHOUR/BYMINUTE/BYSECOND (and a frequency of
+/// a day or more) starts at DTSTART's time of day in the stored form, but its wall clock here shifts with the DST
+/// changes of both zones (UTC 08:00 is 09:00 in Berlin in March, 10:00 in April). So a value off that stored time of day
+/// misses: a day struck on the editor's strip (its date + the form's start time, strip.js `rrDates`), or a stored
+/// exception kept while the start moved to a day of another offset. Such a value becomes the start of the occurrence
+/// on its local day: DTSTART's stored time of day on the stored day whose instant falls on that local day (tests.rs
+/// `struck_day_of_a_foreign_zone_series_names_its_occurrence`). Values at that time, an RDATE's value (an extra date
+/// may have its own time) and every value of an all-day, floating, same-zone or sub-daily series stay as sent.
+pub(super) fn snap_exdates(values: &[String], start: NaiveDateTime, rrule: Option<&str>, rdates: &[String], all_day: bool, tz: chrono_tz::Tz, form: TimeForm) -> Vec<String> {
+    let stored = |t: NaiveDateTime| match form {
+        TimeForm::Utc => Some(ical::to_utc(t, tz).naive_utc()),
+        TimeForm::Zone(z) if z != tz => Some(ical::to_utc(t, tz).with_timezone(&z).naive_local()),
+        _ => None,
+    };
+    let local = |s: NaiveDateTime| match form {
+        TimeForm::Zone(z) => ical::to_utc(s, z).with_timezone(&tz).naive_local(),
+        _ => chrono::Utc.from_utc_datetime(&s).with_timezone(&tz).naive_local(),
+    };
+    let daily = rrule.map(ical::rrule_canon).is_some_and(|r| r.split(';').all(|p| !p.starts_with("BYHOUR=") && !p.starts_with("BYMINUTE=") && !p.starts_with("BYSECOND=") && !matches!(p, "FREQ=HOURLY" | "FREQ=MINUTELY" | "FREQ=SECONDLY")));
+    let Some(t0) = (if all_day || !daily { None } else { stored(start).map(|s| s.time()) }) else { return values.to_vec() };
+    let parse = |v: &str| NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%dT%H:%M:%S").or_else(|_| NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%dT%H:%M")).ok();
+    let extra: Vec<NaiveDateTime> = rdates.iter().filter_map(|v| parse(v)).collect();
+    let snap = |v: &str| {
+        let dt = parse(v).filter(|dt| !extra.contains(dt))?;
+        let s = stored(dt).filter(|s| s.time() != t0)?;
+        let near = (-1..=1).filter_map(|k| s.date().checked_add_signed(Duration::days(k))).map(|d| d.and_time(t0)).filter(|c| local(*c).date() == dt.date()).min_by_key(|c| (*c - s).num_seconds().abs())?;
+        Some(local(near).format("%Y-%m-%dT%H:%M:%S").to_string())
+    };
+    values.iter().map(|v| snap(v).unwrap_or_else(|| v.clone())).collect()
+}
+
 /// The RRULE's UNTIL as a local date, whatever form it was written in.
 pub(super) fn rrule_until_local(rrule: &str, tz: chrono_tz::Tz) -> Option<NaiveDate> {
     let rrule = ical::rrule_canon(rrule);

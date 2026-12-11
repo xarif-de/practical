@@ -138,7 +138,7 @@ async fn cache_follows_the_store() {
     assert_eq!(list.iter().map(|t| (t.summary.as_str(), t.color.as_str(), t.cal_name.as_str())).collect::<Vec<_>>(), [("A", "#ff9f0a", "T"), ("B", "#ff9f0a", "T")], "open first; an invalid COLOR falls back");
     // an edit moves the token: only the change is read again
     app.put_ics("alice", &cal, "a", &vtodo("a", "A2", "DUE;VALUE=DATE:20261019")).await;
-    crate::domain::collections::delete_object(&app.state, &user, crate::domain::history_text::Store::Cal, "alice", &cal, "b").await.unwrap();
+    crate::domain::collections::delete_object(&app.state, &user, crate::domain::history_text::Store::Cal, "alice", &cal, "b", None).await.unwrap();
     let list = tasks_for(&app.state, &cals().await, tz()).await.unwrap();
     assert_eq!(list.iter().map(|t| t.summary.as_str()).collect::<Vec<_>>(), ["A2"]);
     // another zone is a cache entry of its own

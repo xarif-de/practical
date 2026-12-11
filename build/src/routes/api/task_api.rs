@@ -50,6 +50,7 @@ pub(super) async fn update_task(State(state): State<SharedState>, user: Principa
     Ok(Json(Created { id }))
 }
 
-pub(super) async fn delete_task(State(state): State<SharedState>, user: Principal, Path((p, c, id)): Path<(String, String, String)>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
-    delete_object(&state, &user, Store::Cal, &p, &c, id).await
+/// `?etag=` (or If-Match): the version the editor showed; another one stored → 409 (`version`).
+pub(super) async fn delete_task(State(state): State<SharedState>, user: Principal, headers: HeaderMap, Path((p, c, id)): Path<(String, String, String)>, Query(q): Query<VersionQ>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
+    delete_object(&state, &user, Store::Cal, &p, &c, id, version(q.etag.as_deref(), &headers).as_deref()).await
 }

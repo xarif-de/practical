@@ -575,17 +575,31 @@ pub async fn restore_addressbook(state: &AppState, user: &Principal, owner: &str
 }
 
 /// Deletes one event, task (`Store::Cal`) or contact (`Store::Ab`) of a collection the user may write
-/// (`(principal, coll)` = the path). Through a share always into the owner's trash bin.
-pub async fn delete_object(state: &AppState, user: &Principal, store: Store, principal: &str, coll: &str, object_id: &str) -> AppResult<()> {
+/// (`(principal, coll)` = the path). Through a share always into the owner's trash bin. `etag`: the version the
+/// deleting view showed; a stored object of another version is not deleted (409 `err-changed-event` / `-task` /
+/// `-contact`, it/api_events.rs `a_delete_checks_the_version`); None or "": deleted whatever its version.
+pub async fn delete_object(state: &AppState, user: &Principal, store: Store, principal: &str, coll: &str, object_id: &str, etag: Option<&str>) -> AppResult<()> {
+    let etag = etag.filter(|e| !e.is_empty());
     match store {
         Store::Cal => {
             let a = ensure_calendar(state, user, principal, coll, Need::Read).await?;
             ensure_writable(state, &a).await?;
-            state.collections().delete_object(&a, object_id, None).await?
+            if let Some(e) = etag {
+                let obj = state.collections().object(&a, object_id).await?;
+                if obj.get_etag() != e {
+                    return Err(AppError::conflict(if obj.get_object_type() == CalendarObjectType::Todo { "err-changed-task" } else { "err-changed-event" }));
+                }
+            }
+            state.collections().delete_object(&a, object_id, etag).await?
         }
         Store::Ab => {
             let a = ensure_addressbook(state, user, principal, coll, Need::Read).await?;
             ensure_ab_writable(&a)?;
+            if let Some(e) = etag
+                && crate::domain::contacts::stored_card(state, &a, object_id).await?.1 != e
+            {
+                return Err(AppError::conflict("err-changed-contact"));
+            }
             state.collections().delete_address_object(&a, object_id).await?
         }
     }

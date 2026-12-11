@@ -304,7 +304,7 @@
     return r;
   }
   form.addEventListener('submit', e => { e.preventDefault(); W.run(put); });
-  $('#ct-delete').onclick = async () => { if (W.busy || !await askDelete(T.del)) return; W.run(async () => { const r = await practical.req('/api/contacts/' + f.key.value, { method: 'DELETE' }); if (r.ok) { location.hash = ''; practical.leaving = true; location.reload(); } return r; }); };
+  $('#ct-delete').onclick = async () => { if (W.busy || !await askDelete(T.del)) return; W.run(async () => { const r = await practical.req('/api/contacts/' + f.key.value + (f.etag.value ? '?etag=' + encodeURIComponent(f.etag.value) : ''), { method: 'DELETE' }); if (r.ok) { location.hash = ''; practical.leaving = true; location.reload(); } return r.kind === 'conflict' ? { ...r, kind: 'invalid' } : r; }); }; // the version shown (a contact changed elsewhere since stays: 409, told, not asked as a save's conflict is)
   /* a typed date as the API's partial date: d.m.yyyy, d.m.yy, d.m. (year-less), yyyy-mm-dd; '' clears; null = unreadable.
      A two-digit year is the latest one not in the future (a birthday): 85 → 1985, 05 → 2005. */
   const typedDate = v => {

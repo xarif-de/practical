@@ -95,6 +95,60 @@ test('delete a task (asks first)', async ({ page }) => {
   expect((await page.request.get(`/api/tasks/${key}`)).status()).toBe(404);
 });
 
+test('delete names the version shown: a task changed elsewhere since stays', async ({ page }) => {
+  const key = await seedTask(page, 'F3 Weg veraltet');
+  await view(page, 'groups');
+  await item(page, key).click();
+  await page.click('#ed-lock');
+  const t = await get(page, key);
+  await api(page, 'PUT', `/api/tasks/${key}`, { ...t, summary: 'F3 Weg geändert' }); // another tab
+  const gone = waitFor(page, 'DELETE', /^\/api\/tasks\//);
+  await page.click('#ed-delete');
+  await yes(page);
+  const r = await gone;
+  expect([r.status(), new URL(r.url()).searchParams.get('etag')]).toEqual([409, t.etag]);
+  await expect(page.locator('#ed-error')).not.toBeEmpty();
+  expect((await get(page, key)).summary).toBe('F3 Weg geändert');
+  await api(page, 'DELETE', `/api/tasks/${key}`);
+});
+
+test('ticking the task open in the docked pane: the pane lets it go (no older version is held for a delete)', async ({ page }) => {
+  const key = await seedTask(page, 'F3 Angehakt im Bereich');
+  await view(page, 'groups');
+  await item(page, key).click();
+  await expect(page.locator('#ed.docked #edh')).toHaveValue('F3 Angehakt im Bereich');
+  const put = waitFor(page, 'PUT', /^\/api\/tasks\//);
+  await item(page, key).locator('.tcb').click();
+  await yes(page);
+  expect((await put).ok()).toBe(true);
+  await expect(page.locator('#ed.docked #edform')).toHaveClass(/\bnew\b/); // the new-task form, not the ticked task
+  await item(page, key).click(); // opened again: the version now
+  const del = waitFor(page, 'DELETE', /^\/api\/tasks\//);
+  await page.click('#ed-delete');
+  await yes(page);
+  expect((await del).status()).toBe(200);
+});
+
+test('a task in a category whose rule locks a repeat (with a date-time UNTIL) opens and saves', async ({ page }) => {
+  const errors = []; page.on('pageerror', e => errors.push(String(e)));
+  await view(page, 'groups');
+  await api(page, 'PUT', '/api/category-rules/F3-Takt?scope=task', { repeat: { mode: 'lock', rrule: 'FREQ=DAILY;UNTIL=20261231T080000Z' } });
+  try {
+    const key = await seedTask(page, 'F3 Im Takt', { categories: ['F3-Takt'] });
+    await view(page, 'groups');
+    await item(page, key).click();
+    await expect(page.locator('#ed.docked #edh')).toHaveValue('F3 Im Takt');
+    await page.click('#ed-lock');
+    await page.fill('#edh', 'F3 Im Takt neu');
+    const saved = waitFor(page, 'PUT', /^\/api\/tasks\//);
+    await page.click('#ed-save');
+    expect((await saved).ok()).toBe(true);
+    expect((await get(page, key)).summary).toBe('F3 Im Takt neu');
+    expect(errors).toEqual([]);
+    await api(page, 'DELETE', `/api/tasks/${key}`);
+  } finally { await api(page, 'DELETE', '/api/category-rules/F3-Takt?scope=task').catch(() => {}); }
+});
+
 test('tick: completing asks (no keeps it open), reopening does not ask', async ({ page }) => {
   const key = await seedTask(page, 'F3 Abhaken', { due: '2026-10-16' });
   await view(page, 'groups');

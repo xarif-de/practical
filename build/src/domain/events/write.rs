@@ -227,7 +227,7 @@ pub async fn delete_occurrence(state: &AppState, user: &Principal, p: &str, c: &
     let (_, rid) = occurrence_object(&existing, at, tz)?;
     let obj = CalendarObject::import(&exclude_ics(&existing.get_ics(), rid, tz)?, None)?;
     if no_occurrence_left(&obj) {
-        return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id).await; // its last date: the event goes
+        return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id, Some(&existing.get_etag())).await; // its last date: the event goes
     }
     state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
     Ok(())
@@ -364,11 +364,11 @@ pub async fn delete_following(state: &AppState, user: &Principal, p: &str, c: &s
     let split = split_point(&existing, at, tz)?;
     let first = detail_of(&existing, &cal, object_id, tz, false)?.start;
     if split <= first {
-        return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id).await;
+        return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id, Some(&existing.get_etag())).await;
     }
     let obj = CalendarObject::import(&truncate_ics(&existing.get_ics(), split, tz)?.0, None)?;
     if no_occurrence_left(&obj) {
-        return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id).await; // every earlier date excluded
+        return collections::delete_object(state, user, crate::domain::history_text::Store::Cal, p, c, object_id, Some(&existing.get_etag())).await; // every earlier date excluded
     }
     state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
     Ok(())

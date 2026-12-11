@@ -27,7 +27,7 @@
   const optText = (sel, v) => ([...sel.options].find(o => o.value === String(v)) || {}).textContent || String(v);
   const fxVal = (fld, v) => fld === 'all_day' ? esc(v ? CTT.tYes : CTT.tNo) : fld === 'calendar' ? esc(optText(f.calendar, v)) : fld === 'color' ? `<i class="ct-sw" style="background:${esc(v)}"></i>` : fld === 'rrule' ? esc(String(v).replace(/^FREQ=/, '').toLowerCase().slice(0, 20)) : STATUS_KEYS.includes(fld) ? esc(optText(f[fld], v)) : esc(String(v).slice(0, 24));
   const curVal = fld => fld === 'summary' ? f.summary.value.trim() : fld === 'all_day' ? !!(f.all_day && f.all_day.checked) : fld === 'calendar' ? f.calendar.value : fld === 'color' ? (colorOf() || '').toLowerCase() : fld === 'location' ? f.location.value.trim() : fld === 'rrule' ? (rrBuild() || '') : f[fld].value;
-  const sameVal = (fld, v) => fld === 'all_day' ? !!(f.all_day && f.all_day.checked) === !!v : fld === 'color' ? (colorOf() || '').toLowerCase() === String(v).toLowerCase() : String(curVal(fld)) === String(v);
+  const sameVal = (fld, v) => fld === 'all_day' ? !!(f.all_day && f.all_day.checked) === !!v : fld === 'color' ? (colorOf() || '').toLowerCase() === String(v).toLowerCase() : fld === 'rrule' ? rrSame(curVal(fld), v) : String(curVal(fld)) === String(v);
   // effective rules of the event's categories: per setting (scalars by field, reminders and links by key) a lock
   // beats a template, among equals the upper category wins; every loser is recorded as overridden by the winner
   function effective() { const fx = {}, over = {}, alarms = [], links = [], cand = {};
@@ -104,7 +104,7 @@
     alarms.forEach(e => { let a = ALARMS.find(x => alarmKey(x) === alarmKey(e.entry)); if (!a && (e.mode === 'lock' || prefill)) { const { mode, ...ra } = e.entry; a = newAlarm({ ...ra, attendees: [...(ra.attendees || [])] }); ALARMS.push(a); if (e.mode === 'lock' && reason === 'open') { adjusted = true; e.adjusted = true; } } if (a) { a._rule = e; a._locked = e.mode === 'lock'; } });
     LK.links.forEach(l => { delete l._rule; delete l._locked; delete l._mode; });
     links.forEach(e => { let l = LK.links.find(x => x.uri === e.entry.uri); if (!l && (e.mode === 'lock' || prefill)) { const { mode, ...rl } = e.entry; l = { ...rl, embedded: false, keep: false, features: rl.features || [], extra: rl.extra || [] }; LK.links.push(l); if (e.mode === 'lock' && reason === 'open') { adjusted = true; e.adjusted = true; } } if (l) { l._rule = e; l._locked = e.mode === 'lock'; } });
-    if (fx.rrule) { const e = fx.rrule; const cur = rrBuild() || ''; if (e.mode === 'lock' ? cur !== e.value : (prefill && !cur)) { rrInit(e.value, null, [], []); if (e.mode === 'lock' && reason === 'open') { adjusted = true; e.adjusted = true; } } }
+    if (fx.rrule) { const e = fx.rrule; const cur = rrBuild() || ''; if (e.mode === 'lock' ? !rrSame(cur, e.value) : (prefill && !cur)) { rrInit(e.value, null, rrDates('exdates'), rrDates('rdates')); /* the event's exceptions and extra dates stay */ if (e.mode === 'lock' && reason === 'open') { adjusted = true; e.adjusted = true; } } }
     STATUS_KEYS.filter(fld => f[fld]).forEach(fld => set(fld, () => fx[fld].mode === 'lock' ? f[fld].value !== String(fx[fld].value) : f[fld].value === '', v => { if (fld === 'priority') setSel(f.priority, v); else f[fld].value = String(v); }));
     applyLocks(); rulesMark(); stRender(); alRender(); lkRender(); cards(); /* cards that got rule entries must show */
     return adjusted;
