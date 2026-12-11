@@ -90,11 +90,13 @@
      the exception of a series kept in UTC or another zone still names its occurrence on a day of another UTC offset, and an
      extra date keeps its own time. A day clicked on the strip gets the form's start time (events/props.rs `snap_exdates`
      puts a struck one on its occurrence) */
-  let rrKept = { exdates: {}, rdates: {} }, rrFrom0 = '';
+  let rrKept = { exdates: {}, rdates: {} }, rrFrom0 = '', rrDate0 = '', rrAllDay0 = false;
   const rrByDay = l => (l || []).reduce((m, x) => { (m[x.slice(0, 10)] = m[x.slice(0, 10)] || []).push(x); return m; }, {});
   const rrMin = t => /^\d\d:\d\d/.test(t || '') ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : null;
   const rrShift = (v, min) => { if (!min) return v; const t = new Date(Date.UTC(+v.slice(0, 4), +v.slice(5, 7) - 1, +v.slice(8, 10), +v.slice(11, 13), +v.slice(14, 16), +v.slice(17, 19) || 0) + min * 6e4); return t.toISOString().slice(0, 19); }; // wall clock arithmetic
-  function rrInit(rule, untilLocal, exdates, rdates) { RR = rrParse(rule, untilLocal); RR.exdates = [...new Set((exdates || []).map(x => x.slice(0, 10)))]; RR.rdates = [...new Set((rdates || []).map(x => x.slice(0, 10)))]; rrKept = { exdates: rrByDay(exdates), rdates: rrByDay(rdates) }; rrFrom0 = f.from ? f.from.value : ''; rrMode = 'pattern'; rrPicking = false; rrFocus = null; rrClosePop(); RR.exdates.forEach(x => addDate('exdates', x)); RR.rdates.forEach(x => addDate('rdates', x)); rrRender(); }
+  function rrInit(rule, untilLocal, exdates, rdates) { RR = rrParse(rule, untilLocal); RR.exdates = [...new Set((exdates || []).map(x => x.slice(0, 10)))]; RR.rdates = [...new Set((rdates || []).map(x => x.slice(0, 10)))]; rrKept = { exdates: rrByDay(exdates), rdates: rrByDay(rdates) }; rrFrom0 = f.from ? f.from.value : ''; rrDate0 = f.date ? f.date.value : ''; rrAllDay0 = !!(f.all_day && f.all_day.checked); rrMode = 'pattern'; rrPicking = false; rrFocus = null; rrClosePop(); $$('[data-list=exdates] .row, [data-list=rdates] .row', form).forEach(x => x.remove()); /* a second call (a category rule's lock) lists them once */ RR.exdates.forEach(x => addDate('exdates', x)); RR.rdates.forEach(x => addDate('rdates', x)); rrRender(); }
+  // minutes the start time moved since rrInit (0: unknown); null once the start date or all-day changed (rrUntil)
+  const rrMove = () => { if (f.date.value !== rrDate0 || f.all_day.checked !== rrAllDay0) return null; const a = rrMin(f.from.value), b = rrMin(rrFrom0); return a != null && b != null ? a - b : 0; };
   const rrDates = list => { const a = rrMin(f.from.value), b = rrMin(rrFrom0), move = a != null && b != null ? a - b : 0;
     return RR[list].flatMap(d => { const kept = (rrKept[list][d] || []).filter(v => (v.length > 10) !== f.all_day.checked); return kept.length ? kept.map(v => f.all_day.checked ? v : rrShift(v, move)) : [f.all_day.checked ? d : `${d}T${f.from.value || '00:00'}:00`]; }); };
   addEventListener('keydown', e => { if (e.key === 'Escape' && rrPicking && !ed.hidden) { e.stopImmediatePropagation(); rrPicking = false; rrRender(); } }, true);

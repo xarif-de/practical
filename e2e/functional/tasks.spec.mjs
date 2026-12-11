@@ -112,6 +112,23 @@ test('delete names the version shown: a task changed elsewhere since stays', asy
   await api(page, 'DELETE', `/api/tasks/${key}`);
 });
 
+test('ticking the task open in the docked pane: the pane lets it go (no older version is held for a delete)', async ({ page }) => {
+  const key = await seedTask(page, 'F3 Angehakt im Bereich');
+  await view(page, 'groups');
+  await item(page, key).click();
+  await expect(page.locator('#ed.docked #edh')).toHaveValue('F3 Angehakt im Bereich');
+  const put = waitFor(page, 'PUT', /^\/api\/tasks\//);
+  await item(page, key).locator('.tcb').click();
+  await yes(page);
+  expect((await put).ok()).toBe(true);
+  await expect(page.locator('#ed.docked #edform')).toHaveClass(/\bnew\b/); // the new-task form, not the ticked task
+  await item(page, key).click(); // opened again: the version now
+  const del = waitFor(page, 'DELETE', /^\/api\/tasks\//);
+  await page.click('#ed-delete');
+  await yes(page);
+  expect((await del).status()).toBe(200);
+});
+
 test('tick: completing asks (no keeps it open), reopening does not ask', async ({ page }) => {
   const key = await seedTask(page, 'F3 Abhaken', { due: '2026-10-16' });
   await view(page, 'groups');

@@ -610,6 +610,7 @@ test('series round trip: WKST and a stored UNTIL stay, the strip paints WKST wee
   // WKST=SU, every other week, Tuesday and Sunday: 3, 15, 17, 29 November (with Monday weeks it were 3, 8, 17, 22)
   const wk = await make(page, { summary: 'F2 WKST', start: '2026-11-03T09:00:00', end: '2026-11-03T10:00:00', rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU;COUNT=4' });
   // UNTIL 06:00 UTC on the 12th: the 12th's 09:00 occurrence is not part of it
+  const keys = [];
   const un = await make(page, { summary: 'F2 UNTIL', start: '2026-11-09T09:00:00', end: '2026-11-09T09:30:00', rrule: 'FREQ=DAILY;UNTIL=20261112T060000Z' });
   try {
     const before = await starts(page, wk, '2026-11-01', '2026-12-31');
@@ -627,7 +628,15 @@ test('series round trip: WKST and a stored UNTIL stay, the strip paints WKST wee
     await save(page);
     expect((await detail(page, un)).rrule).toMatch(/UNTIL=20261112T060000Z/);
     expect(await starts(page, un, '2026-11-09', '2026-11-14')).toEqual(['2026-11-09T09:00:00', '2026-11-10T09:00:00', '2026-11-11T09:00:00']);
-  } finally { for (const k of [wk, un]) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
+    // UNTIL on the last occurrence (11th, 09:00 = 08:00Z): the start an hour later moves it along, the 11th stays
+    const last = await make(page, { summary: 'F2 UNTIL letzte', start: '2026-11-09T09:00:00', end: '2026-11-09T09:30:00', rrule: 'FREQ=DAILY;UNTIL=20261111T080000Z' });
+    keys.push(last);
+    await openEdit(page, last, '2026-11-09', { scope: 'all' });
+    await fillWhen(page, { from: '10:00', to: '10:30' });
+    await save(page);
+    expect(await starts(page, last, '2026-11-09', '2026-11-14')).toEqual(['2026-11-09T10:00:00', '2026-11-10T10:00:00', '2026-11-11T10:00:00']);
+    expect((await detail(page, last)).rrule).toMatch(/UNTIL=20261111T090000Z/);
+  } finally { for (const k of [wk, un, ...keys]) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
 });
 
 test('series: monthly made yearly stays in its month (day of month and nth weekday)', async ({ page }) => {
@@ -691,6 +700,12 @@ test('series in UTC / New York across DST: exceptions and extra dates keep their
     await fillWhen(page, { from: '10:30', to: '11:30' });
     await save(page);
     expect(await starts(page, utc, '2026-11-01', '2026-11-06')).toEqual(['2026-11-01T09:30:00', '2026-11-03T09:30:00', '2026-11-05T09:30:00']);
+    // the start moved to 26 October (CET) at the time it shows, 10:30: the series is at 09:30Z now, the exceptions follow
+    await openEdit(page, utc, '2026-10-19', { scope: 'all' });
+    await fillWhen(page, { date: '2026-10-26' });
+    await page.locator('#edform input[name="end_date"]').fill('2026-10-26');
+    await save(page);
+    expect(await starts(page, utc, '2026-11-01', '2026-11-06')).toEqual(['2026-11-01T10:30:00', '2026-11-03T10:30:00', '2026-11-05T10:30:00']);
   } finally { for (const k of [utc, ny, rd]) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
 });
 
@@ -711,4 +726,51 @@ test('delete names the version shown: a change made elsewhere since is not delet
     await expect(page.locator('.ask')).toHaveCount(0);
     expect((await detail(page, key)).summary).toBe('F2 Löschen neu');
   } finally { await api(page, 'DELETE', `/api/events/${key}`).catch(() => {}); }
+});
+
+test('series: a category rule locking the repeat keeps the exceptions; WKST alone is no difference', async ({ page }) => {
+  await page.goto('/calendar?view=day&date=2026-11-03');
+  await api(page, 'PUT', '/api/category-rules/F2-Takt?scope=event', { repeat: { mode: 'lock', rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU' } });
+  let key = null;
+  try {
+    key = await make(page, { summary: 'F2 Takt', start: '2026-11-03T09:00:00', end: '2026-11-03T10:00:00', rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;WKST=SU', exdates: ['2026-11-17T09:00:00'], categories: ['F2-Takt'] });
+    await page.reload();
+    await openEdit(page, key, '2026-11-03', { scope: 'all' });
+    await expect(page.locator('#ed-save')).toBeDisabled(); // the lock holds already: nothing adjusted
+    await fillWhen(page, { title: 'F2 Takt neu' });
+    await save(page);
+    const d = await detail(page, key);
+    expect([d.rrule.split(';').sort(), d.exdates]).toEqual([['BYDAY=TU', 'FREQ=WEEKLY', 'INTERVAL=2', 'WKST=SU'], ['2026-11-17T09:00:00']]);
+    // a lock that does differ: the rule is applied, the exceptions stay
+    await api(page, 'PUT', '/api/category-rules/F2-Takt?scope=event', { repeat: { mode: 'lock', rrule: 'FREQ=WEEKLY;BYDAY=TU' } });
+    await page.reload();
+    await openEdit(page, key, '2026-11-03', { scope: 'all' });
+    await save(page);
+    const d2 = await detail(page, key);
+    expect([d2.rrule, d2.exdates]).toEqual(['FREQ=WEEKLY;BYDAY=TU', ['2026-11-17T09:00:00']]);
+    await page.goto('/calendar?view=day&date=2026-11-03');
+    await page.locator(`article.lnk[data-key="${key}"] h3`).click();
+    await expect(page.locator('#ed-exdates .row')).toHaveCount(1);
+  } finally {
+    if (key) await api(page, 'DELETE', `/api/events/${key}`).catch(() => {});
+    await api(page, 'DELETE', '/api/category-rules/F2-Takt?scope=event').catch(() => {});
+  }
+});
+
+test('series: this and following opened on a moved occurrence moves the exceptions with the series time', async ({ page }) => {
+  await page.goto('/calendar?view=day&date=2026-11-02');
+  const key = await make(page, { summary: 'F2 Verschoben', start: '2026-11-02T09:00:00', end: '2026-11-02T10:00:00', rrule: 'FREQ=WEEKLY;COUNT=5', exdates: ['2026-11-23T09:00:00'] });
+  let rest = null;
+  try {
+    const o = await api(page, 'GET', `/api/events/${key}?at=2026-11-16T09:00:00`);
+    await api(page, 'PUT', `/api/events/${key}`, { ...o, start: '2026-11-16T11:00:00', end: '2026-11-16T12:00:00' }); // that one alone at 11:00
+    await openEdit(page, key, '2026-11-16', { scope: 'following' });
+    await expect(page.locator('#edform input[name="from"]')).toHaveValue('09:00'); // the series' time, not the moved one's
+    await fillWhen(page, { from: '12:00', to: '13:00' });
+    await save(page);
+    rest = (await api(page, 'GET', '/api/events?start=2026-11-16&end=2026-11-17')).find(e => e.summary === 'F2 Verschoben' && keyOf(e) !== key);
+    const d = await detail(page, keyOf(rest));
+    expect([d.start, d.exdates]).toEqual(['2026-11-16T12:00:00', ['2026-11-23T12:00:00']]);
+    expect(await starts(page, keyOf(rest), '2026-11-23', '2026-12-10')).toEqual(['2026-11-30T12:00:00']); // the 23rd stays excluded
+  } finally { for (const k of [key, rest && keyOf(rest)].filter(Boolean)) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
 });

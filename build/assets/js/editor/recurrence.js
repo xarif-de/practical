@@ -41,8 +41,18 @@
     if ((r.freq === 'MONTHLY' || r.freq === 'YEARLY') && r.mode === 'date' && r.bymonthday) p.push('BYMONTHDAY=' + r.bymonthday);
     if (r.freq === 'YEARLY' && r.bymonth) p.push('BYMONTH=' + r.bymonth);
     if (r.wkst) p.push('WKST=' + r.wkst);
-    if (r.end.kind === 'count') p.push('COUNT=' + r.end.count); if (r.end.kind === 'until' && r.end.until) p.push('UNTIL=' + (r.untilRaw && r.untilRaw[0] === r.end.until ? r.untilRaw[1] : r.end.until.replace(/-/g, ''))); // the server turns a bare date into the local end of day
+    if (r.end.kind === 'count') p.push('COUNT=' + r.end.count); if (r.end.kind === 'until' && r.end.until) p.push('UNTIL=' + rrUntil(r)); // the server turns a bare date into the local end of day
     return p.join(';'); };
+  /* UNTIL as saved: the stored value while its day stays the end — a date-time one moved by as much as the start time was
+     moved (strip.js `rrMove`; UNTIL is often the last occurrence's start: unmoved, that occurrence would fall out), the
+     end of the shown day once the start date or all-day changed (rrMove null) — else the day picked */
+  function rrUntil(r) { const u = r.untilRaw, day = r.end.until.replace(/-/g, ''); if (!u || u[0] !== r.end.until) return day; if (u[1].length <= 8) return u[1]; const mv = rrMove(); if (mv == null) return day; if (!mv) return u[1];
+    const v = u[1], t = new Date(Date.UTC(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8), +v.slice(9, 11), +v.slice(11, 13), +v.slice(13, 15)) + mv * 6e4);
+    return t.toISOString().slice(0, 19).replace(/[-:]/g, '') + (v.endsWith('Z') ? 'Z' : ''); }
+  // two rules alike for a category rule: parts in any order and case, WKST aside (the strip keeps a stored one; a rule set
+  // in the rule editor names none)
+  const rrCanon = r => String(r || '').toUpperCase().replace(/^RRULE:/, '').split(';').filter(p => p && !p.startsWith('WKST=')).sort().join(';');
+  const rrSame = (a, b) => rrCanon(a) === rrCanon(b);
   const rrUnit = () => RT.tUnits.split('|')[RR_FREQS.indexOf(RR.freq)] || '';
   const rrOrdTxt = () => RT.tOrd.split('|')[RR.ordinal === -1 ? 4 : RR.ordinal - 1];
   // the sentence of the view mode: "Wöchentlich am Dienstag, 6-mal"

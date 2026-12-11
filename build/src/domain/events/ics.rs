@@ -223,7 +223,7 @@ pub(super) fn build_vevent(uid: &str, sequence: i64, input: &EventInput, tz: chr
     }
     let rdates = date_lines("RDATE", &input.rdates, input.all_day, tz, form);
     if rrule.is_some() || !rdates.is_empty() {
-        l.extend(date_lines("EXDATE", &snap_exdates(&input.exdates, input.start, input.all_day, tz, form), input.all_day, tz, form));
+        l.extend(date_lines("EXDATE", &snap_exdates(&input.exdates, input.start, rrule, &input.rdates, input.all_day, tz, form), input.all_day, tz, form));
     }
     l.extend(rdates);
     if let Some(o) = &input.organizer

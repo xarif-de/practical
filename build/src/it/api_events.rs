@@ -750,6 +750,23 @@ async fn exceptions_keep_naming_their_occurrences_across_zones() {
     assert!(ics.contains("EXDATE;TZID=America/New_York:20261019T200000") && ics.contains("EXDATE;TZID=America/New_York:20261026T200000"), "{ics}");
 }
 
+/// A UTC series' start moved to a day of another Berlin offset at the time it shows (09:00 CET → 09:00 CEST: 08:00Z →
+/// 07:00Z): an exception sent back as read (10:00 CEST = the old 08:00Z) names the new occurrence of its day.
+#[tokio::test]
+async fn a_kept_exception_follows_a_start_moved_across_dst() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "utc", &crate::testkit::vevent("utc", "UTC-Serie", "DTSTART:20260302T080000Z\nDTEND:20260302T090000Z\nRRULE:FREQ=DAILY;COUNT=60\nEXDATE:20260415T080000Z")).await;
+    let path = format!("/api/events/alice/{}/utc", s.privat);
+    let mut d = c.get_json(&path).await.ok().json();
+    assert_eq!(d["exdates"], json!(["2026-04-15T10:00:00"]));
+    (d["start"], d["end"]) = (json!("2026-03-30T09:00:00"), json!("2026-03-30T10:00:00"));
+    c.json(Method::PUT, &path, d).await.ok();
+    assert_eq!(day(&mut c, "utc", "2026-04-14").await, ["2026-04-14T09:00:00"]);
+    assert_eq!(day(&mut c, "utc", "2026-04-15").await, Vec::<String>::new());
+    assert!(stored(&s.app, "alice", &s.privat, "utc").await.contains("EXDATE:20260415T070000Z"));
+}
+
 /// Local starts (Europe/Berlin) of `id`'s occurrences on the day `d`.
 async fn day(c: &mut crate::testkit::Client, id: &str, d: &str) -> Vec<String> {
     let next = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap().succ_opt().unwrap();
