@@ -705,7 +705,7 @@ impl Collections<'_> {
     /// keeps a UID once per calendar, trash included (UNIQUE (principal, cal_id, uid), migration
     /// 20251101181540_add_calendar_uid), and its overwrite replaces only the row of the id given (calendar_store
     /// `put_object_impl`: `ON CONFLICT (principal, cal_id, id)`, which also clears `deleted_at`): a write of a held UID
-    /// under another id answers AlreadyExists, under this one it overwrites — a trashed object comes back
+    /// under another id answers AlreadyExists (UidConflict from v0.20.1-xarif.3 on, which purges a trashed holder instead), under this one it overwrites — a trashed object comes back
     /// (it::sync_uid). The store reads a trashed object only by its id (`get_object` show_deleted), so this reads its
     /// table, as `history::ingest` does. Through a share always None: a sharee never writes the owner's trash
     /// (share_store `put_copy_object`: `CopyRule::TrashHref`) and a hidden object's UID is the store's to refuse.

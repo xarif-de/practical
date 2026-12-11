@@ -104,7 +104,7 @@ impl AppError {
             Self::ConfirmVisibility(_) | Self::ConfirmAlarms | Self::ConfirmSeries(_) => return None,
             Self::NotFound | Self::Store(rustical_store::Error::NotFound) => "flash-not-found",
             Self::Forbidden | Self::Store(rustical_store::Error::ReadOnly) => "flash-forbidden",
-            Self::Store(rustical_store::Error::AlreadyExists) => "flash-exists",
+            Self::Store(rustical_store::Error::AlreadyExists | rustical_store::Error::UidConflict(_)) => "flash-exists",
             Self::Ical(e) => return Some(Msg { key: "flash-bad-data", args: vec![("detail", e.to_string())] }),
             _ if self.is_busy() => "flash-busy",
             Self::Store(_) | Self::Db(_) | Self::Session(_) | Self::Internal(_) => "flash-failed",
@@ -156,7 +156,7 @@ impl IntoResponse for AppError {
             Self::Rejected(s, _) if *s == StatusCode::UNAUTHORIZED => StatusCode::BAD_REQUEST,
             Self::Rejected(s, _) => *s,
             Self::BadRequest(_) | Self::Ical(_) => StatusCode::BAD_REQUEST,
-            Self::Conflict(_) | Self::Store(rustical_store::Error::AlreadyExists) => StatusCode::CONFLICT,
+            Self::Conflict(_) | Self::Store(rustical_store::Error::AlreadyExists | rustical_store::Error::UidConflict(_)) => StatusCode::CONFLICT,
             _ if self.is_busy() => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };

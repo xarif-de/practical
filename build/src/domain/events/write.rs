@@ -181,7 +181,7 @@ pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_
     // a trashed one holds the UID too (`Collections::id_of_uid`): overwritten under its id, so it comes back as this event
     let id = state.collections().id_of_uid(&target, &uid).await?.map_or_else(|| uid.clone(), |(id, _)| id);
     match state.collections().put_object(&target, &id, obj, true, None).await {
-        Err(AppError::Store(rustical_store::Error::AlreadyExists)) => return Err(AppError::conflict("err-move-uid")),
+        Err(AppError::Store(rustical_store::Error::AlreadyExists | rustical_store::Error::UidConflict(_))) => return Err(AppError::conflict("err-move-uid")),
         r => r?,
     };
     // through a share the moved event keeps none of the owner's reminders (`carry_owner_alarms`); the copy is stored,

@@ -310,7 +310,7 @@ async fn an_import_through_a_share_never_revives_the_owners_trash() {
     let mut erin = app.login("erin").await;
     let r = erin.post_raw(&format!("/settings/import/calendars/group.team/{}", w.team_copy), &ev("u-sh", "Neu")).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    // the store decides what becomes of the UID (xarif.2: refused, counted); the owner's trashed object stays trashed
+    // the store decides what becomes of the UID (a share write onto a trashed UID is refused and counted); the owner's trashed object stays trashed
     assert!(stored(app, "bob", &w.team, "client-y").await.is_none(), "{:?}", rows(app, "bob", &w.team, &["u-sh"]).await);
 }
 

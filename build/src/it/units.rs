@@ -72,6 +72,10 @@ async fn error_statuses_and_texts() {
         let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
         assert_eq!(String::from_utf8_lossy(&b), body);
     }
+    // a live object holding the UID under another id (RustiCal v0.20.1-xarif.3 on) is a conflict as AlreadyExists, not a 500
+    let e = AppError::Store(rustical_store::Error::UidConflict("x".into()));
+    assert_eq!(e.user_text().map(|m| m.key), Some("flash-exists"));
+    assert_eq!(e.into_response().status(), StatusCode::CONFLICT);
 }
 
 #[test]
