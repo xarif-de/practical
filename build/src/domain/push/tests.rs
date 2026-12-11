@@ -188,22 +188,58 @@ async fn the_rounds_time_is_stored_every_five_minutes_not_every_round() {
     // 11 rounds a minute apart (each reads its stamp first, as the loop does): stored at 07:00, 07:05, 07:10
     for m in 0..=10 {
         own.stamp().await;
-        store_round(&mut own, &mut stored, at(&format!("2026-10-14T07:{m:02}:17Z"))).await;
+        store_round(&app.state, &mut own, &mut stored, at(&format!("2026-10-14T07:{m:02}:17Z"))).await;
         let s = poller.stamp().await;
         wakes += usize::from(s != last);
         last = s;
     }
     assert_eq!(wakes, 3);
     assert_eq!(stored, Some(at("2026-10-14T07:10:17Z")));
+    assert_eq!(*app.state.push_round.lock().unwrap(), Some(at("2026-10-14T07:10:17Z")), "every round in memory");
+    *app.state.push_round.lock().unwrap() = None; // a new process: the stored time
     assert_eq!(catch_up_from(&app.state, at("2026-10-14T07:20:00Z")).await, Some(at("2026-10-14T07:10:17Z")));
     // the clock went back: stored at once
     own.stamp().await;
-    store_round(&mut own, &mut stored, at("2026-10-14T07:08:17Z")).await;
+    store_round(&app.state, &mut own, &mut stored, at("2026-10-14T07:08:17Z")).await;
     assert_eq!(stored, Some(at("2026-10-14T07:08:17Z")));
 }
 
-/// A stored time up to `TICK_EVERY` older than the last round before a downtime: the catch-up reads back to it, and
-/// the sent-log keeps what that round sent from going out again; what fell due in the downtime still fires.
+/// A reminder at 07:38Z that never went out while the server ran (its event saved after the trigger passed: no round
+/// had it in its window), and one at 08:00Z.
+async fn late_app() -> TestApp {
+    app_with(&[
+        ("late", vevent("late", "Spät", &format!("DTSTART:20261014T074800Z\nDTEND:20261014T090000Z\n{}", alarm(":-PT10M")))),
+        ("a", vevent("a", "A", &format!("DTSTART:20261014T081000Z\nDTEND:20261014T090000Z\n{}", alarm(":-PT10M")))),
+    ])
+    .await
+}
+
+/// A round that panicked starts the plan over: its catch-up reads back to the last round this process ran, not to
+/// the older stored time, so a reminder no round sent while running stays unsent (as when every round was stored).
+#[tokio::test]
+async fn a_plan_started_over_catches_up_from_the_last_round_run_not_the_stored_one() {
+    let app = late_app().await;
+    sqlx::query(TICK_SQL).bind("2026-10-14T07:36:17+00:00").execute(&app.state.db).await.unwrap();
+    // the round at 07:40:17 completed (store_round: not due for storing, kept in memory); the next one panicked
+    *app.state.push_round.lock().unwrap() = Some(at("2026-10-14T07:40:17Z"));
+    assert_eq!(round(&app, &mut Plan::default(), "2026-10-14T07:42:17Z").await, Vec::<String>::new());
+}
+
+/// The shutdown stores the last round: the next start catches up from exactly there, so a reminder no round sent
+/// while running stays unsent, and what fell due in the downtime fires.
+#[tokio::test]
+async fn the_shutdown_stores_the_last_round_for_the_next_starts_catch_up() {
+    let app = late_app().await;
+    sqlx::query(TICK_SQL).bind("2026-10-14T07:36:17+00:00").execute(&app.state.db).await.unwrap();
+    *app.state.push_round.lock().unwrap() = Some(at("2026-10-14T07:40:17Z"));
+    store_last_round(&app.state).await;
+    *app.state.push_round.lock().unwrap() = None; // the next process
+    assert_eq!(round(&app, &mut Plan::default(), "2026-10-14T08:05:17Z").await, ["a"]);
+}
+
+/// A process killed between two stores (no shutdown): the stored time is up to `TICK_EVERY` older than its last round.
+/// The catch-up reads back to it, the sent-log keeps what that round sent from going out again, and what fell due in
+/// the downtime still fires.
 #[tokio::test]
 async fn a_tick_stored_minutes_before_the_last_round_repeats_and_misses_nothing() {
     let app = gap_app().await;

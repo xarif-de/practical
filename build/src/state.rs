@@ -66,6 +66,9 @@ pub struct AppState {
     pub history: crate::domain::history::Hist,
     pub vapid: Option<VapidKeypair>,
     pub started_at: chrono::DateTime<chrono::Utc>,
+    /// the push reminder loop's last completed round in this process (`domain::push::store_round`): the catch-up after
+    /// a panic reads it, the shutdown stores it
+    pub push_round: std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>>,
     /// the HTTP layer's process-wide state (shutdown signal, write locks, login throttle)
     pub guards: Guards,
     // which own calendars are shared, and the calendar's levels: display hints only ([`Collections::share_hint`])
@@ -192,6 +195,7 @@ impl AppState {
             history: Default::default(),
             vapid: p.vapid,
             started_at: p.started_at,
+            push_round: Default::default(),
             guards: Default::default(),
             share_hints: Default::default(),
             db: p.db,

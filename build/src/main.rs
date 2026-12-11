@@ -441,6 +441,8 @@ async fn serve() -> Result<(), String> {
             Ok(())
         }
     };
+    // the reminder loop's last round, for the next start's catch-up (`domain::push::store_last_round`)
+    domain::push::store_last_round(&state).await;
     // the last WAL frames into the database file; every write was committed before (sessions too)
     state.db.close().await;
     info!("stopped");
