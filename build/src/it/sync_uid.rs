@@ -223,6 +223,49 @@ async fn the_uploader_matches_by_uid_in_a_group_calendar() {
     uploader_matches_by_uid("team").await;
 }
 
+/// A new UID whose plain id a client's object of ANOTHER UID holds: the new one gets a free id. Overwriting that id
+/// lost the client's event (and, when its UID was not sent, trashed the fresh write in the same upload); two UIDs
+/// mapped onto one id kept only the last.
+#[tokio::test]
+async fn the_uploader_never_writes_two_uids_under_one_id() {
+    let app = TestApp::with(|c| c.uploader = true).await;
+    app.user("alice", "Alice").await;
+    let mut c = app.login("alice").await;
+    let token = device(&mut c, "alice").await;
+    let j = upload(&app, &token, vec![up_ev("keep@x", "K")]).await.ok().json();
+    let k = j["calendars"][0]["calendar"].as_str().unwrap().to_string();
+    // the device sends UID "abc", a client holds id "abc" with UID v@x, which the device does not send
+    app.put_ics("alice", &k, "abc", &vevent("v@x", "Client", "DTSTART:20261021T090000Z
+DTEND:20261021T100000Z")).await;
+    let j = upload(&app, &token, vec![up_ev("keep@x", "K"), up_ev("abc", "Gerät")]).await.ok().json();
+    assert_eq!(counts(&j), [1, 0, 1, 1], "{j}");
+    let r = rows(&app, "alice", &k, &["abc", "v@x"]).await;
+    assert!(r.contains(&row("abc", "v@x", true)), "the client's object goes, as its UID is not sent: {r:?}");
+    let new: Vec<_> = r.iter().filter(|x| x.1 == "abc").collect();
+    assert!(new.len() == 1 && new[0].0 != "abc" && !new[0].2, "the device's event lives under a free id: {r:?}");
+    assert!(stored(&app, "alice", &k, &new[0].0).await.unwrap().contains("SUMMARY:Gerät"));
+}
+
+/// The same with both UIDs sent: each keeps its own object.
+#[tokio::test]
+async fn the_uploader_keeps_two_uids_apart_when_both_are_sent() {
+    let app = TestApp::with(|c| c.uploader = true).await;
+    app.user("alice", "Alice").await;
+    let mut c = app.login("alice").await;
+    let token2 = device(&mut c, "alice").await;
+    let j = upload(&app, &token2, vec![up_ev("keep@x", "K")]).await.ok().json();
+    let k2 = j["calendars"][0]["calendar"].as_str().unwrap().to_string();
+    app.put_ics("alice", &k2, "abc", &vevent("v@x", "Client", "DTSTART:20261021T090000Z\nDTEND:20261021T100000Z")).await;
+    let j = upload(&app, &token2, vec![up_ev("keep@x", "K"), up_ev("v@x", "V Gerät"), up_ev("abc", "ABC Gerät")]).await.ok().json();
+    assert_eq!(counts(&j), [1, 1, 1, 0], "{j}");
+    let r = rows(&app, "alice", &k2, &["abc", "v@x"]).await;
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert!(r.iter().all(|x| !x.2), "{r:?}");
+    assert!(stored(&app, "alice", &k2, "abc").await.unwrap().contains("SUMMARY:V Gerät"));
+    let other = &r.iter().find(|x| x.1 == "abc").unwrap().0;
+    assert!(stored(&app, "alice", &k2, other).await.unwrap().contains("SUMMARY:ABC Gerät"));
+}
+
 // ---------- .ics import ----------
 
 #[tokio::test]

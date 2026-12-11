@@ -326,12 +326,21 @@ pub async fn authenticate(state: &AppState, user: &str, token: &str) -> AppResul
 /// always lands on one object).
 pub fn object_id(uid: &str) -> String {
     let plain = !uid.is_empty() && uid.len() <= 200 && uid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@')) && !uid.starts_with('.');
-    if plain {
-        uid.to_string()
-    } else {
-        use sha2::Digest;
-        format!("u-{}", sha2::Sha256::digest(uid.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>())
-    }
+    if plain { uid.to_string() } else { digest_id(uid) }
+}
+
+/// The digest form of [`object_id`], also the fallback when the plain form is taken by an object of another UID.
+fn digest_id(uid: &str) -> String {
+    use sha2::Digest;
+    format!("u-{}", sha2::Sha256::digest(uid.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// A free id for a new object of `uid`: [`object_id`], else its digest form, else that with a counter. `taken`: every id
+/// the calendar holds (live or trashed) or this upload already writes — an id of another UID's object would overwrite
+/// it, and two puts of one id keep only the last (it::sync_uid::the_uploader_never_writes_two_uids_under_one_id).
+fn free_id(uid: &str, taken: &HashSet<String>) -> String {
+    let (plain, digest) = (object_id(uid), digest_id(uid));
+    [plain, digest.clone()].into_iter().chain((2..).map(|n| format!("{digest}-{n}"))).find(|id| !taken.contains(id)).unwrap_or(digest)
 }
 
 /// Checks one event of a snapshot: a parseable VCALENDAR whose one UID is `uid`, an event.
@@ -564,9 +573,10 @@ async fn apply(state: &AppState, owner: &str, cal: &str, window: &Window, want: 
        one comes back under its id. */
     let have: HashMap<String, (String, CalendarObject)> = state.collections().objects(&a).await?.into_iter().map(|(id, o)| (o.get_uid().to_string(), (id, o))).collect();
     let trashed = state.collections().trashed_ids_by_uid(&a).await?;
+    let mut taken: HashSet<String> = have.values().map(|(id, _)| id.clone()).chain(trashed.values().cloned()).collect();
     let mut n = Counts::default();
     let mut puts = vec![];
-    for (id, obj) in want.iter() {
+    for obj in want.values() {
         match have.get(obj.get_uid()) {
             Some((_, old)) if old.get_ics() == obj.get_ics() => n.unchanged += 1,
             Some((held, _)) => {
@@ -575,12 +585,16 @@ async fn apply(state: &AppState, owner: &str, cal: &str, window: &Window, want: 
             }
             None => {
                 n.created += 1;
-                puts.push((trashed.get(obj.get_uid()).unwrap_or(id).clone(), obj.clone()));
+                let id = trashed.get(obj.get_uid()).cloned().unwrap_or_else(|| free_id(obj.get_uid(), &taken));
+                taken.insert(id.clone());
+                puts.push((id, obj.clone()));
             }
         }
     }
     let uids: HashSet<&str> = want.values().map(CalendarObject::get_uid).collect();
-    let gone: Vec<&String> = have.iter().filter(|(uid, (_, o))| !uids.contains(uid.as_str()) && !before(o, window.start)).map(|(_, (id, _))| id).collect();
+    // never one this upload writes (`free_id` keeps them apart; this keeps a slip from trashing a fresh write)
+    let written: HashSet<&str> = puts.iter().map(|(id, _)| id.as_str()).collect();
+    let gone: Vec<&String> = have.iter().filter(|(uid, (id, o))| !uids.contains(uid.as_str()) && !written.contains(id.as_str()) && !before(o, window.start)).map(|(_, (id, _))| id).collect();
     for (id, _) in &puts {
         g.object(Store::Cal, owner, cal, id);
     }
