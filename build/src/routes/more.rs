@@ -222,16 +222,29 @@ async fn year_instances(state: &SharedState, cals: &[CalInfo], (start, end): (Na
 /// `view`: which of the five views it is for — each reads only its own parts (the others stay empty)
 pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, year: i32, cals: &[CalInfo], vc: &ViewCtx, view: &str) -> AppResult<YearData> {
     let (Some(start), Some(end)) = (NaiveDate::from_ymd_opt(year, 1, 1).filter(|d| crate::domain::ical::year_ok(*d)), NaiveDate::from_ymd_opt(year + 1, 1, 1)) else { return Err(crate::error::AppError::bad("err-date-range")) };
-    let instances = year_instances(state, cals, (start, end), year, vc.tz).await?;
+    let mut instances = year_instances(state, cals, (start, end), year, vc.tz).await?;
     let p = &vc.prefs;
     let (public_regions, school_regions) = (p.regions(false), p.regions(true));
-    let public = if p.holidays_enabled { holidays::for_regions(state, "public", &public_regions, year, &ctx.lang).await? } else { vec![] };
+    let mut public = if p.holidays_enabled { holidays::for_regions(state, "public", &public_regions, year, &ctx.lang).await? } else { vec![] };
     let school = if p.school_holidays_enabled { holidays::for_regions(state, "school", &school_regions, year, &ctx.lang).await? } else { vec![] };
     // the own region's days off count whether or not the filter shows public holidays (a display switch only)
-    let own = match p.own_region() {
+    let mut own = match p.own_region() {
         Some(r) => holidays::days_off(state, &r, year, &ctx.lang).await?,
         None => vec![],
     };
+    // the free weekends' year ends on a weekend that reaches into the next one: Sat 31 Dec is followed by Sun 1 Jan (its
+    // entries count) and a Friday or Monday holiday next to the first or last weekend may lie in the year before or after
+    if view == "weekends" {
+        let around = [year - 1, year + 1].into_iter().filter(|y| NaiveDate::from_ymd_opt(*y, 1, 1).is_some_and(crate::domain::ical::year_ok));
+        if let Some(r) = p.own_region() {
+            for y in around {
+                own.extend(holidays::days_off(state, &r, y, &ctx.lang).await?);
+            }
+        }
+        if end.pred_opt().is_some_and(|d| d.weekday() == Weekday::Sat) && crate::domain::ical::year_ok(end) {
+            instances.extend(events::instances(state, cals, end, end + Duration::days(1), vc.tz).await?);
+        }
+    }
     // the view configurations, only for the view that shows them: the planner's marks, the vacation planner's own and
     // shared vacations, the countdown's events; rules over all calendars the user has (`cals` may be the filter's subset)
     let (planner, vac, cd) = (view == "planner", view == "vacation", view == "countdown");
@@ -275,6 +288,10 @@ pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, yea
                 _ => vec![],
             };
             let horizon = vc.today + Duration::days(365);
+            // the wall's public holidays reach as far: next year's too (in December the only ones ahead)
+            if p.holidays_enabled && NaiveDate::from_ymd_opt(year + 1, 1, 1).is_some_and(crate::domain::ical::year_ok) {
+                public.extend(holidays::for_regions(state, "public", &public_regions, year + 1, &ctx.lang).await?);
+            }
             countdown = instances.iter().chain(&ahead).filter(|i| i.start_date() <= horizon).filter_map(|i| rules.iter().find(|a| a.matches(i, &keys)).map(|a| (i.clone(), a.icon.clone().unwrap_or_else(|| views::COUNTDOWN_ICON.into())))).collect();
         }
     }
@@ -557,12 +574,18 @@ pub fn countdown(y: &YearData, l: &L) -> String {
             }
         }
     }
-    for h in &y.public {
-        if h.start >= y.today {
-            items.push(Item { date: h.start, label: h.label(), icon: "party".into(), over: false, bday: false });
-        }
+    // the public holidays of today's year and the next (`year_data`), up to a year ahead as the events
+    let horizon = y.today + Duration::days(365);
+    let ny = NaiveDate::from_ymd_opt(y.today.year() + 1, 1, 1).unwrap();
+    let mut ny_tile = false;
+    for h in y.public.iter().filter(|h| h.start >= y.today && h.start <= horizon) {
+        ny_tile |= h.start == ny;
+        items.push(Item { date: h.start, label: h.label(), icon: "party".into(), over: false, bday: false });
     }
-    items.push(Item { date: NaiveDate::from_ymd_opt(y.today.year() + 1, 1, 1).unwrap(), label: l.t("v-new-year").into(), icon: "party".into(), over: false, bday: false });
+    // the new year, unless a holiday tile stands on its day already (Neujahr)
+    if !ny_tile {
+        items.push(Item { date: ny, label: l.t("v-new-year").into(), icon: "party".into(), over: false, bday: false });
+    }
     items.sort_by_key(|i| i.date);
     let tile = |i: &Item| {
         if i.over {
@@ -595,7 +618,12 @@ pub fn numbers(y: &YearData, l: &L) -> String {
             continue;
         }
         percal.entry(i.cal_name.clone()).or_insert((0, i.color.clone())).0 += 1;
-        *per_week.entry(i.start.date().iso_week().week()).or_default() += 1;
+        // the weeks of the year's own ISO year: 1-3 Jan may lie in the last week of the one before, 29-31 Dec in week 1
+        // of the next (ISO 8601), which are other weeks than this year's 52/53 and 1
+        let w = i.start.date().iso_week();
+        if w.year() == y.year {
+            *per_week.entry(w.week()).or_default() += 1;
+        }
         if !i.all_day && i.start.time() >= chrono::NaiveTime::from_hms_opt(18, 0, 0).unwrap() {
             evenings.insert(i.start.date());
         }
@@ -632,7 +660,9 @@ pub fn numbers(y: &YearData, l: &L) -> String {
 }
 
 pub async fn render(state: &SharedState, user: &Principal, ctx: &PageCtx, view: &str, date: NaiveDate, cals: &[CalInfo], vc: &ViewCtx) -> AppResult<(String, String)> {
-    let y = year_data(state, user, ctx, date.year(), cals, vc, view).await?;
+    // the countdown counts from today, whichever date is picked: today's year and the next (`year_data`)
+    let year = if view == "countdown" { vc.today.year() } else { date.year() };
+    let y = year_data(state, user, ctx, year, cals, vc, view).await?;
     let l = &vc.l;
     let (label, _) = crate::routes::calendar::view_label(view, l);
     let body = match view {
