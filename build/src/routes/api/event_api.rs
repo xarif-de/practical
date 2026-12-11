@@ -156,15 +156,17 @@ pub(super) async fn move_event(State(state): State<SharedState>, user: Principal
 }
 
 /// `?at=`: only that occurrence of the series goes (`events::delete_occurrence`, with `etag` the version the editor showed),
-/// with `&following=true` it and every later one (`events::delete_following`); without it the whole event.
-pub(super) async fn delete_event(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, Path((p, c, id)): Path<(String, String, String)>, Query(q): Query<AtQ>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
-    let Some(at) = q.at else { return delete_object(&state, &user, Store::Cal, &p, &c, id).await };
+/// with `&following=true` it and every later one (`events::delete_following`); without it the whole event. `etag` (or
+/// If-Match) in each case: the version the editor showed; another one stored → 409 (`version`).
+pub(super) async fn delete_event(State(state): State<SharedState>, user: Principal, PageView(_, vc): PageView, headers: HeaderMap, Path((p, c, id)): Path<(String, String, String)>, Query(q): Query<AtQ>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
+    let etag = version(q.etag.as_deref(), &headers);
+    let Some(at) = q.at else { return delete_object(&state, &user, Store::Cal, &p, &c, id, etag.as_deref()).await };
     let mut g = history::begin(&state, Actor::ui(&user)).await;
     g.object(Store::Cal, &p, &c, &id);
     if q.following {
-        events::delete_following(&state, &user, &p, &c, &id, at, q.etag.as_deref(), vc.tz).await?;
+        events::delete_following(&state, &user, &p, &c, &id, at, etag.as_deref(), vc.tz).await?;
     } else {
-        events::delete_occurrence(&state, &user, &p, &c, &id, at, q.etag.as_deref(), vc.tz).await?;
+        events::delete_occurrence(&state, &user, &p, &c, &id, at, etag.as_deref(), vc.tz).await?;
     }
     g.commit().await;
     Ok(Json(Created { id }))

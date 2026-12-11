@@ -41,7 +41,7 @@ pub(super) async fn update_contact(State(state): State<SharedState>, user: Princ
         // the card goes along whole: photo and every line the form does not model (`create_contact_from`)
         let new_id = contacts::create_contact_from(&state, &user, u.input, Some(&uid), Some(&old)).await?;
         g.object(Store::Ab, &tp, &ta, &new_id);
-        crate::domain::collections::delete_object(&state, &user, Store::Ab, &p, &a, &id).await?;
+        crate::domain::collections::delete_object(&state, &user, Store::Ab, &p, &a, &id, Some(&etag)).await?;
         g.commit().await;
         return Ok(Json(Created { id: new_id }));
     }
@@ -50,6 +50,7 @@ pub(super) async fn update_contact(State(state): State<SharedState>, user: Princ
     Ok(Json(Created { id }))
 }
 
-pub(super) async fn delete_contact(State(state): State<SharedState>, user: Principal, Path((p, a, id)): Path<(String, String, String)>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
-    delete_object(&state, &user, Store::Ab, &p, &a, id).await
+/// `?etag=` (or If-Match): the version the editor showed; another one stored → 409 (`version`).
+pub(super) async fn delete_contact(State(state): State<SharedState>, user: Principal, headers: HeaderMap, Path((p, a, id)): Path<(String, String, String)>, Query(q): Query<VersionQ>, _: csrf::TokenOrBasic) -> AppResult<Json<Created>> {
+    delete_object(&state, &user, Store::Ab, &p, &a, id, version(q.etag.as_deref(), &headers).as_deref()).await
 }

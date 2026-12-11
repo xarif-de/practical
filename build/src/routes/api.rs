@@ -93,6 +93,19 @@ fn precondition(body: Option<&str>, headers: &HeaderMap) -> AppResult<String> {
         .ok_or_else(|| AppError::Rejected(axum::http::StatusCode::PRECONDITION_REQUIRED, crate::error::Msg { key: "err-etag-required", args: vec![] }))
 }
 
+/// The version a DELETE is based on: `?etag=` (the editors send the one they read), else `If-Match` (not `*`). Unlike a
+/// write's [`precondition`] it may be absent: the delete then takes whatever version is stored (scripts, the seed).
+fn version(query: Option<&str>, headers: &HeaderMap) -> Option<String> {
+    precondition(query, headers).ok()
+}
+
+/// `?etag=` of a DELETE ([`version`]).
+#[derive(Deserialize)]
+struct VersionQ {
+    #[serde(default)]
+    etag: Option<String>,
+}
+
 /// POST of one event, task or contact: one change in the history. The history guard is taken before
 /// `create` runs (a future does nothing before it is awaited), so the write is attributed to the user.
 async fn create_object(state: &SharedState, user: &Principal, store: Store, p: &str, c: &str, create: impl Future<Output = AppResult<String>>) -> AppResult<Json<Created>> {
@@ -103,11 +116,11 @@ async fn create_object(state: &SharedState, user: &Principal, store: Store, p: &
     Ok(Json(Created { id }))
 }
 
-/// DELETE of one event, task or contact: one change in the history.
-async fn delete_object(state: &SharedState, user: &Principal, store: Store, p: &str, c: &str, id: String) -> AppResult<Json<Created>> {
+/// DELETE of one event, task or contact: one change in the history. `etag`: the version the view showed (`version`).
+async fn delete_object(state: &SharedState, user: &Principal, store: Store, p: &str, c: &str, id: String, etag: Option<&str>) -> AppResult<Json<Created>> {
     let mut g = history::begin(state, Actor::ui(user)).await;
     g.object(store, p, c, &id);
-    crate::domain::collections::delete_object(state, user, store, p, c, &id).await?;
+    crate::domain::collections::delete_object(state, user, store, p, c, &id, etag).await?;
     g.commit().await;
     Ok(Json(Created { id }))
 }

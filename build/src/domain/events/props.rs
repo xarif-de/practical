@@ -359,6 +359,33 @@ pub(super) fn date_lines(name: &str, values: &[String], all_day: bool, tz: chron
     out
 }
 
+/// EXDATE values (wall clocks in `tz`, the writer's zone) that carry the time of day of `start`, the event's start: the
+/// editor's form for a day struck on its strip (strip.js `rrDates`). For a series kept in UTC or another zone than `tz`
+/// (`form`) that wall clock misses the occurrence on a day of another UTC offset (a DST change between; UTC 08:00 is
+/// 09:00 in Berlin in March, 10:00 in April), so such a value becomes the start of the occurrence on its local day:
+/// DTSTART's time of day in the stored form, on the stored day whose instant falls on that local day (tests.rs
+/// `struck_day_of_a_foreign_zone_series_names_its_occurrence`). Values of another time (stored ones sent back as read,
+/// `dates_of`) and every value of an all-day, floating or same-zone event stay as they are.
+pub(super) fn snap_exdates(values: &[String], start: NaiveDateTime, all_day: bool, tz: chrono_tz::Tz, form: TimeForm) -> Vec<String> {
+    let stored = |t: NaiveDateTime| match form {
+        TimeForm::Utc => Some(ical::to_utc(t, tz).naive_utc()),
+        TimeForm::Zone(z) if z != tz => Some(ical::to_utc(t, tz).with_timezone(&z).naive_local()),
+        _ => None,
+    };
+    let local = |s: NaiveDateTime| match form {
+        TimeForm::Zone(z) => ical::to_utc(s, z).with_timezone(&tz).naive_local(),
+        _ => chrono::Utc.from_utc_datetime(&s).with_timezone(&tz).naive_local(),
+    };
+    let Some(t0) = (if all_day { None } else { stored(start).map(|s| s.time()) }) else { return values.to_vec() };
+    let snap = |v: &str| {
+        let dt = NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%dT%H:%M:%S").or_else(|_| NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%dT%H:%M")).ok().filter(|dt| dt.time() == start.time())?;
+        let s = stored(dt)?;
+        let near = (-1..=1).filter_map(|k| s.date().checked_add_signed(Duration::days(k))).map(|d| d.and_time(t0)).filter(|c| local(*c).date() == dt.date()).min_by_key(|c| (*c - s).num_seconds().abs())?;
+        Some(local(near).format("%Y-%m-%dT%H:%M:%S").to_string())
+    };
+    values.iter().map(|v| snap(v).unwrap_or_else(|| v.clone())).collect()
+}
+
 /// The RRULE's UNTIL as a local date, whatever form it was written in.
 pub(super) fn rrule_until_local(rrule: &str, tz: chrono_tz::Tz) -> Option<NaiveDate> {
     let rrule = ical::rrule_canon(rrule);

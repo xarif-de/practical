@@ -3,12 +3,13 @@
   // with a neighbouring week on each side and separators around it; a click on a day toggles the pattern
   // (weekday, day of month) or, in the exception mode, strikes an occurrence or adds an extra date. Interval
   // and end are two pills with popovers; the end date is picked on the strip. Rules the strip cannot paint
-  // (BYSETPOS, several ordinals, BYHOUR …) stay a raw text that is saved as typed. The strip owns the wheel:
+  // (BYSETPOS, several ordinals, BYHOUR, a YEARLY day without BYMONTH …) stay a raw text that is saved as typed; WKST, which the
+  // strip does not set, is kept as stored (with INTERVAL>1 it decides which weeks a WEEKLY rule takes). The strip owns the wheel:
   // one gesture moves at most to the neighbouring month, the next needs a short pause. ----
   const RC = $x('#ed-repeat-card'), RT = RC.dataset, rrBox = $x('#ed-rr');
   const DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'], RR_FREQS = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'];
   const DOWL = WEEKDAYS_LONG;
-  const blankRR = () => ({ freq: '', interval: 1, byday: [], mode: 'date', bymonthday: null, ordinal: 1, ordday: 'TU', bymonth: null, end: { kind: 'never', count: 10, until: '' }, exdates: [], rdates: [], raw: '' });
+  const blankRR = () => ({ freq: '', interval: 1, byday: [], mode: 'date', bymonthday: null, ordinal: 1, ordday: 'TU', bymonth: null, wkst: '', untilRaw: null, end: { kind: 'never', count: 10, until: '' }, exdates: [], rdates: [], raw: '' });
   let RR = blankRR(), rrMode = 'pattern', rrPicking = false, rrFocus = null, rrLocked = false;
   const rrIso = fmt;
   const rrWd = d => (d.getDay() + 6) % 7; // 0 = Monday
@@ -21,11 +22,17 @@
     if (!RR_FREQS.includes(kv.FREQ)) return raw();
     if (Object.keys(kv).some(k => !['FREQ', 'INTERVAL', 'BYDAY', 'BYMONTHDAY', 'BYMONTH', 'COUNT', 'UNTIL', 'WKST'].includes(k))) return raw();
     m.freq = kv.FREQ; m.interval = +(kv.INTERVAL || 1) || 1;
-    if (kv.BYDAY) { const one = kv.BYDAY.match(/^([+-]?[1-4]|-1)([A-Z]{2})$/); if (one && m.freq !== 'WEEKLY') { m.mode = 'ordinal'; m.ordinal = +one[1]; m.ordday = one[2]; } else if (m.freq === 'WEEKLY' && /^([A-Z]{2})(,[A-Z]{2})*$/.test(kv.BYDAY)) m.byday = DAYS.filter(d => kv.BYDAY.split(',').includes(d)); else return raw(); }
-    if (kv.BYMONTHDAY) { if (!/^\d{1,2}$/.test(kv.BYMONTHDAY) || m.mode === 'ordinal') return raw(); m.bymonthday = +kv.BYMONTHDAY; }
-    if (kv.BYMONTH) { if (!/^\d{1,2}$/.test(kv.BYMONTH) || m.freq !== 'YEARLY') return raw(); m.bymonth = +kv.BYMONTH; }
+    const md = m.freq === 'MONTHLY' || m.freq === 'YEARLY'; // the only frequencies whose day of month / nth weekday the strip paints
+    if ((kv.INTERVAL && !/^\d+$/.test(kv.INTERVAL)) || (kv.COUNT && !/^\d+$/.test(kv.COUNT)) || (kv.COUNT && kv.UNTIL)) return raw();
+    if (kv.WKST) { if (!DAYS.includes(kv.WKST)) return raw(); m.wkst = kv.WKST; }
+    if (kv.BYDAY) { const one = kv.BYDAY.match(/^([+-]?[1-4]|-1)([A-Z]{2})$/); if (one && md) { m.mode = 'ordinal'; m.ordinal = +one[1]; m.ordday = one[2]; } else if (m.freq === 'WEEKLY' && /^([A-Z]{2})(,[A-Z]{2})*$/.test(kv.BYDAY)) m.byday = DAYS.filter(d => kv.BYDAY.split(',').includes(d)); else return raw(); }
+    if (kv.BYMONTHDAY) { if (!/^([1-9]|[12]\d|3[01])$/.test(kv.BYMONTHDAY) || m.mode === 'ordinal' || !md) return raw(); m.bymonthday = +kv.BYMONTHDAY; }
+    if (kv.BYMONTH) { if (!/^([1-9]|1[0-2])$/.test(kv.BYMONTH) || m.freq !== 'YEARLY') return raw(); m.bymonth = +kv.BYMONTH; }
+    // YEARLY with a day of month or an nth weekday but no BYMONTH is that day in every month / the nth weekday of the year
+    // (RFC 5545 §3.3.10 BYxxx expansion): not the "every year on" the strip paints
+    if (m.freq === 'YEARLY' && !m.bymonth && (m.mode === 'ordinal' || m.bymonthday)) return raw();
     if (kv.COUNT) m.end = { ...m.end, kind: 'count', count: +kv.COUNT || 1 };
-    if (kv.UNTIL) m.end = { ...m.end, kind: 'until', until: untilLocal || `${kv.UNTIL.slice(0, 4)}-${kv.UNTIL.slice(4, 6)}-${kv.UNTIL.slice(6, 8)}` };
+    if (kv.UNTIL) { m.end = { ...m.end, kind: 'until', until: untilLocal || `${kv.UNTIL.slice(0, 4)}-${kv.UNTIL.slice(4, 6)}-${kv.UNTIL.slice(6, 8)}` }; m.untilRaw = [m.end.until, kv.UNTIL]; } // the stored UNTIL, its instant kept while that day stays the end
     return m;
   }
   const rrBuild = () => { const r = RR; if (!r.freq) return null; if (r.freq === 'RAW') return r.raw.trim() || null; const p = ['FREQ=' + r.freq]; if (r.interval > 1) p.push('INTERVAL=' + r.interval);
@@ -33,7 +40,8 @@
     if ((r.freq === 'MONTHLY' || r.freq === 'YEARLY') && r.mode === 'ordinal') p.push('BYDAY=' + r.ordinal + r.ordday);
     if ((r.freq === 'MONTHLY' || r.freq === 'YEARLY') && r.mode === 'date' && r.bymonthday) p.push('BYMONTHDAY=' + r.bymonthday);
     if (r.freq === 'YEARLY' && r.bymonth) p.push('BYMONTH=' + r.bymonth);
-    if (r.end.kind === 'count') p.push('COUNT=' + r.end.count); if (r.end.kind === 'until' && r.end.until) p.push('UNTIL=' + r.end.until.replace(/-/g, '')); // the server turns a bare date into the local end of day
+    if (r.wkst) p.push('WKST=' + r.wkst);
+    if (r.end.kind === 'count') p.push('COUNT=' + r.end.count); if (r.end.kind === 'until' && r.end.until) p.push('UNTIL=' + (r.untilRaw && r.untilRaw[0] === r.end.until ? r.untilRaw[1] : r.end.until.replace(/-/g, ''))); // the server turns a bare date into the local end of day
     return p.join(';'); };
   const rrUnit = () => RT.tUnits.split('|')[RR_FREQS.indexOf(RR.freq)] || '';
   const rrOrdTxt = () => RT.tOrd.split('|')[RR.ordinal === -1 ? 4 : RR.ordinal - 1];
@@ -48,10 +56,12 @@
   function rrOccurrences(limit) { const r = RR, s0 = rrStart(), out = new Set(); if (!r.freq || r.freq === 'RAW') return out;
     const max = r.end.kind === 'count' ? r.end.count : Infinity, until = r.end.kind === 'until' && r.end.until ? r.end.until : null;
     const nth = (d, n, day) => { if (DAYS[rrWd(d)] !== day) return false; const dom = d.getDate(); if (n > 0) return Math.ceil(dom / 7) === n; const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); return Math.ceil((last - dom + 1) / 7) === -n; };
-    const week0 = Math.floor((s0.getTime() / 864e5 + 3) / 7); let n = 0;
+    // weeks counted from WKST (default Monday; day 0 of the epoch is a Thursday), by the local date (a local midnight east
+    // of UTC is the evening before in getTime(): Monday fell into the week before)
+    const wOff = (3 - DAYS.indexOf(r.wkst || 'MO') + 7) % 7, weekOf = d => Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5 + wOff) / 7), week0 = weekOf(s0); let n = 0;
     for (let i = 0; i < limit && n < max; i++) { const d = new Date(s0); d.setDate(s0.getDate() + i); const iso = rrIso(d); if (until && iso > until) break; let ok = false;
       if (r.freq === 'DAILY') ok = i % r.interval === 0;
-      else if (r.freq === 'WEEKLY') { const days = r.byday.length ? r.byday : [DAYS[rrWd(s0)]]; ok = days.includes(DAYS[rrWd(d)]) && (Math.floor((d.getTime() / 864e5 + 3) / 7) - week0) % r.interval === 0; }
+      else if (r.freq === 'WEEKLY') { const days = r.byday.length ? r.byday : [DAYS[rrWd(s0)]]; ok = days.includes(DAYS[rrWd(d)]) && (weekOf(d) - week0) % r.interval === 0; }
       else if (r.freq === 'MONTHLY') { const mi = (d.getFullYear() - s0.getFullYear()) * 12 + d.getMonth() - s0.getMonth(); ok = mi % r.interval === 0 && (r.mode === 'ordinal' ? nth(d, r.ordinal, r.ordday) : d.getDate() === (r.bymonthday || s0.getDate())); }
       else if (r.freq === 'YEARLY') { ok = (d.getFullYear() - s0.getFullYear()) % r.interval === 0 && d.getMonth() + 1 === (r.bymonth || s0.getMonth() + 1) && (r.mode === 'ordinal' ? nth(d, r.ordinal, r.ordday) : d.getDate() === (r.bymonthday || s0.getDate())); }
       if (ok) { out.add(iso); n++; } }

@@ -414,3 +414,25 @@ fn allday_date_override_replaces_its_occurrence() {
         assert_eq!(got, ["2026-10-07 true Serie", "2026-10-14 true Serie", "2026-10-22 true Verschoben", "2026-10-28 true Umbenannt", "2026-11-04 true Serie"], "{zone}");
     }
 }
+
+/// `snap_exdates`: a day struck on the strip (its date + the form's start time, wall clocks in Berlin) of a series kept
+/// in UTC or New York becomes the start of that day's occurrence; values of another time, same-zone, floating and
+/// all-day events stay as sent.
+#[test]
+fn struck_day_of_a_foreign_zone_series_names_its_occurrence() {
+    let tz: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
+    let ny: chrono_tz::Tz = "America/New_York".parse().unwrap();
+    let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").unwrap();
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // UTC 08:00 daily from 2 March (09:00 CET): 15 April's occurrence is 10:00 CEST in Berlin
+    let utc = v(&["2026-04-15T09:00:00", "2026-03-10T09:00:00", "2026-04-01T10:00:00", "2026-04-20T11:30:00"]);
+    assert_eq!(snap_exdates(&utc, t("2026-03-02T09:00:00"), false, tz, TimeForm::Utc), v(&["2026-04-15T10:00:00", "2026-03-10T09:00:00", "2026-04-01T10:00:00", "2026-04-20T11:30:00"]));
+    // New York Monday 20:00 (Tuesday 02:00 in Berlin from 13 October): in the week the US is still on summer time and
+    // Berlin no more, Monday 26 October 20:00 there is Tuesday 27 October 01:00 here
+    assert_eq!(snap_exdates(&v(&["2026-10-27T02:00:00", "2026-10-20T02:00:00", "2026-11-03T02:00:00"]), t("2026-10-13T02:00:00"), false, tz, TimeForm::Zone(ny)), v(&["2026-10-27T01:00:00", "2026-10-20T02:00:00", "2026-11-03T02:00:00"]));
+    // nothing to put right: Berlin's own zone, floating, all-day
+    let same = v(&["2026-04-15T09:00:00"]);
+    assert_eq!(snap_exdates(&same, t("2026-03-02T09:00:00"), false, tz, TimeForm::Zone(tz)), same);
+    assert_eq!(snap_exdates(&same, t("2026-03-02T09:00:00"), false, tz, TimeForm::Floating), same);
+    assert_eq!(snap_exdates(&v(&["2026-04-15"]), t("2026-03-02T00:00:00"), true, tz, TimeForm::Utc), v(&["2026-04-15"]));
+}

@@ -95,6 +95,23 @@ test('delete a task (asks first)', async ({ page }) => {
   expect((await page.request.get(`/api/tasks/${key}`)).status()).toBe(404);
 });
 
+test('delete names the version shown: a task changed elsewhere since stays', async ({ page }) => {
+  const key = await seedTask(page, 'F3 Weg veraltet');
+  await view(page, 'groups');
+  await item(page, key).click();
+  await page.click('#ed-lock');
+  const t = await get(page, key);
+  await api(page, 'PUT', `/api/tasks/${key}`, { ...t, summary: 'F3 Weg geändert' }); // another tab
+  const gone = waitFor(page, 'DELETE', /^\/api\/tasks\//);
+  await page.click('#ed-delete');
+  await yes(page);
+  const r = await gone;
+  expect([r.status(), new URL(r.url()).searchParams.get('etag')]).toEqual([409, t.etag]);
+  await expect(page.locator('#ed-error')).not.toBeEmpty();
+  expect((await get(page, key)).summary).toBe('F3 Weg geändert');
+  await api(page, 'DELETE', `/api/tasks/${key}`);
+});
+
 test('tick: completing asks (no keeps it open), reopening does not ask', async ({ page }) => {
   const key = await seedTask(page, 'F3 Abhaken', { due: '2026-10-16' });
   await view(page, 'groups');

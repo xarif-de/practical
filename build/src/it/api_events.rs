@@ -649,3 +649,110 @@ async fn zero_length_event_stays_zero_length() {
         assert!(!stored(&s.app, "alice", &s.privat, id).await.contains("DTEND"), "{id}");
     }
 }
+
+/// A whole-object delete names the version the editor showed (`?etag=` or If-Match): a version changed since is not
+/// deleted (409 with the err-changed-* text), the shown one is; without a version (scripts, the seed) it goes as before.
+/// Events, occurrences, tasks and contacts, an own calendar and a group's write share.
+#[tokio::test]
+async fn a_delete_checks_the_version() {
+    let w = super::seed::seed_shared().await;
+    let s = &w.s;
+    let mut c = s.app.login("alice").await;
+    let q = |e: &serde_json::Value| e.as_str().unwrap().replace('"', "%22");
+    // an event: read, changed elsewhere (DAV), the stale delete refused and the event still there
+    let path = format!("/api/events/alice/{}/zahnarzt", s.privat);
+    let old = c.get_json(&path).await.ok().json()["etag"].clone();
+    s.app.put_ics("alice", &s.privat, "zahnarzt", &crate::testkit::vevent("zahnarzt", "Zahnarzt verlegt", "DTSTART;TZID=Europe/Berlin:20261016T100000\nDTEND;TZID=Europe/Berlin:20261016T110000")).await;
+    let r = c.delete(&format!("{path}?etag={}", q(&old))).await;
+    assert_eq!((r.status, r.body.as_str()), (StatusCode::CONFLICT, "Der Termin wurde anderswo geändert – bitte neu laden."));
+    assert_eq!(c.get_json(&path).await.ok().json()["summary"], "Zahnarzt verlegt");
+    // the same through If-Match; then the version shown now
+    let tok = c.csrf.clone();
+    let stale = old.as_str().unwrap().to_string();
+    let r = c.send(Method::DELETE, &path, &[("if-match", &stale), ("sec-fetch-site", "same-origin"), ("x-csrf-token", &tok)], axum::body::Body::empty()).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "If-Match");
+    let now = c.get_json(&path).await.ok().json()["etag"].clone();
+    c.delete(&format!("{path}?etag={}", q(&now))).await.ok();
+    assert_eq!(c.get_json(&path).await.status, StatusCode::NOT_FOUND);
+    // a series' occurrence and "this and following" check the same version (events::delete_occurrence / _following)
+    let sp = format!("/api/events/alice/{}/standup", s.arbeit);
+    let old = c.get_json(&sp).await.ok().json()["etag"].clone();
+    s.app.put_ics("alice", &s.arbeit, "standup", &crate::testkit::vevent("standup", "Standup neu", "DTSTART;TZID=Europe/Berlin:20260902T090000\nDTEND;TZID=Europe/Berlin:20260902T091500\nRRULE:FREQ=WEEKLY;BYDAY=WE")).await;
+    assert_eq!(c.delete(&format!("{sp}?at=2026-10-14T09:00:00&etag={}", q(&old))).await.status, StatusCode::CONFLICT);
+    assert_eq!(c.delete(&format!("{sp}?at=2026-10-14T09:00:00&following=true&etag={}", q(&old))).await.status, StatusCode::CONFLICT);
+    assert_eq!(c.delete(&format!("{sp}?etag={}", q(&old))).await.status, StatusCode::CONFLICT);
+    assert_eq!(c.get_json(&sp).await.ok().json()["summary"], "Standup neu");
+    // a task: the task's own text
+    let tp = format!("/api/tasks/alice/{}/steuer", s.aufgaben);
+    let old = c.get_json(&tp).await.ok().json()["etag"].clone();
+    s.app.put_ics("alice", &s.aufgaben, "steuer", &crate::testkit::vtodo("steuer", "Steuer bis Ende Oktober", "DUE;VALUE=DATE:20261031")).await;
+    let r = c.delete(&format!("{tp}?etag={}", q(&old))).await;
+    assert_eq!((r.status, r.body.as_str()), (StatusCode::CONFLICT, "Die Aufgabe wurde anderswo geändert – bitte neu laden."));
+    let now = c.get_json(&tp).await.ok().json()["etag"].clone();
+    c.delete(&format!("{tp}?etag={}", q(&now))).await.ok();
+    assert_eq!(c.get_json(&tp).await.status, StatusCode::NOT_FOUND);
+    // without a version: deleted whatever it is now (unchanged for API clients)
+    c.delete(&format!("/api/tasks/alice/{}/fenster", s.aufgaben)).await.ok();
+    // a contact
+    let cp = format!("/api/contacts/alice/{}/anna", s.freunde);
+    let old = c.get_json(&cp).await.ok().json()["etag"].clone();
+    s.app.put_vcf("alice", &s.freunde, "anna", "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:anna\r\nFN:Anna Schmidt-Neu\r\nN:Schmidt-Neu;Anna;;;\r\nEND:VCARD\r\n").await;
+    let r = c.delete(&format!("{cp}?etag={}", q(&old))).await;
+    assert_eq!((r.status, r.body.as_str()), (StatusCode::CONFLICT, "Der Kontakt wurde anderswo geändert – bitte neu laden."));
+    let now = c.get_json(&cp).await.ok().json()["etag"].clone();
+    c.delete(&format!("{cp}?etag={}", q(&now))).await.ok();
+    assert_eq!(c.get_json(&cp).await.status, StatusCode::NOT_FOUND);
+    // a group's write share: erin's stale delete of bob's event refused, the shown version deleted
+    let mut erin = s.app.login("erin").await;
+    let ep = format!("/api/events/group.team/{}/plan", w.team_copy);
+    let old = erin.get_json(&ep).await.ok().json()["etag"].clone();
+    s.app.put_ics("bob", &w.team, "plan", &crate::testkit::vevent("plan", "Teamplan verschoben", "DTSTART;TZID=Europe/Berlin:20261014T120000\nDTEND;TZID=Europe/Berlin:20261014T130000")).await;
+    assert_eq!(erin.delete(&format!("{ep}?etag={}", q(&old))).await.status, StatusCode::CONFLICT);
+    let now = erin.get_json(&ep).await.ok().json()["etag"].clone();
+    erin.delete(&format!("{ep}?etag={}", q(&now))).await.ok();
+    assert_eq!(erin.get_json(&ep).await.status, StatusCode::NOT_FOUND);
+}
+
+/// The editor sends a series' EXDATE/RDATE values back as the detail gave them (strip.js `rrDates`), and a day struck
+/// on its strip as that date with the form's start time: a UTC series across the DST change and a New York one in the
+/// week only one of the two zones changed keep their exceptions, an extra date its own time, and a newly struck day
+/// takes its occurrence away (events/props.rs `snap_exdates`).
+#[tokio::test]
+async fn exceptions_keep_naming_their_occurrences_across_zones() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "utc", &crate::testkit::vevent("utc", "UTC-Serie", "DTSTART:20260302T080000Z\nDTEND:20260302T090000Z\nRRULE:FREQ=DAILY;COUNT=60\nEXDATE:20260401T080000Z")).await;
+    s.app.put_ics("alice", &s.privat, "ny", &crate::testkit::vevent("ny", "NY-Serie", "DTSTART;TZID=America/New_York:20261012T200000\nDTEND;TZID=America/New_York:20261012T210000\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=5\nEXDATE;TZID=America/New_York:20261019T200000")).await;
+    s.app.put_ics("alice", &s.privat, "rd", &crate::testkit::vevent("rd", "RDATE-Serie", "DTSTART;TZID=Europe/Berlin:20261005T090000\nDTEND;TZID=Europe/Berlin:20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=3\nRDATE;TZID=Europe/Berlin:20261007T150000")).await;
+    assert_eq!(day(&mut c, "utc", "2026-04-15").await, ["2026-04-15T10:00:00"]);
+    assert_eq!(day(&mut c, "ny", "2026-10-27").await, ["2026-10-27T01:00:00"]);
+    // the detail sent back with a new title, its lists as read plus one struck day each (date + start time)
+    for (id, struck) in [("utc", "2026-04-15"), ("ny", "2026-10-27"), ("rd", "")] {
+        let path = format!("/api/events/alice/{}/{id}", s.privat);
+        let mut d = c.get_json(&path).await.ok().json();
+        let time = d["start"].as_str().unwrap()[11..].to_string();
+        if !struck.is_empty() {
+            d["exdates"].as_array_mut().unwrap().push(json!(format!("{struck}T{time}")));
+        }
+        d["summary"] = json!(format!("{id} umbenannt"));
+        c.json(Method::PUT, &path, d).await.ok();
+    }
+    assert_eq!(day(&mut c, "utc", "2026-04-01").await, Vec::<String>::new(), "the stored exception stays (10:00 CEST = 08:00Z)");
+    assert_eq!(day(&mut c, "utc", "2026-04-15").await, Vec::<String>::new(), "the struck day's occurrence is gone");
+    assert_eq!(day(&mut c, "utc", "2026-04-16").await, ["2026-04-16T10:00:00"]);
+    assert_eq!(day(&mut c, "ny", "2026-10-20").await, Vec::<String>::new());
+    assert_eq!(day(&mut c, "ny", "2026-10-27").await, Vec::<String>::new());
+    assert_eq!(day(&mut c, "ny", "2026-11-03").await, ["2026-11-03T02:00:00"]);
+    assert_eq!(day(&mut c, "rd", "2026-10-07").await, ["2026-10-07T15:00:00"], "the extra date keeps its time");
+    let ics = stored(&s.app, "alice", &s.privat, "utc").await;
+    assert!(ics.contains("EXDATE:20260401T080000Z") && ics.contains("EXDATE:20260415T080000Z"), "{ics}");
+    let ics = stored(&s.app, "alice", &s.privat, "ny").await;
+    assert!(ics.contains("EXDATE;TZID=America/New_York:20261019T200000") && ics.contains("EXDATE;TZID=America/New_York:20261026T200000"), "{ics}");
+}
+
+/// Local starts (Europe/Berlin) of `id`'s occurrences on the day `d`.
+async fn day(c: &mut crate::testkit::Client, id: &str, d: &str) -> Vec<String> {
+    let next = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap().succ_opt().unwrap();
+    let w = c.get_json(&format!("/api/events?start={d}&end={next}")).await.ok().json();
+    w.as_array().unwrap().iter().filter(|i| i["object_id"] == id).map(|i| i["start"].as_str().unwrap().to_string()).collect()
+}

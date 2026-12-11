@@ -112,8 +112,10 @@
     if (s === 'plain' && !await askDelete(TASK ? T.delTask : occOne ? tr('js-ed-del-one') : occFrom ? tr('js-ed-del-following') : T.del)) return;
     // the series from one on is deleted from the occurrence it was opened on (the server finds where its rule put it)
     const following = !!occFrom || s === 'following', at = occOne || (s === 'one' || following ? occAt : null);
-    const q = at ? `?at=${encodeURIComponent(at)}${following ? '&following=true' : ''}&etag=${encodeURIComponent(f.etag.value)}` : '';
-    W.run(async () => { const r = await practical.req(API + '/' + f.key.value + q, { method: 'DELETE' }); if (r.ok) { close(); load(false); } return r; }); };
+    // every delete names the version the dialog shows: one changed elsewhere since is not deleted (409, the server's
+    // err-changed-* text). That answer is told, not asked as a save's conflict is: "keep mine" there means save (put)
+    const q = new URLSearchParams(at ? { at, ...(following ? { following: 'true' } : {}) } : {}); if (f.etag.value) q.set('etag', f.etag.value); const qs = String(q);
+    W.run(async () => { const r = await practical.req(API + '/' + f.key.value + (qs ? '?' + qs : ''), { method: 'DELETE' }); if (r.ok) { close(); load(false); } return r.kind === 'conflict' ? { ...r, kind: 'invalid' } : r; }); };
   /* a session that ended while the dialog held unsaved work (practical.authLost): after the login the page comes back here, and so does
      the work — an event or task, or a rule (as it would be saved, with the event it was opened from and its way back). The page is told
      what the dialog holds (rusticalHost.restored), so its own layout keeps it open (the tasks page closes a dialog it did not open). */
