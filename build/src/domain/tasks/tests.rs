@@ -150,3 +150,24 @@ fn due_with_a_foreign_tzid_is_converted() {
     assert!(!all_day);
     assert_eq!(dt.unwrap().format("%Y-%m-%d %H:%M").to_string(), "2026-09-24 15:00");
 }
+
+/// DTSTART and DUE are written in their stored forms (a zone, UTC, floating); a time added where none was stored takes
+/// the other line's form, a new task the writer's zone, a whole day stays a DATE.
+#[test]
+fn a_save_writes_the_stored_time_forms() {
+    let lines = |stored: &str, start: Option<&str>, due: Option<&str>| {
+        let (raw, _) = events::split_component(&format!("BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:u1\r\nSUMMARY:x\r\n{stored}END:VTODO\r\nEND:VCALENDAR\r\n"), "VTODO");
+        let mut i = input();
+        let at = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+        (i.start, i.due, i.due_all_day) = (start.map(at), due.map(at), false);
+        build_vtodo("u1", 1, &i, tz(), (!stored.is_empty()).then_some(&raw)).unwrap().into_iter().filter(|l| l.starts_with("DTSTART") || l.starts_with("DUE")).collect::<Vec<_>>()
+    };
+    // New York: 20:00 there is 02:00 the next day in Berlin (both summer time)
+    assert_eq!(lines("DTSTART;TZID=America/New_York:20261012T200000\r\nDUE;TZID=America/New_York:20261012T210000\r\n", Some("2026-10-13T02:00"), Some("2026-10-13T03:00")), ["DTSTART;TZID=America/New_York:20261012T200000", "DUE;TZID=America/New_York:20261012T210000"]);
+    assert_eq!(lines("DTSTART:20261012T230000Z\r\n", Some("2026-10-13T01:00"), Some("2026-10-13T02:00")), ["DTSTART:20261012T230000Z", "DUE:20261013T000000Z"], "a DUE added to a UTC task is UTC");
+    assert_eq!(lines("DUE:20261012T230000\r\n", Some("2026-10-12T22:00"), Some("2026-10-12T23:00")), ["DTSTART:20261012T220000", "DUE:20261012T230000"], "floating stays floating");
+    assert_eq!(lines("DTSTART;VALUE=DATE:20261012\r\nDUE;TZID=America/New_York:20261012T200000\r\n", Some("2026-10-12T08:00"), Some("2026-10-13T02:00")), ["DTSTART;TZID=America/New_York:20261012T020000", "DUE;TZID=America/New_York:20261012T200000"], "a former DATE takes the other line's zone");
+    assert_eq!(lines("", Some("2026-10-12T08:00"), Some("2026-10-12T09:00")), ["DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T090000"], "a new task: the writer's zone");
+    // between the two changes to winter time (Berlin 25 Oct, New York 1 Nov) the zones are 5 h apart: 04:00 CET = 23:00 EDT
+    assert_eq!(lines("DUE;TZID=America/New_York:20261024T120000\r\n", None, Some("2026-10-25T04:00")), ["DUE;TZID=America/New_York:20261024T230000"]);
+}

@@ -114,9 +114,10 @@ pub fn split_component(ics: &str, comp: &str) -> (RawMaster, Vec<String>) {
 /// How a stored DTSTART writes its date-times (RFC 5545 §3.3.5). The editor's times are in the writer's zone; an
 /// update writes them in the stored form again (`write`), so a series kept in another zone or in UTC keeps its wall
 /// clock and with it the days its RRULE's BYDAY names (it/api_events.rs `a_save_keeps_the_stored_zone`). A new event, a
-/// stored DATE and a TZID no Olson zone matches take the writer's zone (TZID).
+/// stored DATE and a TZID no Olson zone matches take the writer's zone (TZID). Tasks write DTSTART/DUE the same way
+/// (tasks/write.rs `stamp_line`, it/api_more.rs `a_task_save_keeps_its_stored_zone`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum TimeForm {
+pub(crate) enum TimeForm {
     Zone(chrono_tz::Tz),
     Utc,
     Floating,
@@ -124,19 +125,23 @@ pub(super) enum TimeForm {
 
 impl TimeForm {
     /// The form of the DTSTART among `props` (a stored master or override); none or a DATE: `Zone(tz)`.
-    pub(super) fn of(props: &[String], tz: chrono_tz::Tz) -> TimeForm {
-        let Some(ds) = props.iter().find(|l| prop_name(l) == "DTSTART") else { return TimeForm::Zone(tz) };
-        match When::parse(head_value(ds).1) {
-            Some(When::Utc(_)) => TimeForm::Utc,
-            Some(When::Local(_)) if !ical::split_line(ds).1.iter().any(|(k, _)| k == "TZID") => TimeForm::Floating,
-            Some(When::Local(_)) => TimeForm::Zone(tzid_of(ds).unwrap_or(tz)),
-            _ => TimeForm::Zone(tz),
+    pub(crate) fn of(props: &[String], tz: chrono_tz::Tz) -> TimeForm {
+        props.iter().find(|l| prop_name(l) == "DTSTART").and_then(|l| TimeForm::of_line(l, tz)).unwrap_or(TimeForm::Zone(tz))
+    }
+
+    /// The form of one date-time line (DTSTART, DUE, …); None for a DATE or a value that is no date-time.
+    pub(crate) fn of_line(l: &str, tz: chrono_tz::Tz) -> Option<TimeForm> {
+        match When::parse(head_value(l).1)? {
+            When::Utc(_) => Some(TimeForm::Utc),
+            When::Local(_) if !ical::split_line(l).1.iter().any(|(k, _)| k == "TZID") => Some(TimeForm::Floating),
+            When::Local(_) => Some(TimeForm::Zone(tzid_of(l).unwrap_or(tz))),
+            When::Date(_) => None,
         }
     }
 
     /// `t`, a wall clock in `tz` (the writer's zone), as the tail of a property in this form: `;TZID=…:value`,
     /// `:valueZ`, or `:value` (floating: views read it as the viewer's wall clock, `ical::local`, so it stays as given).
-    pub(super) fn write(self, t: NaiveDateTime, tz: chrono_tz::Tz) -> String {
+    pub(crate) fn write(self, t: NaiveDateTime, tz: chrono_tz::Tz) -> String {
         match self {
             TimeForm::Zone(z) if z == tz => format!(";TZID={}:{}", z.name(), ical::fmt_dt(t)),
             TimeForm::Zone(z) => format!(";TZID={}:{}", z.name(), ical::fmt_dt(ical::to_utc(t, tz).with_timezone(&z).naive_local())),
@@ -150,7 +155,7 @@ impl TimeForm {
 /// they name — the Olson one (`ical::vtimezone`) where there is one, else the stored object's own block for it. caldata
 /// refuses a TZID without its VTIMEZONE (caldata 0.19.1 types/datetime.rs `InvalidTZID`, without the rfc7809 option),
 /// and an override may name another zone than the master.
-pub(super) fn vtimezones_for(lines: &[String], extra: &[String], stored: Option<&str>) -> Option<String> {
+pub(crate) fn vtimezones_for(lines: &[String], extra: &[String], stored: Option<&str>) -> Option<String> {
     let mut ids: Vec<String> = vec![];
     let unfolded: Vec<String> = extra.iter().flat_map(|b| unfold(&b.replace("\r\n", "\n"))).collect();
     for l in lines.iter().chain(&unfolded).filter(|l| l.contains("TZID=")) {

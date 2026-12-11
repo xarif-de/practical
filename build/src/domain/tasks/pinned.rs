@@ -100,7 +100,7 @@ fn vtodo_lines() {
     let ics = ical::assemble(None, "VTODO", vec!["UID:x".into()], &["BEGIN:VTODO\r\nRECURRENCE-ID:1\r\nEND:VTODO".into()]);
     assert_eq!(ics, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//xarif.de//PractiCal//DE\r\nCALSCALE:GREGORIAN\r\nBEGIN:VTODO\r\nUID:x\r\nEND:VTODO\r\nBEGIN:VTODO\r\nRECURRENCE-ID:1\r\nEND:VTODO\r\nEND:VCALENDAR\r\n");
     assert!(is_managed("RRULE:FREQ=DAILY") == false && is_managed("PERCENT-COMPLETE:1") && !is_managed("ATTACH;VALUE=BINARY;ENCODING=BASE64:aGk="));
-    assert_eq!(stamp_line("DUE", dt("2026-10-15T08:00"), true, tz()), "DUE;VALUE=DATE:20261015");
+    assert_eq!(stamp_line("DUE", dt("2026-10-15T08:00"), true, tz(), events::TimeForm::Utc), "DUE;VALUE=DATE:20261015");
 }
 
 #[test]
