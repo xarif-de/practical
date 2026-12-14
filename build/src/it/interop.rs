@@ -415,3 +415,50 @@ async fn repeat_off_drops_the_exceptions() {
     edit(&mut c, &format!("/api/events/alice/{}/kept", s.privat), |d| d["summary"] = json!("Kurs 2")).await;
     assert_eq!(rule(&stored(&s.app, "alice", &s.privat, "kept").await), ["RRULE:FREQ=WEEKLY;COUNT=4", "EXDATE;TZID=Europe/Berlin:20261028T100000"]);
 }
+
+/// The rule as js/editor/recurrence.js `rrBuild` sends a stored one back: FREQ, INTERVAL (> 1), BYDAY, BYMONTHDAY,
+/// BYMONTH, WKST, COUNT / UNTIL — not the store's order.
+fn rr_build(rule: &str) -> String {
+    let kv: Vec<(&str, &str)> = rule.split(';').filter_map(|p| p.split_once('=')).collect();
+    let get = |k: &str| kv.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+    let mut p = vec![format!("FREQ={}", get("FREQ").unwrap())];
+    if let Some(i) = get("INTERVAL").filter(|i| *i != "1") {
+        p.push(format!("INTERVAL={i}"));
+    }
+    for k in ["BYDAY", "BYMONTHDAY", "BYMONTH", "WKST", "COUNT", "UNTIL"] {
+        if let Some(v) = get(k) {
+            p.push(format!("{k}={v}"));
+        }
+    }
+    p.join(";")
+}
+
+/// A series saved from the editor gets its rule back in the editor's order: the same rule, so an Outlook zone, a
+/// DURATION, the exceptions and the RRULE line itself stay as stored; a changed rule is written anew.
+#[tokio::test]
+async fn a_rule_sent_back_in_the_editors_order_is_unchanged() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let outlook = format!("BEGIN:VCALENDAR\r\nPRODID:-//Microsoft Corporation//Outlook 16.0 MIMEDIR//EN\r\nVERSION:2.0\r\n{}\r\nBEGIN:VEVENT\r\nUID:ol-series\r\nDTSTAMP:20260901T080000Z\r\nSUMMARY;LANGUAGE=de-DE:Jour fixe\r\nDTSTART;TZID=\"W. Europe Standard Time\":20261022T100000\r\nDTEND;TZID=\"W. Europe Standard Time\":20261022T110000\r\nRRULE:FREQ=WEEKLY;UNTIL=20261231T090000Z;INTERVAL=1;BYDAY=TH;WKST=MO\r\nEXDATE;TZID=\"W. Europe Standard Time\":20261029T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", OUTLOOK_TZ.replace('\n', "\r\n"));
+    let obj = rustical_ical::CalendarObject::import(&outlook, None).unwrap();
+    rustical_store::CalendarWriteStore::put_object(s.app.state.raw().calendars, "alice", &s.privat, "ol-series", obj, true).await.unwrap();
+    s.app.put_ics("alice", &s.privat, "dur", &vevent("dur", "Monatlich", "DTSTART;TZID=Europe/Berlin:20261103T180000\nDURATION:PT1H30M\nRRULE:FREQ=MONTHLY;COUNT=5;BYMONTHDAY=3")).await;
+    for (id, field) in [("ol-series", "SUMMARY"), ("dur", "SUMMARY")] {
+        let path = format!("/api/events/alice/{}/{id}", s.privat);
+        let before = component(&stored(&s.app, "alice", &s.privat, id).await, "VEVENT");
+        let d = c.get_json(&path).await.ok().json();
+        let sent = rr_build(d["rrule"].as_str().unwrap());
+        assert_ne!(Some(sent.as_str()), d["rrule"].as_str(), "{id}: the editor's order differs from the stored one");
+        edit(&mut c, &path, |d| (d["summary"], d["rrule"]) = (json!("Neu"), json!(sent))).await;
+        same_but(&before, &component(&stored(&s.app, "alice", &s.privat, id).await, "VEVENT"), &[field]);
+    }
+    // a changed rule is a change: written from the editor
+    let path = format!("/api/events/alice/{}/dur", s.privat);
+    edit(&mut c, &path, |d| d["rrule"] = json!("FREQ=MONTHLY;BYMONTHDAY=3;COUNT=6")).await;
+    let out = component(&stored(&s.app, "alice", &s.privat, "dur").await, "VEVENT");
+    assert!(out.iter().any(|l| l.starts_with("RRULE:") && crate::domain::ical::rrule_meaning(&l[6..]) == "BYMONTHDAY=3;COUNT=6;FREQ=MONTHLY"), "{out:#?}");
+    // a mailto attendee's own EMAIL (an alias) stays through an unrelated save
+    s.app.put_ics("alice", &s.privat, "alias", &vevent("alias", "Alias", "DTSTART:20261020T080000Z\nDTEND:20261020T090000Z\nATTENDEE;CN=Al;EMAIL=al.alias@example.org:mailto:al@example.org")).await;
+    edit(&mut c, &format!("/api/events/alice/{}/alias", s.privat), |d| d["summary"] = json!("Alias 2")).await;
+    assert!(component(&stored(&s.app, "alice", &s.privat, "alias").await, "VEVENT").contains(&"ATTENDEE;CN=Al;EMAIL=al.alias@example.org:mailto:al@example.org".to_string()));
+}

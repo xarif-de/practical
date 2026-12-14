@@ -149,8 +149,8 @@ fn rewritten(cal: &crate::state::Authorized, object_id: &str, existing: &Calenda
     // (a zero-length event is left to `build_vevent`: it writes no DTEND, it/api_events.rs `zero_length_event_stays_zero_length`;
     // so is a changed or removed rule: without RRULE and RDATE it writes no EXDATE, and a stored EXDATE kept beside no
     // rule made the single event a "series" whose struck DTSTART hid it, test `it::interop::repeat_off_drops_the_exceptions`)
-    let rule = input.rrule.as_deref().map(ical::rrule_canon).filter(|r| !r.is_empty());
-    if old.end != old.start && rule == old.rrule && (input.start, input.end, input.all_day, &input.exdates, &input.rdates) == (old.start, old.end, old.all_day, &old.exdates, &old.rdates) {
+    let rule = input.rrule.as_deref().map(ical::rrule_meaning).filter(|r| !r.is_empty());
+    if old.end != old.start && rule == old.rrule.as_deref().map(ical::rrule_meaning) && (input.start, input.end, input.all_day, &input.exdates, &input.rdates) == (old.start, old.end, old.all_day, &old.exdates, &old.rdates) {
         const TIMES: [&str; 5] = ["DTSTART", "DTEND", "DURATION", "EXDATE", "RDATE"];
         // the master's own lines: the VALARM blocks after them have a DURATION of their own
         let alarms = lines.split_off(lines.iter().position(|l| l == "BEGIN:VALARM").unwrap_or(lines.len()));

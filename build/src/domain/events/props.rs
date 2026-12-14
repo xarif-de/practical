@@ -328,9 +328,9 @@ pub(super) fn person_line(name: &str, p: &Person) -> Option<String> {
     let uri = p.uri.trim();
     let keep_uri = other_scheme(uri) && !uri.contains(['\r', '\n']) && address_of(uri, &p.extra) == email;
     for (k, v) in &p.extra {
-        // written as a mailto, a person's EMAIL (RFC 7986 §6.2, the address beside another URI) that names another address
-        // would contradict it (an address changed through the API)
-        if !keep_uri && k == "EMAIL" && !v.trim().eq_ignore_ascii_case(email) {
+        // a person read from another URI whose address changed (the API) is written as a mailto: its EMAIL (RFC 7986 §6.2,
+        // the address beside that URI) would name the old one. A mailto person's own EMAIL (an alias) stays.
+        if other_scheme(uri) && !keep_uri && k == "EMAIL" && !v.trim().eq_ignore_ascii_case(email) {
             continue;
         }
         l.push_str(&ical::param(k, v));
