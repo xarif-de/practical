@@ -13,6 +13,8 @@ pub(super) struct EvDoc {
     pub(super) cancelled: bool,
     /// (start, time label), sorted
     pub(super) occ: Vec<(NaiveDateTime, String)>,
+    /// occurrences before `occ[0]` not listed (only `rank::past_events` leaves some out)
+    pub(super) older: usize,
     pub(super) doc: Doc,
 }
 
@@ -60,6 +62,10 @@ pub(super) struct CalPart {
 #[derive(Clone)]
 pub(super) struct ObjPart {
     pub(super) doc: Arc<EvDoc>,
+    /// occurrences changed on their own (RECURRENCE-ID) with a title, place, note or categories of their own: a
+    /// document each with only those fields and the collection, so a search for them finds that occurrence
+    /// (`alt_doc`)
+    pub(super) alt: Vec<Arc<EvDoc>>,
     /// RELATED-TO UIDs, and the titles text the doc's "related" field was made with
     related: Vec<String>,
     related_text: String,
@@ -78,9 +84,9 @@ impl IndexCache {
     pub fn clear(&self) {
         self.0.lock().unwrap().clear();
     }
-    /// the address of each event document of `user`'s corpus by its key: unchanged objects keep theirs
+    /// the address of each event document of `user`'s corpus by its key (the series' one, not an occurrence's `alt_doc`): unchanged objects keep theirs
     pub fn doc_ptrs(&self, user: &str) -> HashMap<String, usize> {
-        self.0.lock().unwrap().get(user).map(|ix| ix.events.iter().map(|e| (e.key.clone(), Arc::as_ptr(e) as usize)).collect()).unwrap_or_default()
+        self.0.lock().unwrap().get(user).map(|ix| ix.events.iter().rev().map(|e| (e.key.clone(), Arc::as_ptr(e) as usize)).collect()).unwrap_or_default()
     }
     pub fn users(&self) -> usize {
         self.0.lock().unwrap().len()
@@ -203,16 +209,19 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
         .iter()
         .map(|(o, _, _)| {
             let text = related(&o.related);
-            if text == o.related_text {
-                return o.doc.clone();
-            }
-            // a related title changed: this document again with the new one
-            let mut d = (*o.doc).clone();
-            if let Some(f) = d.doc.fields.iter_mut().find(|f| f.code == "related") {
-                *f = Field::new("related", &text, 0.3);
-            }
-            Arc::new(d)
+            let main = if text == o.related_text {
+                o.doc.clone()
+            } else {
+                // a related title changed: this document again with the new one
+                let mut d = (*o.doc).clone();
+                if let Some(f) = d.doc.fields.iter_mut().find(|f| f.code == "related") {
+                    *f = Field::new("related", &text, 0.3);
+                }
+                Arc::new(d)
+            };
+            std::iter::once(main).chain(o.alt.iter().cloned())
         })
+        .flatten()
         .collect();
 
     let ab_stamp: Vec<(String, i64, String)> = abs.iter().map(|a| (format!("{}/{}", a.principal, a.id), a.synctoken, a.displayname.clone())).collect();
@@ -260,7 +269,7 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
 
 impl Index {
     /// The event documents of a search over all years: the window's, then those of every event or series that has no
-    /// occurrence in it, each read over all its occurrences (at most `caldata`'s 2048). Their "related" field stays
+    /// occurrence in it, each read over all its occurrences (at most `ical::EXPAND_CAP`). Their "related" field stays
     /// empty. Cost: one read of every calendar's objects and an expansion of the cold ones, once per index.
     pub(super) async fn all_years(&self, state: &AppState, user: &Principal) -> AppResult<Vec<Arc<EvDoc>>> {
         let (today, tz, lang) = (self.base.0, self.base.1, self.base.2.as_str());
@@ -272,21 +281,26 @@ impl Index {
                 let (lo, hi) = (NaiveDate::from_ymd_opt(1, 1, 1).unwrap(), NaiveDate::from_ymd_opt(9999, 12, 31).unwrap());
                 let mut parts: Vec<ObjPart> = vec![];
                 for cal in events::visible_calendars(state, user, None).await?.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
-                    for (id, obj) in state.collections().objects(&cal.auth).await? {
-                        if known.contains(format!("{}/{}/{id}", cal.principal, cal.id).as_str()) {
-                            continue;
-                        }
-                        let mut insts = events::object_instances(&obj, cal, &id, lo, hi, tz);
-                        if insts.is_empty() {
-                            continue;
-                        }
-                        insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
-                        parts.push(obj_part(state, lang, &insts, events::object_extra(&obj, cal, &id)));
+                    let objs: Vec<_> = state.collections().objects(&cal.auth).await?.into_iter().filter(|(id, _)| !known.contains(format!("{}/{}/{id}", cal.principal, cal.id).as_str())).collect();
+                    let c = cal.clone();
+                    // every occurrence of each object: CPU work off the async worker (`events::offload`)
+                    let read = events::offload(move || {
+                        objs.into_iter()
+                            .filter_map(|(id, obj)| {
+                                let mut insts = events::object_instances(&obj, &c, &id, lo, hi, tz);
+                                insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
+                                (!insts.is_empty()).then(|| (insts, events::object_extra(&obj, &c, &id)))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .await?;
+                    for (insts, x) in read {
+                        parts.push(obj_part(state, lang, &insts, x));
                     }
                 }
                 parts.sort_by(|a, b| a.first.cmp(&b.first));
                 tracing::debug!(events = parts.len(), ms = t0.elapsed().as_millis() as u64, %today, "search corpus beyond the window");
-                Ok::<_, AppError>(parts.into_iter().map(|p| p.doc).collect())
+                Ok::<_, AppError>(parts.into_iter().flat_map(|p| std::iter::once(p.doc).chain(p.alt)).collect())
             })
             .await?;
         Ok(self.events.iter().chain(cold.iter()).cloned().collect())
@@ -343,16 +357,32 @@ async fn cal_part_update(state: &AppState, lang: &str, cal: &crate::domain::coll
         objs.insert(id, obj_part(state, lang, &insts, x));
     }
     // a calendar at the instance limit: a full read decides what is left out (`events::expand`)
-    if objs.values().map(|o| o.doc.occ.len()).sum::<usize>() >= events::EXPAND_MAX {
+    if objs.values().flat_map(|o| std::iter::once(&o.doc).chain(&o.alt)).map(|d| d.occ.len()).sum::<usize>() >= events::EXPAND_MAX {
         return cal_part(state, lang, cal, from, to, tz).await;
     }
     Ok(CalPart { token: cal.synctoken, name: cal.displayname.clone(), color: cal.color.clone(), objs })
 }
 
+/// What a search reads of an occurrence's own text: title, place, note, categories.
+fn texts(i: &Instance) -> (&str, &str, &str, &[String]) {
+    (&i.summary, &i.location, &i.description, &i.categories)
+}
+
 /// The document of one event or series from its instances in the window (sorted by start) and the
-/// object's search extras. Its "related" field is made without titles here: `index` fills it in.
+/// object's search extras. Its texts, occurrences and dates are those of the occurrences most of them share (one
+/// changed on its own is not the series', even when it comes first: `alt_doc`); its "related" field is made without titles here: `index` fills
+/// it in.
 fn obj_part(state: &AppState, lang: &str, insts: &[Instance], x: events::SearchExtra) -> ObjPart {
-    let i = &insts[0];
+    // occurrences by their texts, in order of appearance: the largest group is the series'
+    let mut groups: Vec<(usize, Vec<usize>)> = vec![];
+    for (n, i) in insts.iter().enumerate() {
+        match groups.iter_mut().find(|g| texts(&insts[g.0]) == texts(i)) {
+            Some(g) => g.1.push(n),
+            None => groups.push((n, vec![n])),
+        }
+    }
+    let main = (0..groups.len()).max_by(|a, b| groups[*a].1.len().cmp(&groups[*b].1.len()).then(b.cmp(a))).unwrap_or(0);
+    let i = &insts[groups.get(main).map_or(0, |g| g.0)];
     let names: Vec<&str> = x.people.iter().map(|p| p.name.as_str()).filter(|n| !n.is_empty()).collect();
     let mails: Vec<&str> = x.people.iter().map(|p| p.email.as_str()).filter(|n| !n.is_empty()).collect();
     let mut keys: Vec<String> = vec![];
@@ -375,16 +405,47 @@ fn obj_part(state: &AppState, lang: &str, insts: &[Instance], x: events::SearchE
         Field::new("geo", &geo_text(x.geo), 0.25),
         Field::collection(&i.cal_name).shown(),
     ];
-    let occ: Vec<(NaiveDateTime, String)> = insts.iter().map(|i| (i.start, i.time_label())).collect();
-    let dates = occ.iter().map(|o| DateField::of("date", o.0.date(), 1.0)).collect();
-    let l = &insts[insts.len() - 1];
+    let (occ, dates) = occurrences(groups.get(main).map_or(&[][..], |g| &g.1[..]).iter().map(|m| &insts[*m]));
+    let alt = groups.iter().enumerate().filter(|(n, _)| *n != main).map(|(_, (rep, members))| Arc::new(alt_doc(i, &insts[*rep], members.iter().map(|m| &insts[*m])))).collect();
+    let (f, l) = (&insts[0], &insts[insts.len() - 1]);
     ObjPart {
-        doc: Arc::new(EvDoc { key: i.key(), uid: i.uid.clone(), summary: i.summary.to_string(), color: i.color.clone(), cal_name: i.cal_name.clone(), cancelled: i.cancelled, occ, doc: Doc { fields, dates, cats: folded(&i.categories), ..Default::default() } }),
+        doc: Arc::new(EvDoc { key: i.key(), uid: i.uid.clone(), summary: i.summary.to_string(), color: i.color.clone(), cal_name: i.cal_name.clone(), cancelled: i.cancelled, occ, older: 0, doc: Doc { fields, dates, cats: folded(&i.categories), ..Default::default() } }),
+        alt,
         related: x.related,
         related_text: String::new(),
-        first: (i.start, !i.all_day, i.summary.to_string()),
+        first: (f.start, !f.all_day, f.summary.to_string()),
         last: (l.start, !l.all_day, l.summary.to_string()),
     }
+}
+
+/// The document of the occurrences `members` whose texts (`o`'s) differ from the series' (`s`): only the differing
+/// title, place, note and categories, the collection to narrow, and the members' dates (the series' document has
+/// only its own): a search finds each occurrence under its own title, on its own day, once.
+fn alt_doc<'a>(s: &Instance, o: &Instance, members: impl Iterator<Item = &'a Instance>) -> EvDoc {
+    let mut fields = vec![];
+    if o.summary != s.summary {
+        fields.push(Field::new("title", &o.summary, 1.0).shown());
+    }
+    if o.location != s.location {
+        fields.push(Field::new("location", &o.location, 0.75));
+    }
+    if o.categories != s.categories {
+        fields.push(Field::new("cats", &o.categories.join(", "), 0.7));
+    }
+    if o.description != s.description {
+        fields.push(Field::new("note", &o.description.chars().take(2000).collect::<String>(), 0.4));
+    }
+    fields.push(Field::collection(&o.cal_name).shown());
+    let cats = if o.categories != s.categories { folded(&o.categories) } else { vec![] };
+    let (occ, dates) = occurrences(members);
+    EvDoc { key: o.key(), uid: o.uid.clone(), summary: o.summary.to_string(), color: o.color.clone(), cal_name: o.cal_name.clone(), cancelled: o.cancelled, occ, older: 0, doc: Doc { fields, dates, cats, ..Default::default() } }
+}
+
+/// A document's occurrences (start, time label) and its date field per occurrence.
+fn occurrences<'a>(insts: impl Iterator<Item = &'a Instance>) -> (Vec<(NaiveDateTime, String)>, Vec<DateField>) {
+    let occ: Vec<(NaiveDateTime, String)> = insts.map(|i| (i.start, i.time_label())).collect();
+    let dates = occ.iter().map(|o| DateField::of("date", o.0.date(), 1.0)).collect();
+    (occ, dates)
 }
 
 async fn contact_docs(state: &AppState, abs: &[crate::domain::collections::AbInfo]) -> AppResult<Vec<CtDoc>> {

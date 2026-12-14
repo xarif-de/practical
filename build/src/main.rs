@@ -467,8 +467,18 @@ async fn stop_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-#[tokio::main]
-async fn main() {
+/// Async workers: tokio's default is one per CPU the cgroup grants (std `available_parallelism`), one under the
+/// production limit of 1000m — where any request computing on its worker held every other one, /healthz too
+/// (it/runtime.rs `healthz_answers_during_a_heavy_view`). At least two; `TOKIO_WORKER_THREADS` wins as in tokio.
+fn worker_threads() -> usize {
+    std::env::var("TOKIO_WORKER_THREADS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or_else(|| std::thread::available_parallelism().map_or(2, |n| n.get().max(2)))
+}
+
+fn main() {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(worker_threads()).enable_all().build().expect("tokio runtime").block_on(run());
+}
+
+async fn run() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("--version" | "version") => print_version(),

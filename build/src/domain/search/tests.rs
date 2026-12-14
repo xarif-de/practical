@@ -86,7 +86,7 @@ fn ev(title: &str, days_ago: &[i64], cancelled: bool) -> EvDoc {
     let now = NaiveDate::from_ymd_opt(2026, 9, 15).unwrap().and_hms_opt(12, 0, 0).unwrap();
     let mut occ: Vec<(NaiveDateTime, String)> = days_ago.iter().map(|d| (now - Duration::days(*d), format!("t{d}"))).collect();
     occ.sort();
-    EvDoc { key: format!("k/{title}/{}", days_ago.first().unwrap_or(&0)), uid: String::new(), summary: title.into(), color: String::new(), cal_name: String::new(), cancelled, occ, doc: Doc { fields: vec![Field::new("title", title, 1.0)], ..Default::default() } }
+    EvDoc { key: format!("k/{title}/{}", days_ago.first().unwrap_or(&0)), uid: String::new(), summary: title.into(), color: String::new(), cal_name: String::new(), cancelled, occ, older: 0, doc: Doc { fields: vec![Field::new("title", title, 1.0)], ..Default::default() } }
 }
 
 fn suggest_titles(evs: &[EvDoc], q: &str) -> Vec<(String, usize)> {
@@ -127,4 +127,56 @@ fn category_filters_split_off() {
     assert_eq!(split_cats("category:Geschäftlich"), (vec!["geschaftlich".to_string()], String::new()));
     assert_eq!(split_cats("zahn Kategorie:\"Team Ost\" arzt catégorie: Privat"), (vec!["team ost".to_string(), "privat".to_string()], "zahn arzt".to_string()));
     assert_eq!(split_cats("uhrzeit:10 category:"), (vec![], "uhrzeit:10".to_string()), "other words with a colon stay");
+}
+
+/// An occurrence changed on its own (RECURRENCE-ID) is found by its own title and place, and its hit is that
+/// occurrence (its day, its title); the series is found once by its own title with its own occurrences, also where
+/// such an occurrence comes first; a date query on that day finds the occurrence. The old corpus took every text of
+/// the first occurrence only.
+#[tokio::test]
+async fn an_occurrence_changed_on_its_own_is_found_by_its_own_texts() {
+    use crate::testkit::{TestApp, ics};
+    let app = TestApp::new().await;
+    app.user("alice", "Alice").await;
+    let cal = app.calendar("alice", "Kal", "#0a84ff", &["VEVENT"]).await;
+    // relative to the real clock: the corpus is today ± 730 days
+    let d0 = crate::clock::today_in(&chrono_tz::Europe::Berlin) + Duration::days(7);
+    let f = |d: NaiveDate| d.format("%Y%m%d").to_string();
+    let (a, b) = (f(d0), f(d0 + Duration::days(14)));
+    app.put_ics("alice", &cal, "jf", &ics(&format!("BEGIN:VEVENT\nUID:jf\nDTSTAMP:20260901T000000Z\nSUMMARY:Jourfix\nLOCATION:Raum 1\nDTSTART;TZID=Europe/Berlin:{a}T090000\nDTEND;TZID=Europe/Berlin:{a}T100000\nRRULE:FREQ=WEEKLY;COUNT=6\nEND:VEVENT\nBEGIN:VEVENT\nUID:jf\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:{b}T090000\nSUMMARY:Sondertermin Budget\nLOCATION:Kantine\nDTSTART;TZID=Europe/Berlin:{b}T090000\nDTEND;TZID=Europe/Berlin:{b}T100000\nEND:VEVENT"))).await;
+    app.put_ics("alice", &cal, "wr", &ics(&format!("BEGIN:VEVENT\nUID:wr\nDTSTAMP:20260901T000000Z\nSUMMARY:Wochenrunde\nDTSTART;TZID=Europe/Berlin:{a}T140000\nDTEND;TZID=Europe/Berlin:{a}T150000\nRRULE:FREQ=WEEKLY;COUNT=4\nEND:VEVENT\nBEGIN:VEVENT\nUID:wr\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:{a}T140000\nSUMMARY:Auftakt Zeppelin\nDTSTART;TZID=Europe/Berlin:{a}T140000\nDTEND;TZID=Europe/Berlin:{a}T150000\nEND:VEVENT"))).await;
+    let mut c = app.login("alice").await;
+    let hits = |v: serde_json::Value| v["events"].as_array().unwrap().iter().map(|e| format!("{} {} {}", e["summary"].as_str().unwrap(), e["date"].as_str().unwrap(), e["count"])).collect::<Vec<_>>();
+    let other = (d0 + Duration::days(14)).to_string();
+    for q in ["Sondertermin", "Kantine", "sondertermin%20kantine"] {
+        for all in ["", "&all=1&span=all"] {
+            assert_eq!(hits(c.get_json(&format!("/api/search?q={q}{all}")).await.ok().json()), [format!("Sondertermin Budget {other} 1")], "{q}{all}");
+        }
+    }
+    assert_eq!(hits(c.get_json("/api/search?q=Jourfix").await.ok().json()), [format!("Jourfix {d0} 5")]);
+    assert_eq!(hits(c.get_json("/api/search?q=Wochenrunde").await.ok().json()), [format!("Wochenrunde {} 3", d0 + Duration::days(7))]);
+    assert_eq!(hits(c.get_json("/api/search?q=Zeppelin").await.ok().json()), [format!("Auftakt Zeppelin {d0} 1")]);
+    let day = hits(c.get_json(&format!("/api/search?q={}", (d0 + Duration::days(14)).format("%d.%m.%Y"))).await.ok().json());
+    assert!(day.contains(&format!("Sondertermin Budget {other} 1")) && !day.iter().any(|h| h.starts_with("Jourfix")), "{day:?}");
+}
+
+/// A daily series running since 2015 is offered with every past occurrence counted and yesterday's or today's as the
+/// last: the suggestions read 1900 … tomorrow in one window, where the views' cap stopped the series after 2 048
+/// occurrences (mid-2020).
+#[tokio::test]
+async fn a_long_daily_series_suggests_its_true_count_and_last_day() {
+    use crate::testkit::{TestApp, vevent};
+    let app = TestApp::new().await;
+    let user = app.user("alice", "Alice").await;
+    let cal = app.calendar("alice", "P", "#336699", &["VEVENT"]).await;
+    app.put_ics("alice", &cal, "old", &vevent("old", "Yogakurs", "DTSTART;TZID=Europe/Berlin:20150101T180000\nDTEND;TZID=Europe/Berlin:20150101T190000\nRRULE:FREQ=DAILY")).await;
+    app.put_ics("alice", &cal, "new", &vevent("new", "Laufgruppe", "DTSTART;TZID=Europe/Berlin:20220101T070000\nDTEND;TZID=Europe/Berlin:20220101T080000\nRRULE:FREQ=DAILY\nEXDATE;TZID=Europe/Berlin:20220102T070000")).await;
+    let now = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap().and_hms_opt(12, 0, 0).unwrap();
+    let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+    // 18:00 today is still ahead for Yoga, 07:00 today is past for Laufgruppe (one day excluded)
+    for (q, n, last, time) in [("Yogakurs", (d("2026-12-13") - d("2015-01-01")).num_days() as usize + 1, "2026-12-13", "18:00"), ("Laufgruppe", (d("2026-12-14") - d("2022-01-01")).num_days() as usize, "2026-12-14", "07:00")] {
+        let s = suggest(&app.state, &user, q, now, chrono_tz::Europe::Berlin, "de", 3).await.unwrap();
+        let got = s.iter().find(|x| x.summary == q).map(|x| (x.count, x.last.to_string(), x.time.clone()));
+        assert_eq!(got, Some((n, last.to_string(), time.to_string())), "{q}");
+    }
 }

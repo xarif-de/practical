@@ -164,7 +164,7 @@ pub struct Suggestion {
     /// the event whose attributes the new one takes: the title's most recent past occurrence
     pub key: String,
     pub summary: String,
-    /// past occurrences of the title (every event and series with it, within the corpus' 2 years back)
+    /// past occurrences of the title (every event and series with it, since 1900: `past_events`)
     pub count: usize,
     pub last: NaiveDate,
     pub time: String,
@@ -187,26 +187,27 @@ pub async fn suggest(state: &AppState, user: &Principal, q: &str, now: NaiveDate
     Ok(suggestions(past, &query, now, limit))
 }
 
-/// Every occurrence up to tomorrow, one document per event or series with its title as the only
-/// field. Unlike the search corpus it reaches back without a limit: a title used a lot years ago
-/// is still a good template.
+/// Every occurrence up to tomorrow, one document per event or series with its title (its earliest occurrence's) as
+/// the only field. Unlike the search corpus it reaches back to 1900: a title used a lot years ago is still a good
+/// template. Occurrences before yesterday are only counted (`EvDoc::older`, the latest of them kept in `occ`): a
+/// daily series since 2015 is ~4 000 of them, and `events::past` counts them without the views' cap.
 async fn past_events(state: &AppState, user: &Principal, today: NaiveDate, tz: chrono_tz::Tz) -> AppResult<Vec<EvDoc>> {
     let t0 = Instant::now();
     let cals = events::visible_calendars(state, user, None).await?;
     let (from, to) = (NaiveDate::from_ymd_opt(1900, 1, 1).unwrap(), today + Duration::days(1));
-    let mut by_key: HashMap<String, usize> = HashMap::new();
-    let mut evs: Vec<EvDoc> = vec![];
-    let inst = events::instances(state, &cals, from, to, tz).await?;
-    let n = inst.len();
-    for i in inst {
-        let k = i.key();
-        let at = *by_key.entry(k.clone()).or_insert_with(|| {
+    let label = |(t, all_day): (NaiveDateTime, bool)| (t, if all_day { String::new() } else { t.format("%H:%M").to_string() });
+    let mut n = 0;
+    let evs: Vec<EvDoc> = events::past(state, &cals, from, today - Duration::days(1), to, tz)
+        .await?
+        .into_iter()
+        .map(|p| {
+            let i = &p.first;
+            n += p.older + p.recent.len();
             let doc = Doc { fields: vec![Field::new("title", &i.summary, 1.0)], ..Default::default() };
-            evs.push(EvDoc { key: k, uid: i.uid.clone(), summary: i.summary.to_string(), color: i.color.clone(), cal_name: i.cal_name.clone(), cancelled: i.cancelled, occ: vec![], doc });
-            evs.len() - 1
-        });
-        evs[at].occ.push((i.start, i.time_label())); // `instances` is sorted by start
-    }
+            let occ = p.latest_older.into_iter().chain(p.recent).map(label).collect();
+            EvDoc { key: i.key(), uid: i.uid.clone(), summary: i.summary.to_string(), color: i.color.clone(), cal_name: i.cal_name.clone(), cancelled: i.cancelled, older: p.older.saturating_sub(1), occ, doc }
+        })
+        .collect();
     tracing::debug!(occurrences = n, events = evs.len(), ms = t0.elapsed().as_millis() as u64, "past events for suggestions");
     Ok(evs)
 }
@@ -215,8 +216,9 @@ pub(super) fn suggestions(events: &[EvDoc], q: &Query, now: NaiveDateTime, limit
     // folded title → (past occurrences, score, index of the event with the latest one, that occurrence)
     let mut groups: HashMap<String, (usize, f32, usize, &(NaiveDateTime, String))> = HashMap::new();
     for (i, e) in events.iter().enumerate().filter(|(_, e)| !e.cancelled) {
-        let past = e.occ.partition_point(|o| o.0 < now); // `occ` is sorted
-        let (Some(last), Some(title)) = (past.checked_sub(1).map(|p| &e.occ[p]), e.doc.fields.first()) else { continue };
+        let shown = e.occ.partition_point(|o| o.0 < now); // `occ` is sorted
+        let (Some(last), Some(title)) = (shown.checked_sub(1).map(|p| &e.occ[p]), e.doc.fields.first()) else { continue };
+        let past = e.older + shown;
         let score = field_score(q, title);
         if score == 0.0 {
             continue;

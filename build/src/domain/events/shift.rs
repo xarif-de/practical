@@ -5,7 +5,7 @@
 //!   override's RECURRENCE-ID/DTSTART/DTEND, absolute alarm triggers.
 //! - One occurrence of a series (a target): its override is shifted, else one is written — the master without its
 //!   rule, RECURRENCE-ID in the master's DTSTART form (caldata refuses another), DTEND = new start + the master's
-//!   duration (the expansion's instance rule, `ical::expand_recurrence` `recurid + duration`).
+//!   duration (the expansion's instance rule for an occurrence without THISANDFUTURE shift, `ical::each_occurrence`).
 //! - TZID and floating values move on their own wall clock; UTC values of a series in its rule's zone (its DTSTART's
 //!   TZID, else UTC: caldata runs floating and whole-day rules at UTC), a single event's and one occurrence's in the
 //!   user's (the time the views show stays across a DST change).

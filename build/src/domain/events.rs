@@ -4,8 +4,8 @@
 //!
 //! - [`instances`] expands a window; [`InstanceCache`] keeps exact windows, [`DensityCache`] the per-month
 //!   counts of a year, [`ObjMetaCache`] (detail.rs) per-object metadata for the pickers.
-//! - The expansion (`ical::expand_recurrence`, caldata 0.18's rule) builds occurrences without VALARMs, so a series'
-//!   instances get the master's.
+//! - The expansion (`ical::each_occurrence`: overrides by their own span, THISANDFUTURE, nominal DURATION, PERIOD
+//!   RDATEs) builds occurrences without VALARMs, so a series' instances get the master's.
 //! - Saving keeps what the editor does not model (ics.rs): only the properties in `MANAGED` are rewritten;
 //!   every other line and component is copied verbatim, a VALARM keeps its position, RECURRENCE-ID overrides
 //!   stay untouched (test `unchanged_save_keeps_every_property`). A changed DESCRIPTION drops Outlook's
@@ -167,22 +167,8 @@ fn instance_from(ev: &IcalEvent, cal: &CalInfo, object_id: &str, tz: chrono_tz::
 }
 
 fn instance_with(ev: &IcalEvent, text: &MasterText, cal: &CalInfo, object_id: &str, tz: chrono_tz::Tz, recurring: bool, (alarms, triggers): (Vec<i64>, Vec<Trigger>)) -> Instance {
-    let (start, all_day) = ical::local(&ev.dtstart.0, tz);
-    let end = if all_day {
-        // Whole days: DTEND is an exclusive DATE. Go through the duration, not the converted
-        // DTEND — the expansion gives an all-day occurrence DTEND = `recurrence-id + duration` as a
-        // UTC DateTime (`ical::expand_recurrence`) that ical::local would shift into the zone
-        // (+2 h in summer → the instance spilled into the next day).
-        let days = ev.get_effective_duration().map(|d| d.num_days()).filter(|d| *d > 0).unwrap_or(1);
-        start.checked_add_signed(Duration::days(days)).unwrap_or(start)
-    } else {
-        match (&ev.dtend, ev.get_effective_duration()) {
-            (Some(e), _) => ical::local(&e.0, tz).0,
-            (None, Some(d)) => start.checked_add_signed(d).unwrap_or(start),
-            (None, None) => start,
-        }
-        .max(start)
-    };
+    // whole days through the duration, not the converted DTEND (`ical::span`)
+    let (start, end, all_day) = ical::span(&ev.dtstart.0, ev.dtend.as_ref().map(|e| &e.0), ev.get_effective_duration(), tz);
     Instance {
         principal: cal.principal.clone(),
         cal_id: cal.id.clone(),
@@ -241,7 +227,7 @@ pub async fn instances(state: &AppState, cals: &[CalInfo], start: NaiveDate, end
                 // without the calendar's name and colour: those change without the synctoken (filled in below)
                 let bare = CalInfo { displayname: String::new(), color: String::new(), is_group: false, ..cal.clone() };
                 // sorted alone: the merged list below then sorts as runs, with the same (stable) result
-                let mut p = expand(state, &bare, start, end, tz, None).await?;
+                let mut p = expand(state, &bare, start, end, tz, false).await?.0;
                 sort_instances(&mut p);
                 p.shrink_to_fit();
                 let p = std::sync::Arc::new(p);
@@ -285,14 +271,14 @@ fn sort_instances(v: &mut [Instance]) {
     v.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
 }
 
-/// Instances one `expand` call keeps at most: the expansion stops a series at 2 048 occurrences per window
-/// (`ical::expand_recurrence`), so only many such series together reach it — then the rest of the calendar is
+/// Instances one `expand` call keeps at most: the expansion stops a series at `ical::EXPAND_CAP` occurrences per
+/// window, so only many such series together reach it — then the rest of the calendar is
 /// left out of that window (logged) rather than the process running out of memory (192 MiB in prod).
 pub(crate) const EXPAND_MAX: usize = 50_000;
 
 /// A master whose properties beyond what the expansion needs (`LIGHT_KEEP`) exceed this many bytes is
 /// expanded from a light copy (`light_master`): the expansion clones every property of the master into every
-/// generated occurrence (`ical::expand_recurrence`), a 20 KB DESCRIPTION 2 048 times = 40 MB per view.
+/// generated occurrence (`ical::Occ::event`), a 20 KB DESCRIPTION 2 048 times = 40 MB per view.
 const LIGHT_MIN_BYTES: usize = 2048;
 
 /// What the expansion and `instance_with` read of a generated occurrence: dates, rule parts, UID, DTSTAMP.
@@ -374,18 +360,30 @@ pub(crate) fn per_object<T>(key: &str, f: impl FnOnce() -> T) -> Option<T> {
 }
 
 /// One calendar's instances touching [start, end), unsorted (in the store's object order), and with
-/// `extras` the `SearchExtra` of every object read.
-async fn expand(state: &AppState, cal: &CalInfo, start: NaiveDate, end: NaiveDate, tz: chrono_tz::Tz, mut extras: Option<&mut std::collections::HashMap<String, SearchExtra>>) -> AppResult<Vec<Instance>> {
-    let Some((start, end)) = clamp_window(start, end) else { return Ok(vec![]) };
-    let ws = ical::to_utc(start.and_time(chrono::NaiveTime::MIN), tz) - Duration::days(1);
-    let we = ical::to_utc(end.and_time(chrono::NaiveTime::MIN), tz) + Duration::days(1);
-    let win_start = start.and_time(chrono::NaiveTime::MIN);
-    let win_end = end.and_time(chrono::NaiveTime::MIN);
-    let mut out = vec![];
+/// `extras` the `SearchExtra` of every object read. The expansion runs on tokio's blocking pool: a long series
+/// would otherwise hold an async worker (production has one: CPU limit 1000m) and every other request with it.
+async fn expand(state: &AppState, cal: &CalInfo, start: NaiveDate, end: NaiveDate, tz: chrono_tz::Tz, extras: bool) -> AppResult<(Vec<Instance>, std::collections::HashMap<String, SearchExtra>)> {
+    let Some((start, end)) = clamp_window(start, end) else { return Ok(Default::default()) };
     let objs = state.collections().query(&cal.auth, CalendarQuery { time_start: Some(start), time_end: Some(end) }).await?;
+    if objs.is_empty() {
+        return Ok(Default::default());
+    }
+    let cal = cal.clone();
+    offload(move || expand_objects(objs, &cal, start, end, tz, extras)).await
+}
+
+/// `f` on tokio's blocking pool (CPU-bound work: expansions, the search corpus beyond the window).
+pub(crate) async fn offload<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Internal(format!("expansion task: {e}")))
+}
+
+/// `expand`'s work on the objects the store returned for [start, end) (clamped).
+fn expand_objects(objs: Vec<(String, CalendarObject)>, cal: &CalInfo, start: NaiveDate, end: NaiveDate, tz: chrono_tz::Tz, extras: bool) -> (Vec<Instance>, std::collections::HashMap<String, SearchExtra>) {
+    let win = (start.and_time(chrono::NaiveTime::MIN), end.and_time(chrono::NaiveTime::MIN));
+    let (mut out, mut x) = (vec![], std::collections::HashMap::new());
     for (id, obj) in objs {
         let key = format!("{}/{}/{id}", cal.principal, cal.id);
-        if let Some(x) = extras.as_deref_mut() {
+        if extras {
             x.insert(key.clone(), per_object(&key, || search_extra(&obj)).unwrap_or_default());
         }
         if out.len() >= EXPAND_MAX {
@@ -395,26 +393,38 @@ async fn expand(state: &AppState, cal: &CalInfo, start: NaiveDate, end: NaiveDat
             break;
         }
         let before = out.len();
-        if per_object(&key, || expand_object(&obj, cal, &id, tz, (ws, we), (win_start, win_end), LIGHT_MIN_BYTES, &mut out)).is_none() {
-            out.truncate(before);
+        match per_object(&key, || expand_object(&obj, cal, &id, tz, win, LIGHT_MIN_BYTES, &mut out)) {
+            None => out.truncate(before),
+            Some(true) => log_cut(&key),
+            Some(false) => {}
         }
     }
     out.truncate(EXPAND_MAX);
-    Ok(out)
+    (out, x)
 }
 
-/// `light_min`: `LIGHT_MIN_BYTES` (tests force both paths with 0 and `usize::MAX`).
-#[allow(clippy::too_many_arguments)]
-fn expand_object(obj: &CalendarObject, cal: &CalInfo, id: &str, tz: chrono_tz::Tz, (ws, we): (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>), (win_start, win_end): (NaiveDateTime, NaiveDateTime), light_min: usize, out: &mut Vec<Instance>) {
-    let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else { return };
+/// Logs once per object that `ical::EXPAND_BUDGET` cut its series.
+fn log_cut(key: &str) {
+    if first_time(format!("{key} cut")) {
+        tracing::warn!("object {key}: its rule has more than {} dates before the window, the series is cut there", ical::EXPAND_BUDGET);
+    }
+}
+
+/// The instances of one object a view of `[win_start, win_end)` shows (`ical::Sel::Touching`: every occurrence
+/// overlapping it, an override by its own span, at most `ical::EXPAND_CAP` of them), appended to `out`; whether
+/// `ical::EXPAND_BUDGET` cut the series. `light_min`: `LIGHT_MIN_BYTES` (tests force both paths with 0 and
+/// `usize::MAX`).
+fn expand_object(obj: &CalendarObject, cal: &CalInfo, id: &str, tz: chrono_tz::Tz, (win_start, win_end): (NaiveDateTime, NaiveDateTime), light_min: usize, out: &mut Vec<Instance>) -> bool {
+    let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else { return false };
     let recurring = ical::has_rules(main);
-    // the expansion builds generated instances without VALARMs (`ical::expand_recurrence`), so a series
+    // the expansion builds generated instances without VALARMs (`ical::Occ::event`), so a series
     // would never remind; an instance without own alarms takes the master's
     let master_alarms = (alarm_offsets(main), Trigger::of_event(main, tz));
     let light = if recurring && heavy_bytes(main) > light_min { light_master(&obj.get_ics()) } else { None };
-    let expanded = match light.as_ref().map(|l| l.get_inner().get_inner()) {
-        Some(CalendarInnerData::Event(lm, lov)) => expand_series(lm, ws, we, lov),
-        _ => expand_series(main, ws, we, overrides),
+    let sel = ical::Sel::Touching(win_start, win_end, tz);
+    let (expanded, cut) = match light.as_ref().map(|l| l.get_inner().get_inner()) {
+        Some(CalendarInnerData::Event(lm, lov)) => ical::expand(lm, lov, sel),
+        _ => ical::expand(main, overrides, sel),
     };
     let master_text = light.is_some().then(|| MasterText::of(main));
     for ev in &expanded {
@@ -423,51 +433,93 @@ fn expand_object(obj: &CalendarObject, cal: &CalInfo, id: &str, tz: chrono_tz::T
             Some(t) if ical::prop(ev, LIGHT_MARK).is_some() => instance_with(ev, t, cal, id, tz, recurring, alarms),
             _ => instance_from(ev, cal, id, tz, recurring, alarms),
         };
+        // an event without recurrence set comes with all its components (`ical::each_occurrence`)
         if inst.start < win_end && inst.end > win_start || (inst.start == inst.end && inst.start >= win_start && inst.start < win_end) {
             out.push(inst);
             if out.len() >= EXPAND_MAX {
-                return;
+                return cut;
             }
         }
     }
-}
-
-/// `ical::expand_recurrence` with the whole-day overrides applied here: caldata 0.18.0 never applied one (its
-/// generated RECURRENCE-ID `CalDate(d, Tz::utc())` never equalled a parsed `CalDate(d, Tz::Local)`), so another
-/// client's moved or renamed occurrence of an all-day series stayed the series' (test
-/// `allday_date_override_replaces_its_occurrence`). Each such override (RANGE=THIS; a THISANDFUTURE one goes to the
-/// expansion, which matches whole days since caldata 0.19's `CalDate` carries no zone) replaces the generated
-/// occurrence of its date, as for a date-time one: only beside that occurrence, so an override whose own date is
-/// outside the window is not shown.
-fn expand_series(main: &IcalEvent, ws: chrono::DateTime<chrono::Utc>, we: chrono::DateTime<chrono::Utc>, overrides: &[IcalEvent]) -> Vec<IcalEvent> {
-    let rid = |e: &IcalEvent| ical::prop(e, "RECURRENCE-ID").and_then(|r| match When::parse(&r.value) { Some(When::Date(d)) if r.params.get_param("RANGE").is_none_or(|x| !x.eq_ignore_ascii_case("THISANDFUTURE")) => Some(d), _ => None });
-    let (dated, rest): (Vec<&IcalEvent>, Vec<&IcalEvent>) = overrides.iter().partition(|o| rid(o).is_some());
-    if dated.is_empty() {
-        return ical::expand_recurrence(main, Some(ws), Some(we), overrides);
-    }
-    let rest: Vec<IcalEvent> = rest.into_iter().cloned().collect();
-    let mut out = ical::expand_recurrence(main, Some(ws), Some(we), &rest);
-    for ev in &mut out {
-        if let Some(o) = rid(ev).and_then(|d| dated.iter().find(|o| rid(o) == Some(d))) {
-            *ev = (*o).clone().to_utc_or_local();
-        }
-    }
-    out
+    cut
 }
 
 /// One object's instances touching [start, end), read as `expand` reads them (window clamped, a panic of the
 /// object caught, at most `EXPAND_MAX`): the search corpus re-reads single objects (`search::cal_part_update`).
 pub(crate) fn object_instances(obj: &CalendarObject, cal: &CalInfo, id: &str, start: NaiveDate, end: NaiveDate, tz: chrono_tz::Tz) -> Vec<Instance> {
     let Some((start, end)) = clamp_window(start, end) else { return vec![] };
-    let ws = ical::to_utc(start.and_time(chrono::NaiveTime::MIN), tz) - Duration::days(1);
-    let we = ical::to_utc(end.and_time(chrono::NaiveTime::MIN), tz) + Duration::days(1);
-    let (win_start, win_end) = (start.and_time(chrono::NaiveTime::MIN), end.and_time(chrono::NaiveTime::MIN));
+    let win = (start.and_time(chrono::NaiveTime::MIN), end.and_time(chrono::NaiveTime::MIN));
     let mut out = vec![];
     let key = format!("{}/{}/{id}", cal.principal, cal.id);
-    if per_object(&key, || expand_object(obj, cal, id, tz, (ws, we), (win_start, win_end), LIGHT_MIN_BYTES, &mut out)).is_none() {
-        out.clear();
+    match per_object(&key, || expand_object(obj, cal, id, tz, win, LIGHT_MIN_BYTES, &mut out)) {
+        None => out.clear(),
+        Some(true) => log_cut(&key),
+        Some(false) => {}
     }
     out
+}
+
+/// One event or series as the title suggestions read its past (`search::suggest`): every occurrence touching
+/// `[from, to)` (`ical::Sel::Touching`), those starting before `split` only counted, the others listed — no cap
+/// (`ical::EXPAND_BUDGET` bounds the iteration: past it the count is short).
+pub struct Past {
+    /// the earliest occurrence (title, colour, calendar, UID as a view shows them)
+    pub first: Instance,
+    /// occurrences starting before `split`, and the latest of them: (local start, whole day)
+    pub older: usize,
+    pub latest_older: Option<(NaiveDateTime, bool)>,
+    /// the others: (local start, whole day), sorted
+    pub recent: Vec<(NaiveDateTime, bool)>,
+}
+
+/// `Past` of every event and series of `cals` with an occurrence in `[from, to)`, ordered by first occurrence.
+pub async fn past(state: &AppState, cals: &[CalInfo], from: NaiveDate, split: NaiveDate, to: NaiveDate, tz: chrono_tz::Tz) -> AppResult<Vec<Past>> {
+    let mut out = vec![];
+    let Some((from, to)) = clamp_window(from, to) else { return Ok(out) };
+    for cal in cals.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
+        let objs = state.collections().query(&cal.auth, CalendarQuery { time_start: Some(from), time_end: Some(to) }).await?;
+        if objs.is_empty() {
+            continue;
+        }
+        let c = cal.clone();
+        out.extend(offload(move || objs.iter().filter_map(|(id, obj)| {
+            let key = format!("{}/{}/{id}", c.principal, c.id);
+            per_object(&key, || past_of(obj, &c, id, from, split, to, tz)).flatten()
+        }).collect::<Vec<_>>()).await?);
+    }
+    out.sort_by(|a, b| a.first.start.cmp(&b.first.start).then(b.first.all_day.cmp(&a.first.all_day)).then(a.first.summary.cmp(&b.first.summary)));
+    Ok(out)
+}
+
+fn past_of(obj: &CalendarObject, cal: &CalInfo, id: &str, from: NaiveDate, split: NaiveDate, to: NaiveDate, tz: chrono_tz::Tz) -> Option<Past> {
+    let CalendarInnerData::Event(main, overrides) = obj.get_inner().get_inner() else { return None };
+    let (win_start, win_end, split) = (from.and_time(chrono::NaiveTime::MIN), to.and_time(chrono::NaiveTime::MIN), split.and_time(chrono::NaiveTime::MIN));
+    let (mut first, mut older, mut latest_older, mut recent): (Option<(NaiveDateTime, IcalEvent)>, usize, Option<(NaiveDateTime, bool)>, Vec<(NaiveDateTime, bool)>) = (None, 0, None, vec![]);
+    let cut = ical::each_occurrence(main, overrides, ical::Sel::Touching(win_start, win_end, tz), |o| {
+        let (s, e, all_day) = o.span(tz);
+        // an event without recurrence set comes with all its components unfiltered
+        if !(s < win_end && e > win_start || (s == e && s >= win_start && s < win_end)) {
+            return true;
+        }
+        if first.as_ref().is_none_or(|f| s < f.0) {
+            first = Some((s, o.event()));
+        }
+        if s < split {
+            older += 1;
+            if latest_older.is_none_or(|l| s > l.0) {
+                latest_older = Some((s, all_day));
+            }
+        } else {
+            recent.push((s, all_day));
+        }
+        true
+    });
+    if cut {
+        log_cut(&format!("{}/{}/{id}", cal.principal, cal.id));
+    }
+    let (_, ev) = first?;
+    recent.sort();
+    Some(Past { first: instance_from(&ev, cal, id, tz, ical::has_rules(main), (vec![], vec![])), older, latest_older, recent })
 }
 
 /// `search_extra` of one object, a panic caught as `expand` catches it (none: the default).
@@ -480,9 +532,8 @@ type WinKey = (String, i64, chrono_tz::Tz, NaiveDate, NaiveDate);
 
 /// Expanded instances per (calendar, synctoken, zone, window): the calendar views, the endless lists
 /// and the reminder loop ask for the same windows again until something in the calendar changes —
-/// RustiCal moves the synctoken on every object write. Exact windows only: caldata's expansion depends
-/// on the window (a THISANDFUTURE override before it, the 2048-occurrence cap), so a wider entry is
-/// never cut down to a narrower one. Least recently used entries go first above `INSTANCE_CACHE_BYTES`
+/// RustiCal moves the synctoken on every object write. Exact windows only: the expansion depends on the
+/// window (`ical::EXPAND_CAP` counts what it shows), so a wider entry is never cut down to a narrower one. Least recently used entries go first above `INSTANCE_CACHE_BYTES`
 /// (estimated heap); an entry above a quarter of it (a lifetime of history) is not kept.
 #[derive(Default)]
 pub struct InstanceCache(std::sync::Mutex<InstEntries>);
@@ -550,7 +601,9 @@ pub async fn instances_with_extras(state: &AppState, cals: &[CalInfo], start: Na
     let mut out = vec![];
     let mut extras = std::collections::HashMap::new();
     for cal in cals.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
-        out.extend(expand(state, cal, start, end, tz, Some(&mut extras)).await?);
+        let (inst, x) = expand(state, cal, start, end, tz, true).await?;
+        out.extend(inst);
+        extras.extend(x);
     }
     sort_instances(&mut out);
     Ok((out, extras))
@@ -643,6 +696,9 @@ impl DensityCache {
 
 #[cfg(test)]
 mod pinned;
+
+#[cfg(test)]
+mod recurrence;
 
 #[cfg(test)]
 mod tests;
