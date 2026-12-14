@@ -152,9 +152,10 @@ async fn no_raw_sql_on_rusticals_object_and_share_tables() {
         assert_eq!(n, 1, "no table {t} in RustiCal's store: update this list");
     }
     // read-only, each binding the collection's owner and id (`Authorized::owner()/id()`): the search index, the
-    // history's ingest, the contacts' card reads, the UID → id lookup that includes the trash (`Collections::id_of_uid`,
-    // `trashed_ids_by_uid`: the store reads a trashed object only by id)
-    let allowed: BTreeMap<&str, usize> = [("domain/search/index.rs", 1), ("domain/history/ingest.rs", 6), ("domain/contacts/vcard.rs", 3), ("state.rs", 2)].into();
+    // history's ingest, the contacts' card reads (live ones the store hides, the trash bin's: `contacts::trashed_cards`),
+    // the UID → id lookup that includes the trash (`Collections::id_of_uid`, `trashed_ids_by_uid`: the store reads a
+    // trashed object only by id)
+    let allowed: BTreeMap<&str, usize> = [("domain/search/index.rs", 1), ("domain/history/ingest.rs", 6), ("domain/contacts/vcard.rs", 4), ("state.rs", 2)].into();
     let (mut got, mut share_hits) = (BTreeMap::new(), vec![]);
     for (path, src) in files() {
         if path.starts_with("it/") || path.ends_with("pinned.rs") || path == "testkit.rs" {

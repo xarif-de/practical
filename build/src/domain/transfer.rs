@@ -487,7 +487,20 @@ pub async fn import_addressbook(state: &AppState, user: &Principal, principal: &
     // every stored card, also one caldata rejects (`contacts::ab_cards`), by its UID line
     let stored = crate::domain::contacts::ab_cards(state, &ab).await?;
     let mut taken: std::collections::HashSet<String> = stored.iter().map(|(id, _)| id.clone()).collect();
-    let known: std::collections::HashMap<String, String> = stored.into_iter().filter_map(|(id, vcf)| crate::domain::contacts::raw_lines(&vcf).into_iter().find(|l| l.name == "UID").map(|l| (l.value, id))).collect();
+    let uid_of = |vcf: &str| crate::domain::contacts::raw_lines(vcf).into_iter().find(|l| l.name == "UID").map(|l| l.value);
+    let mut known: std::collections::HashMap<String, String> = stored.into_iter().filter_map(|(id, vcf)| uid_of(&vcf).map(|u| (u, id))).collect();
+    // the trash bin's names are taken too, as in `import_calendar` and the contact move (`contacts::move_name`): a card
+    // under the name of a trashed one of another UID would overwrite it. A trashed card of the same UID comes back as
+    // the imported one in an own book (a live one of it wins); through a share the owner's trash is not the sharee's
+    // to write (test `it::sharing::a_contact_import_spares_a_trashed_card`)
+    for (id, vcf) in crate::domain::contacts::trashed_cards(state, &ab).await? {
+        if ab.is_own()
+            && let Some(u) = uid_of(&vcf)
+        {
+            known.entry(u).or_insert_with(|| id.clone());
+        }
+        taken.insert(id);
+    }
     let ids = import_ids(cards.iter().map(|(uid, _)| uid.as_str()), &known, &mut taken);
     for ((_, obj), id) in cards.into_iter().zip(ids) {
         state.collections().put_address_object(&ab, &id, obj, true, None).await?;

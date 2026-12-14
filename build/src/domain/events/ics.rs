@@ -143,7 +143,8 @@ pub fn split_component(ics: &str, comp: &str) -> (RawMaster, Vec<String>) {
 /// How a stored DTSTART writes its date-times (RFC 5545 §3.3.5). The editor's times are in the writer's zone; an
 /// update writes them in the stored form again (`write`), so a series kept in another zone or in UTC keeps its wall
 /// clock and with it the days its RRULE's BYDAY names (it/api_events.rs `a_save_keeps_the_stored_zone`). A new event, a
-/// stored DATE and a TZID no Olson zone matches take the writer's zone (TZID). Tasks write DTSTART/DUE the same way
+/// stored DATE and a TZID no zone matches take the writer's zone (TZID); a proprietary one caldata maps (Outlook's
+/// `W. Europe Standard Time`, `ical::tzid_zone`) is written under its Olson name. Tasks write DTSTART/DUE the same way
 /// (tasks/write.rs `stamp_line`, it/api_more.rs `a_task_save_keeps_its_stored_zone`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TimeForm {

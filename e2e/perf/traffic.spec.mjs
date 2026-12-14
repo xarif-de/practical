@@ -8,7 +8,7 @@ import { test, expect } from '../lib/test.mjs';
 if (process.env.E2E_LAT_SAVEDATA === '1') test.beforeEach(({ page }) => page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'connection', { configurable: true, get: () => ({ saveData: true }) })));
 
 test('traffic: a minute of browsing the calendar', async ({ page }) => {
-  const live = page.waitForResponse(r => r.url().endsWith('/api/changes'));
+  const live = page.waitForResponse(r => new URL(r.url()).pathname === '/api/changes');
   await page.goto('/calendar?view=month&date=2026-10-14');
   await live;
   const n = { navigations: 9, fragments: 0, prefetches: 0, cookies: 0, requests: 0 }; // 6 page turns + 3 view switches

@@ -849,3 +849,42 @@ async fn a_sharee_changes_only_its_own_view_and_never_the_share() {
     assert!(stored_card(app, "bob", &w.team_ab, "tina").await.contains("Tina Team"), "and his address book");
     assert_eq!(app.state.collections().addressbook_shares(&ab).await.unwrap().len(), 1, "dave's share is untouched");
 }
+
+/// Fails on the code before: a move between two paths of one calendar or address book (a share's copy in a group the
+/// owner belongs to → the owner's own) found the object itself in the "target" and was refused (409 err-move-uid /
+/// err-move-uid-contact). Now it is a save in place: same id, the change written, nothing duplicated or trashed.
+#[tokio::test]
+async fn a_move_within_one_book_or_calendar_saves_in_place() {
+    let w = seed_shared().await;
+    let app = &w.s.app;
+    let mut alice = app.login("alice").await;
+    for (kind, id) in [("calendars", w.s.privat.clone()), ("addressbooks", w.s.freunde.clone())] {
+        let r = alice.post_form(&format!("/settings/{kind}/alice/{id}/share"), &[("sharee", "group.familie"), ("access", "write")]).await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{kind}: {}", r.body);
+    }
+    let o = app.principal("alice").await;
+    let c = app.state.collections();
+    let cal = crate::domain::collections::ensure_calendar(&app.state, &o, "alice", &w.s.privat, crate::state::Need::Own).await.unwrap();
+    let cal_copy = c.calendar_shares(&cal).await.unwrap().into_iter().find(|x| x.sharee == "group.familie").unwrap().name;
+    let ab = crate::domain::collections::ensure_addressbook(&app.state, &o, "alice", &w.s.freunde, crate::state::Need::Own).await.unwrap();
+    let ab_copy = c.addressbook_shares(&ab).await.unwrap().into_iter().find(|x| x.sharee == "group.familie").unwrap().name;
+    // the event: read through the group's copy, "moved" to alice's own Privat with a new title
+    let path = format!("/api/events/group.familie/{cal_copy}/utc");
+    let mut d = alice.get_json(&path).await.ok().json();
+    (d["principal"], d["cal_id"], d["summary"]) = (json!("alice"), json!(w.s.privat), json!("Abendessen neu"));
+    let r = alice.json(Method::PUT, &path, d).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.json()["id"], "utc");
+    assert!(stored(app, "alice", &w.s.privat, "utc").await.contains("SUMMARY:Abendessen neu"));
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM calendarobjects WHERE principal = 'alice' AND cal_id = ? AND uid = 'utc'").bind(&w.s.privat).fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(n, 1, "one object, none trashed");
+    // the card the same way
+    let path = format!("/api/contacts/group.familie/{ab_copy}/anna");
+    let mut d = alice.get_json(&path).await.ok().json();
+    (d["principal"], d["ab_id"], d["nickname"]) = (json!("alice"), json!(w.s.freunde), json!("Anni"));
+    let r = alice.json(Method::PUT, &path, d).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.json()["id"], "anna");
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as("SELECT vcf, deleted_at FROM addressobjects WHERE principal = 'alice' AND addressbook_id = ? AND vcf LIKE '%UID:anna%'").bind(&w.s.freunde).fetch_all(&app.state.db).await.unwrap();
+    assert!(rows.len() == 1 && rows[0].1.is_none() && rows[0].0.contains("NICKNAME:Anni"), "{rows:?}");
+}

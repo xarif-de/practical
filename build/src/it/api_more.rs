@@ -191,6 +191,19 @@ async fn contact_create_read_vcf_update_move_delete() {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
 
+/// Fails on the code before: a card's PO box and extended address (ADR components 1 and 2, since they have fields of
+/// their own) were left out of the search's address field, so a search for them found nothing.
+#[tokio::test]
+async fn search_finds_a_card_by_po_box_and_extended_address() {
+    let s = seed().await;
+    s.app.put_vcf("alice", &s.freunde, "post", "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:post\r\nFN:Paula Post\r\nN:Post;Paula;;;\r\nADR;TYPE=work:Postfach 4711;Gebäude Quarzhof;Hauptstr. 5;Dresden;Sachsen;01067;Deutschland\r\nEND:VCARD\r\n").await;
+    let mut c = s.app.login("alice").await;
+    for q in ["4711", "quarzhof", "hauptstr"] {
+        let r = c.get_json(&format!("/api/search?q={q}")).await.ok().json();
+        assert_eq!(r["contacts"][0]["name"], "Paula Post", "{q}: {r}");
+    }
+}
+
 #[tokio::test]
 async fn search_api_and_history() {
     let s = seed().await;

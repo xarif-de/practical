@@ -509,7 +509,8 @@ async fn contact_docs(state: &AppState, abs: &[crate::domain::collections::AbInf
         let bday = !c.birthday.is_empty();
         let sub = if bday { c.birthday_label() } else if !c.org.is_empty() { c.org.clone() } else { c.category() };
         let join = |v: &[contacts::Typed]| v.iter().map(|t| t.value.as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
-        let places: Vec<String> = c.addresses.iter().map(|a| format!("{} {}", a.street, a.city).trim().to_string()).filter(|s| !s.is_empty()).collect();
+        // PO box and extended address (building, c/o) too: before they had their own fields they were part of the street
+        let places: Vec<String> = c.addresses.iter().map(|a| [a.pobox.as_str(), a.ext.as_str(), a.street.as_str(), a.city.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty()).collect();
         let regions: Vec<String> = c.addresses.iter().map(|a| format!("{} {} {}", a.code, a.region, a.country).split_whitespace().collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty()).collect();
         let fields = vec![
             Field::new("name", &c.full_name, 1.0).shown(),

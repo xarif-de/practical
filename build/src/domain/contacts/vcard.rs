@@ -253,6 +253,13 @@ pub(super) async fn unparsed_cards(state: &AppState, ab: &Authorized, have: &(dy
     Ok(rows.iter().map(|r| (sqlx::Row::get::<String, _>(r, "id"), sqlx::Row::get::<String, _>(r, "vcf"))).filter(|(id, _)| !have(id)).collect())
 }
 
+/// Every card of an address book's trash bin as (id, stored text), through a share the owner's: their names are taken
+/// (a write under one would overwrite that card: `put_address_object` replaces the row of the id given, trashed too).
+pub async fn trashed_cards(state: &AppState, ab: &Authorized) -> AppResult<Vec<(String, String)>> {
+    let rows = sqlx::query("SELECT id, vcf FROM addressobjects WHERE principal = ? AND addressbook_id = ? AND deleted_at IS NOT NULL").bind(ab.owner()).bind(ab.id()).fetch_all(&state.db).await?;
+    Ok(rows.iter().map(|r| (sqlx::Row::get::<String, _>(r, "id"), sqlx::Row::get::<String, _>(r, "vcf"))).collect())
+}
+
 /// Every card of an address book as (id, stored text): the store's, plus those it hides (`unparsed_cards`).
 pub async fn ab_cards(state: &AppState, ab: &Authorized) -> AppResult<Vec<(String, String)>> {
     let mut out: Vec<(String, String)> = state.collections().address_objects(ab).await?.into_iter().map(|(id, o)| (id, o.get_vcf().to_string())).collect();

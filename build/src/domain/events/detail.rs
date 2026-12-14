@@ -75,7 +75,8 @@ pub async fn event_detail_scoped(state: &AppState, auth: &crate::state::Authoriz
     let Some(at) = at else { return detail_of(&obj, auth, object_id, tz, read_only) };
     if following {
         let split = split_point(&obj, at, tz)?;
-        return following_detail(&obj, detail_of(&obj, auth, object_id, tz, read_only)?, split, tz);
+        let template = following_template_detail(&obj, auth, object_id, split, tz, read_only)?.map(|(d, _)| d);
+        return following_detail(&obj, detail_of(&obj, auth, object_id, tz, read_only)?, template, split, tz);
     }
     let (one, _) = occurrence_object(&obj, at, tz)?;
     let mut d = detail_of(&one, auth, object_id, tz, read_only)?;

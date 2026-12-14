@@ -62,7 +62,7 @@ async fn edit(c: &mut Client, path: &str, f: impl FnOnce(&mut Value)) {
 }
 
 /// A VTIMEZONE as Outlook exports it (a Windows zone name no Olson zone matches).
-const OUTLOOK_TZ: &str = "BEGIN:VTIMEZONE\nTZID:W. Europe Standard Time\nBEGIN:STANDARD\nDTSTART:16010101T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\nEND:STANDARD\nBEGIN:DAYLIGHT\nDTSTART:16010101T020000\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0200\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\nEND:DAYLIGHT\nEND:VTIMEZONE";
+pub(super) const OUTLOOK_TZ: &str = "BEGIN:VTIMEZONE\nTZID:W. Europe Standard Time\nBEGIN:STANDARD\nDTSTART:16010101T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\nEND:STANDARD\nBEGIN:DAYLIGHT\nDTSTART:16010101T020000\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0200\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\nEND:DAYLIGHT\nEND:VTIMEZONE";
 
 fn apple_event() -> String {
     ics("BEGIN:VEVENT\nCREATED:20260901T080000Z\nDTEND;TZID=Europe/Berlin:20261021T110000\nDTSTAMP:20260901T080000Z\nDTSTART;TZID=Europe/Berlin:20261021T100000\nLAST-MODIFIED:20260901T080000Z\nLOCATION:Rathaus\\nDr.-Külz-Ring 19\\n01067 Dresden\nSEQUENCE:0\nSUMMARY:Planung\nTRANSP:OPAQUE\nUID:6A1B2C3D-4E5F-4A1B-9C2D-0E1F2A3B4C5D\nURL;VALUE=URI:https://example.org/termin\nX-APPLE-CREATOR-IDENTITY:com.apple.mobilecal\nX-APPLE-CREATOR-TEAM-IDENTITY:0000000000\nX-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-ADDRESS=\"Dr.-Külz-Ring 19\\n01067 Dresden\";X-APPLE-RADIUS=70;X-TITLE=Rathaus:geo:51.049,13.738\nORGANIZER;CN=Bob Muster;EMAIL=bob@example.org:urn:uuid:0b3c1a2e-1111-4222-8333-944445555666\nATTENDEE;CN=Bob Muster;CUTYPE=INDIVIDUAL;EMAIL=bob@example.org;PARTSTAT=ACCEPTED;ROLE=CHAIR:urn:uuid:0b3c1a2e-1111-4222-8333-944445555666\nATTENDEE;CN=Kein Postfach;CUTYPE=INDIVIDUAL;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:invalid:nomail\nATTENDEE;CN=Alice Beispiel;CUTYPE=INDIVIDUAL;EMAIL=alice@example.org;PARTSTAT=ACCEPTED:mailto:alice@example.org\nBEGIN:VALARM\nACTION:NONE\nTRIGGER;VALUE=DATE-TIME:19760401T005545Z\nUID:5D1C0A8E-0000-4000-8000-000000000001\nX-WR-ALARMUID:5D1C0A8E-0000-4000-8000-000000000001\nEND:VALARM\nBEGIN:VALARM\nX-WR-ALARMUID:5D1C0A8E-0000-4000-8000-000000000002\nUID:5D1C0A8E-0000-4000-8000-000000000002\nTRIGGER:-PT15M\nATTACH;VALUE=URI:Chord\nACTION:AUDIO\nX-APPLE-DEFAULT-ALARM:TRUE\nACKNOWLEDGED:20261021T074500Z\nEND:VALARM\nEND:VEVENT")
@@ -461,4 +461,78 @@ async fn a_rule_sent_back_in_the_editors_order_is_unchanged() {
     s.app.put_ics("alice", &s.privat, "alias", &vevent("alias", "Alias", "DTSTART:20261020T080000Z\nDTEND:20261020T090000Z\nATTENDEE;CN=Al;EMAIL=al.alias@example.org:mailto:al@example.org")).await;
     edit(&mut c, &format!("/api/events/alice/{}/alias", s.privat), |d| d["summary"] = json!("Alias 2")).await;
     assert!(component(&stored(&s.app, "alice", &s.privat, "alias").await, "VEVENT").contains(&"ATTENDEE;CN=Al;EMAIL=al.alias@example.org:mailto:al@example.org".to_string()));
+}
+
+/// An Outlook series (its own zone `W. Europe Standard Time`, 22 Oct 10:00, weekly ×4, a reminder) with an override of
+/// 29 Oct moved to 14:00 ("Sonder"; with a reminder of its own when `override_alarm`).
+pub(super) fn outlook_series(uid: &str, override_alarm: bool) -> String {
+    let al = if override_alarm { "BEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:Sonderalarm\nTRIGGER:-PT1H\nEND:VALARM\n" } else { "" };
+    let body = format!("{OUTLOOK_TZ}\nBEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T080000Z\nSUMMARY:Jour\nDTSTART;TZID=\"W. Europe Standard Time\":20261022T100000\nDTEND;TZID=\"W. Europe Standard Time\":20261022T110000\nRRULE:FREQ=WEEKLY;COUNT=4\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:Masteralarm\nTRIGGER:-PT15M\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T080000Z\nRECURRENCE-ID;TZID=\"W. Europe Standard Time\":20261029T100000\nSUMMARY:Sonder\nDTSTART;TZID=\"W. Europe Standard Time\":20261029T140000\nDTEND;TZID=\"W. Europe Standard Time\":20261029T150000\n{al}END:VEVENT");
+    format!("BEGIN:VCALENDAR\r\nPRODID:-//Microsoft Corporation//Outlook 16.0 MIMEDIR//EN\r\nVERSION:2.0\r\n{}\r\nEND:VCALENDAR\r\n", body.replace('\n', "\r\n"))
+}
+
+/// Start (local, the reader's zone), end and title of every occurrence of `id` the views show from 20 Oct to 14 Nov 2026.
+async fn shown(c: &mut Client, id: &str) -> Vec<String> {
+    let w = c.get_json("/api/events?start=2026-10-20&end=2026-11-14").await.ok().json();
+    w.as_array().unwrap().iter().filter(|i| i["object_id"] == id).map(|i| format!("{} {} {}", i["start"].as_str().unwrap(), &i["end"].as_str().unwrap()[11..16], i["summary"].as_str().unwrap())).collect()
+}
+
+/// Fails on the code before: a save of an Outlook series with an override that leaves its times as they were keeps the
+/// master's DTSTART in Outlook's zone (`ical::stabilize`), and the overrides' merge read that master without its
+/// VTIMEZONE (400 "TZID … does not refer to a valid timezone"), then could not write a RECURRENCE-ID in that zone.
+/// Now: the override stays as stored, byte for byte; a writer in another zone (London) finds its instance too (as
+/// caldata places it with the object's VTIMEZONE); a changed start moves the series and keeps the moved override.
+#[tokio::test]
+async fn an_outlook_series_with_an_override_saves() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "ol", &outlook_series("ol", false)).await;
+    let path = format!("/api/events/alice/{}/ol", s.privat);
+    let ov = |t: &str| t[t.find("RECURRENCE-ID").unwrap()..].split("END:VEVENT").next().unwrap().to_string();
+    let before = stored(&s.app, "alice", &s.privat, "ol").await;
+    edit(&mut c, &path, |d| d["summary"] = json!("Jour neu")).await;
+    let after = stored(&s.app, "alice", &s.privat, "ol").await;
+    assert_eq!(ov(&after), ov(&before), "the override as stored");
+    assert!(after.contains("DTSTART;TZID=W. Europe Standard Time:20261022T100000"), "{after}");
+    assert_eq!(shown(&mut c, "ol").await, ["2026-10-22T10:00:00 11:00 Jour neu", "2026-10-29T14:00:00 15:00 Sonder", "2026-11-05T10:00:00 11:00 Jour neu", "2026-11-12T10:00:00 11:00 Jour neu"]);
+    // a writer in London (an hour behind): the same instants, its wall clock
+    let mut d = c.get_json(&path).await.ok().json();
+    (d["summary"], d["timezone"], d["start"], d["end"]) = (json!("Jour London"), json!("Europe/London"), json!("2026-10-22T09:00:00"), json!("2026-10-22T10:00:00"));
+    let r = c.json(Method::PUT, &path, d).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(ov(&stored(&s.app, "alice", &s.privat, "ol").await), ov(&before), "the override as stored");
+    assert_eq!(shown(&mut c, "ol").await, ["2026-10-22T10:00:00 11:00 Jour London", "2026-10-29T14:00:00 15:00 Sonder", "2026-11-05T10:00:00 11:00 Jour London", "2026-11-12T10:00:00 11:00 Jour London"]);
+    // the series an hour later: written in the writer's zone, the moved override keeps its time
+    edit(&mut c, &path, |d| (d["start"], d["end"]) = (json!("2026-10-22T11:00:00"), json!("2026-10-22T12:00:00"))).await;
+    assert_eq!(shown(&mut c, "ol").await, ["2026-10-22T11:00:00 12:00 Jour London", "2026-10-29T14:00:00 15:00 Sonder", "2026-11-05T11:00:00 12:00 Jour London", "2026-11-12T11:00:00 12:00 Jour London"]);
+}
+
+/// Fails on v0.37.0 and on the code before: Outlook's zone (`W. Europe Standard Time`, which caldata maps to
+/// Europe/Berlin) was read as no zone — "only this one" and deleting one occurrence were refused (400: a RECURRENCE-ID
+/// could not be written in that form), "this and all following" wrote the old series' UNTIL as a floating time
+/// (400: RRule validation, UTC required). Now each works, also for a writer in London.
+#[tokio::test]
+async fn an_outlook_series_takes_one_occurrence_and_a_split() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "ol", &outlook_series("ol", false)).await;
+    let path = format!("/api/events/alice/{}/ol", s.privat);
+    // besides its override (29 Oct, 14:00): one alone on 22 Oct, one deleted alone on 5 Nov
+    let mut d = c.get_json(&format!("{path}?at=2026-10-22T10:00:00")).await.ok().json();
+    d["summary"] = json!("Allein");
+    let r = c.json(Method::PUT, &path, d).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(stored(&s.app, "alice", &s.privat, "ol").await.contains("RECURRENCE-ID;TZID=W. Europe Standard Time:20261022T100000"));
+    let etag = c.get_json(&path).await.ok().json()["etag"].as_str().unwrap().replace('"', "%22");
+    let r = c.delete(&format!("{path}?at=2026-11-05T10:00:00&etag={etag}")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // from 12 Nov on, written by a writer in London (an hour behind)
+    let mut f = c.get_json(&format!("{path}?at=2026-11-12T10:00:00&following=true")).await.ok().json();
+    (f["summary"], f["timezone"], f["start"], f["end"], f["following"]) = (json!("Teil"), json!("Europe/London"), json!("2026-11-12T09:00:00"), json!("2026-11-12T10:00:00"), json!("2026-11-12T09:00:00"));
+    let r = c.json(Method::PUT, &path, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(stored(&s.app, "alice", &s.privat, "ol").await.contains("UNTIL=20261112T085959Z"));
+    let w = c.get_json("/api/events?start=2026-10-20&end=2026-11-14").await.ok().json();
+    let got: Vec<String> = w.as_array().unwrap().iter().filter(|i| ["Jour", "Allein", "Teil", "Sonder"].contains(&i["summary"].as_str().unwrap())).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect();
+    assert_eq!(got, ["2026-10-22T10:00:00 Allein", "2026-10-29T14:00:00 Sonder", "2026-11-12T10:00:00 Teil"]);
 }
