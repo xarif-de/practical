@@ -673,9 +673,8 @@ struct Armed {
 }
 
 /// Holds a reader between two of its statements while a test writes, deterministically (SQLite's statement trace on
-/// every connection of the pool). [`Self::write_during`]: a calendar `sync_changes` between its two reads — RustiCal's
-/// store reads the change log, then the calendar row with the synctoken it returns, as two statements outside a
-/// transaction (store_sqlite `calendar_store/mod.rs` `sync_changes_impl`). [`Self::write_between`]: any two.
+/// every connection of the pool). [`Self::write_during`]: a calendar `sync_changes` right after its change-log read;
+/// [`Self::write_between`]: any two.
 #[derive(Clone, Default)]
 pub struct SyncGate(Arc<std::sync::Mutex<Option<Armed>>>);
 
@@ -715,9 +714,13 @@ impl SyncGate {
         gate
     }
 
-    /// Runs `reader`; its next calendar `sync_changes` is held between its two reads while `write` runs.
+    /// Runs `reader`; its next calendar `sync_changes` is held at the statement after its change-log read while `write`
+    /// runs. RustiCal up to v0.20.1-xarif.4 reads the token it returns there (store_sqlite `calendar_store/mod.rs`
+    /// `sync_changes_impl`: change log, then the calendar row, two statements outside a transaction): the write is then
+    /// in that token but not in the list. Later stores read the token first; the next statement is an object read, the
+    /// write lands after both, and a test of the end state holds for either order.
     pub async fn write_during<T>(&self, reader: impl std::future::Future<Output = T>, write: impl std::future::Future<Output = ()>) -> T {
-        self.write_between(|s| s.contains("calendarobjectchangelog") && s.contains("ROW_NUMBER"), |s| s.contains("FROM calendars"), reader, write).await
+        self.write_between(|s| s.contains("calendarobjectchangelog") && s.contains("ROW_NUMBER"), |_| true, reader, write).await
     }
 
     /// Runs `reader`; the first statement matching `then` after one matching `after` is held while `write` runs.
@@ -726,7 +729,7 @@ impl SyncGate {
         let (rtx, rrx) = std::sync::mpsc::channel();
         *self.0.lock().unwrap() = Some(Armed { after, then, seen: false, paused: ptx, resume: rrx });
         let (out, ()) = tokio::join!(reader, async {
-            tokio::time::timeout(std::time::Duration::from_secs(20), prx).await.expect("the reader never reached the statement to hold (the store's statement order changed?)").unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(20), prx).await.expect("the reader never reached the statement to hold").unwrap();
             write.await;
             rtx.send(()).unwrap();
         });
