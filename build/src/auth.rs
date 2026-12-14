@@ -419,6 +419,7 @@ pub async fn post_logout(State(state): State<SharedState>, session: Session, For
     // the push subscriptions this session made end with it (shared devices); before the flush, which drops the list
     crate::domain::push::forget_on_logout(&state, &session).await;
     session.flush().await?;
+    state.guards.access.changed(); // this session's open change streams end before their next event
     let cfg = &state.config;
     if cfg.oidc.is_some() && !cfg.logout_url.is_empty() {
         let target = cfg.logout_url.replace("{url}", &urlenc(&cfg.public_url));

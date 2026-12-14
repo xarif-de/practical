@@ -131,6 +131,45 @@ pub struct Guards {
     pub groups: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     /// failed password logins (`auth::LoginThrottle`)
     pub login: crate::auth::LoginThrottle,
+    /// when an open change stream checks its reader again (`routes::api::changes`)
+    pub access: StreamAccess,
+}
+
+/// An open change stream (`routes::api::changes`) took the reader's session and memberships when it opened; it checks
+/// them again before it sends an event once this epoch moved (a logout, a membership PractiCal changed:
+/// [`StreamAccess::changed`]), else at most every `recheck` (a change PractiCal does not see: RustiCal's frontend, an expired
+/// session). Between two checks an event costs one atomic load and one clock read, no query.
+pub struct StreamAccess {
+    epoch: std::sync::atomic::AtomicU64,
+    recheck_ms: std::sync::atomic::AtomicU64,
+}
+
+impl Default for StreamAccess {
+    fn default() -> Self {
+        Self { epoch: Default::default(), recheck_ms: 60_000.into() }
+    }
+}
+
+impl StreamAccess {
+    /// A session ended or a membership changed: every open stream checks again before its next event.
+    pub fn changed(&self) {
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The longest a stream goes on with what it checked last, for a change [`StreamAccess::changed`] was not told of.
+    pub fn recheck(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.recheck_ms.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Test knob: `ZERO` checks before every event a stream would send.
+    #[cfg(test)]
+    pub fn set_recheck(&self, d: std::time::Duration) {
+        self.recheck_ms.store(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl Guards {
@@ -318,6 +357,7 @@ impl AppState {
             Ok(()) | Err(rustical_store::Error::NotFound) => {}
             Err(e) => return Err(e.into()),
         }
+        self.guards.access.changed(); // its members' memberships went with it
         groups::delete_claimed(self, gid, &c.claim).await
     }
 

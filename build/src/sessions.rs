@@ -85,6 +85,12 @@ impl DbStore {
         Self { db, cache: Default::default(), writes: Default::default() }
     }
 
+    /// The user session `id` is signed in as now; `Ok(None)` once it ended (logout, expiry, a new id at login). A
+    /// signed-in session is answered from memory (`load`).
+    pub async fn user_of(&self, id: &Id) -> session_store::Result<Option<String>> {
+        Ok(self.load(id).await?.and_then(|r| r.data.get(crate::ctx::SESSION_USER).and_then(|v| v.as_str()).map(str::to_string)))
+    }
+
     /// How long the cached record `id` has left; `None` when there is none (expired, deleted, anonymous).
     fn remaining(&self, id: &Id, now: OffsetDateTime) -> Option<Duration> {
         self.cache.lock().unwrap().by_id.get(id).map(|r| r.expiry_date - now).filter(|d| d.is_positive())

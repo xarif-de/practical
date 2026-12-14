@@ -50,25 +50,72 @@ use search_api::*;
 use push_api::*;
 use geo_api::*;
 
-/// Live updates: one SSE stream per browser tab; events are filtered
-/// to the collections the user can see (own principal + groups).
-async fn changes(State(state): State<SharedState>, user: Principal) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+/// Live updates: one SSE stream per browser tab; events are filtered to the collections the user can see (own
+/// principal + groups). What the stream took when it opened is checked again before an event goes out, once
+/// `Guards::access` says so (a logout, a membership change, or `recheck` passed: [`crate::state::StreamAccess`]): a session
+/// that ended ends the stream with `auth` (what `auth::require_user` answers a new one, popovers-stream.js goes to the
+/// login and does not reconnect), a membership that ended filters its group out (it/http.rs
+/// `the_change_stream_follows_logout_and_membership`). A read that fails keeps what was checked last: a database hiccup
+/// must not log anybody out.
+async fn changes(State(state): State<SharedState>, user: Principal, session: Session, axum::Extension(store): axum::Extension<crate::sessions::DbStore>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = state.changes.subscribe();
-    let mine: Vec<String> = user.memberships().into_iter().map(str::to_string).collect();
-    let stream = tokio_stream_wrapper(rx).filter_map(move |ev| {
-        let mine = mine.clone();
+    // signed in by this session (a browser), not by an app token (Basic): the session is checked again too
+    let sid = match session.id() {
+        Some(id) if session.get::<String>(crate::ctx::SESSION_USER).await.ok().flatten().as_deref() == Some(user.id.as_str()) => Some(id),
+        _ => None,
+    };
+    let seen = Seen { mine: user.memberships().into_iter().map(str::to_string).collect(), epoch: state.guards.access.epoch(), at: tokio::time::Instant::now() };
+    let st = state.clone();
+    let stream = futures_util::stream::unfold((Box::pin(tokio_stream_wrapper(rx)), seen, false), move |(mut events, mut seen, over)| {
+        let (state, store, id) = (st.clone(), store.clone(), user.id.clone());
         async move {
-            match ev {
-                Ok(ev) if mine.iter().any(|m| m == &ev.principal) => Some(Ok(Event::default().event("change").json_data(&ev).unwrap_or_else(|_| Event::default()))),
-                Ok(_) => None,
-                // the receiver fell behind the channel (256): changes were dropped unseen, so the page reloads its
-                // data as after a reconnect (it/http.rs `a_change_stream_that_falls_behind_asks_for_a_resync`)
-                Err(()) => Some(Ok(Event::default().event("resync").data("lagged"))),
+            if over {
+                return None;
+            }
+            loop {
+                let ev = match events.next().await? {
+                    Ok(ev) => ev,
+                    // the receiver fell behind the channel (256): changes were dropped unseen, so the page reloads its
+                    // data as after a reconnect (it/http.rs `a_change_stream_that_falls_behind_asks_for_a_resync`)
+                    Err(()) => return Some((Ok(Event::default().event("resync").data("lagged")), (events, seen, false))),
+                };
+                let access = &state.guards.access;
+                let mine = seen.mine.iter().any(|m| m == &ev.principal);
+                if access.epoch() != seen.epoch || (mine && seen.at.elapsed() >= access.recheck()) {
+                    let epoch = access.epoch();
+                    match still_allowed(&state, &store, sid.as_ref(), &id).await {
+                        Some(None) => return Some((Ok(Event::default().event("auth").data("login")), (events, seen, true))),
+                        Some(Some(m)) => seen = Seen { mine: m, epoch, at: tokio::time::Instant::now() },
+                        None => {}
+                    }
+                }
+                if seen.mine.iter().any(|m| m == &ev.principal) {
+                    return Some((Ok(Event::default().event("change").json_data(&ev).unwrap_or_else(|_| Event::default())), (events, seen, false)));
+                }
             }
         }
     });
     // ends when the server stops: an open stream would hold the graceful shutdown until SIGKILL
     Sse::new(stream.take_until(state.guards.stopping())).keep_alive(KeepAlive::default())
+}
+
+/// What an open change stream last checked ([`changes`]).
+struct Seen {
+    mine: Vec<String>,
+    epoch: u64,
+    at: tokio::time::Instant,
+}
+
+/// `user`'s memberships (self included) if the stream may go on: `Some(None)` once its session ended or the principal is
+/// gone, `None` when a read failed (the caller keeps what it had).
+async fn still_allowed(state: &SharedState, store: &crate::sessions::DbStore, sid: Option<&tower_sessions::session::Id>, user: &str) -> Option<Option<Vec<String>>> {
+    use rustical_store::auth::AuthenticationProvider;
+    if let Some(id) = sid
+        && store.user_of(id).await.ok()?.as_deref() != Some(user)
+    {
+        return Some(None);
+    }
+    Some(state.principals().get_principal(user).await.ok()?.map(|p| p.memberships().into_iter().map(str::to_string).collect()))
 }
 
 /// Broadcast receiver as a stream. `unfold` keeps the pending `recv()` future between polls, so its
