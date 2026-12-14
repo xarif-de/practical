@@ -256,6 +256,14 @@ pub fn parse_tz(name: &str) -> Option<chrono_tz::Tz> {
     name.parse().ok().or_else(|| chrono_tz::TZ_VARIANTS.iter().find(|z| z.name().eq_ignore_ascii_case(name.trim())).copied())
 }
 
+/// The zone a TZID parameter names, as caldata reads it: an Olson name (`parse_tz`), else a proprietary one it maps
+/// (Microsoft's `W. Europe Standard Time` → Europe/Berlin: caldata 0.19.1 component/ical/timezone.rs
+/// `From<&IcalTimeZone>`, types/guess_timezone.rs). caldata also reads a VTIMEZONE's X-LIC-LOCATION first; that one
+/// needs the object, not the name (`None` here: read as floating, as caldata reads a zone it cannot map).
+pub fn tzid_zone(name: &str) -> Option<chrono_tz::Tz> {
+    parse_tz(name).or_else(|| caldata::types::get_proprietary_tzid(name.trim()))
+}
+
 /// An RRULE value in its canonical form: without a leading `RRULE:`, trimmed and upper-case — every rule
 /// part name and value of RFC 5545 §3.3.10 (FREQ, BYDAY codes, WKST, UNTIL's date-time) is case-insensitive,
 /// so `freq=weekly;byday=sa` is FREQ=WEEKLY;BYDAY=SA for every reader and writer here.

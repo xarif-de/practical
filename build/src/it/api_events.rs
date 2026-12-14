@@ -946,3 +946,42 @@ async fn a_split_follows_a_this_and_future_override() {
     let arbeit: Vec<String> = w.as_array().unwrap().iter().filter(|i| i["cal_id"] == s.arbeit.as_str() && i["summary"].as_str().unwrap().starts_with("Kurs")).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect();
     assert_eq!(arbeit, ["2026-10-05T09:00:00 Kurs", "2026-10-12T09:00:00 Kurs C", "2026-10-19T11:00:00 Kurs neu", "2026-10-26T11:00:00 Kurs neu", "2026-11-02T11:00:00 Kurs neu"]);
 }
+
+/// Fails on the code before: "only this one" changed or deleted at a THISANDFUTURE override's own occurrence replaced
+/// it by a one-off (or removed it), so the occurrences after it went back to the series' time and title. Now what it
+/// gives them moves, with RANGE, to the next occurrence without an override of its own (a one-off in between stays).
+#[tokio::test]
+async fn this_one_alone_of_a_this_and_future_override_keeps_its_followers() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    // (calendar, object, extra override, what "only this one" does) → the occurrences shown afterwards
+    let extra = "\nBEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs extra\nRECURRENCE-ID;TZID=Europe/Berlin:20261019T090000\nDTSTART;TZID=Europe/Berlin:20261019T150000\nDTEND;TZID=Europe/Berlin:20261019T160000\nEND:VEVENT";
+    let series = |uid: &str, one_off: bool| {
+        let t = this_and_future_series(uid, 12);
+        if one_off { t.replace("END:VEVENT\r\nEND:VCALENDAR", &format!("END:VEVENT{}\r\nEND:VCALENDAR", extra.replace("{uid}", uid).replace("\n", "\r\n"))) } else { t }
+    };
+    let cases = [
+        ("change", false, vec!["2026-10-05T09:00:00 Kurs", "2026-10-12T11:00:00 Kurs heute", "2026-10-19T11:00:00 Kurs neu", "2026-10-26T11:00:00 Kurs neu", "2026-11-02T11:00:00 Kurs neu"], "20261019T090000"),
+        ("delete", false, vec!["2026-10-05T09:00:00 Kurs", "2026-10-19T11:00:00 Kurs neu", "2026-10-26T11:00:00 Kurs neu", "2026-11-02T11:00:00 Kurs neu"], "20261019T090000"),
+        ("delete", true, vec!["2026-10-05T09:00:00 Kurs", "2026-10-19T15:00:00 Kurs extra", "2026-10-26T11:00:00 Kurs neu", "2026-11-02T11:00:00 Kurs neu"], "20261026T090000"),
+    ];
+    for (n, (how, one_off, want, at)) in cases.into_iter().enumerate() {
+        let (cal, uid) = (s.app.calendar("alice", &format!("TF{n}"), "#000000", &["VEVENT"]).await, format!("tf{n}"));
+        s.app.put_ics("alice", &cal, &uid, &series(&uid, one_off)).await;
+        let path = format!("/api/events/alice/{cal}/{uid}");
+        let r = if how == "change" {
+            let mut d = c.get_json(&format!("{path}?at=2026-10-12T11:00:00")).await.ok().json();
+            d["summary"] = json!("Kurs heute");
+            c.json(Method::PUT, &path, d).await
+        } else {
+            let etag = c.get_json(&path).await.ok().json()["etag"].as_str().unwrap().replace('"', "%22");
+            c.delete(&format!("{path}?at=2026-10-12T11:00:00&etag={etag}")).await
+        };
+        assert_eq!(r.status, StatusCode::OK, "{n}: {}", r.body);
+        let w = c.get_json("/api/events?start=2026-10-01&end=2026-11-10").await.ok().json();
+        let got: Vec<String> = w.as_array().unwrap().iter().filter(|i| i["object_id"] == uid.as_str()).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect();
+        assert_eq!(got, want, "{n} {how}");
+        let st = stored(&s.app, "alice", &cal, &uid).await;
+        assert!(st.contains(&format!("RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:{at}")) && st.matches("RANGE=").count() == 1, "{n}: {st}");
+    }
+}

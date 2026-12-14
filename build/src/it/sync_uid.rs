@@ -584,6 +584,17 @@ async fn a_sharees_move_of_an_outlook_or_this_and_future_series_keeps_it_whole()
         "2026-10-22T10:00:00 Jour", "2026-10-22T11:00:00 Jour", "2026-10-26T11:00:00 Kurs neu", "2026-10-26T11:00:00 Kurs neu", "2026-10-29T14:00:00 Sonder", "2026-10-29T14:00:00 Sonder",
         "2026-11-02T11:00:00 Kurs neu", "2026-11-02T11:00:00 Kurs neu", "2026-11-05T10:00:00 Jour", "2026-11-05T11:00:00 Jour", "2026-11-12T10:00:00 Jour", "2026-11-12T11:00:00 Jour",
     ]);
+    // a writer in London moving the Outlook series an hour later (its 10:00 Berlin is 09:00 there): the override's
+    // reminder found under its RECURRENCE-ID read in Outlook's zone (`ical::tzid_zone`; before: lost, on v0.37.0 refused)
+    app.put_ics("bob", &w.team, "o3", &super::interop::outlook_series("o3", true)).await;
+    let want = alarms_by_component(&stored(app, "bob", &w.team, "o3").await.unwrap());
+    let path = format!("/api/events/group.team/{}/o3", w.team_copy);
+    let mut d = erin.get_json(&path).await.ok().json();
+    (d["principal"], d["cal_id"], d["timezone"], d["confirm_alarms"], d["start"], d["end"]) = (json!("group.team"), json!(copy2), json!("Europe/London"), json!(true), json!("2026-10-22T10:00:00"), json!("2026-10-22T11:00:00"));
+    let r = erin.json(Method::PUT, &path, d).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    assert_eq!(alarms_by_component(&stored(app, "bob", &team2, &id).await.unwrap()), want);
 }
 
 /// Fails on the code before: a contact import took only the live cards' names as taken, so a card whose UID was the

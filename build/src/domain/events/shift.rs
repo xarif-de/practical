@@ -84,8 +84,10 @@ pub(super) fn head_value(l: &str) -> (&str, &str) {
     (l, "")
 }
 
+/// The zone of a line's TZID parameter (`ical::tzid_zone`: an Olson name, or one caldata maps such as Outlook's
+/// `W. Europe Standard Time`); None: none, or one caldata reads as floating too.
 pub(super) fn tzid_of(l: &str) -> Option<chrono_tz::Tz> {
-    ical::split_line(l).1.iter().find(|(k, _)| k == "TZID").and_then(|(_, v)| ical::parse_tz(v))
+    ical::split_line(l).1.iter().find(|(k, _)| k == "TZID").and_then(|(_, v)| ical::tzid_zone(v))
 }
 
 /// The line with each of its date values moved by `days`: a list (EXDATE, RDATE) item by item, a PERIOD at both
@@ -462,7 +464,7 @@ pub(super) fn template_of(ics: &str, parts: &[Result<Block, String>], rid: When)
         When::Local(t) | When::Utc(t) => t.and_utc(),
     };
     let (o, shift, len) = ical::template_at(main, ov, at)?;
-    let orid = ical::prop(o, "RECURRENCE-ID").and_then(|r| When::parse(&r.value).map(|w| w.instant(r.params.get_param("TZID").and_then(ical::parse_tz))))?;
+    let orid = ical::prop(o, "RECURRENCE-ID").and_then(|r| When::parse(&r.value).map(|w| w.instant(r.params.get_param("TZID").and_then(ical::tzid_zone))))?;
     let block = parts.iter().filter_map(|p| p.as_ref().ok()).find(|b| b.first().is_some_and(|l| l == "BEGIN:VEVENT") && top(b, "RECURRENCE-ID").and_then(|l| When::parse(head_value(l).1).map(|w| w.instant(tzid_of(l)))) == Some(orid))?;
     Some((block.clone(), shift, len))
 }

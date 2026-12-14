@@ -143,8 +143,8 @@ fn rewritten(cal: &crate::state::Authorized, object_id: &str, existing: &Calenda
     let (raw, extra) = split_ics(&existing.get_ics());
     let mut lines = build_vevent(&uid, sequence, input, tz, Some(&raw))?;
     let old = detail_of(existing, cal, object_id, tz, false)?;
-    // times as read, dates as read: the stored lines of all of them as written — a zone no Olson name matches (Outlook's
-    // `W. Europe Standard Time`) or a DURATION would otherwise be rewritten in the writer's zone and as DTEND
+    // times as read, dates as read: the stored lines of all of them as written — a zone named otherwise than its Olson
+    // name (Outlook's `W. Europe Standard Time`) or a DURATION would otherwise be rewritten under that name and as DTEND
     // (test `it::interop::a_save_changes_only_what_was_changed`); all or none, so DTSTART and its EXDATEs keep one form
     // (a zero-length event is left to `build_vevent`: it writes no DTEND, it/api_events.rs `zero_length_event_stays_zero_length`;
     // so is a changed or removed rule: without RRULE and RDATE it writes no EXDATE, and a stored EXDATE kept beside no
@@ -277,7 +277,7 @@ async fn update_occurrence(state: &AppState, cal: &crate::state::Authorized, obj
     (input.rrule, input.exdates, input.rdates) = (None, vec![], vec![]); // an occurrence has no rule of its own
     let lines = build_vevent(ev.get_uid(), sequence, &input, tz, Some(&split_ics(&one.get_ics()).0))?;
     let zone = lines.iter().find(|l| prop_name(l) == "DTSTART").and_then(|l| tzid_of(l));
-    let ics = put_override(&existing.get_ics(), rid, lines, zone)?;
+    let ics = put_override(&existing.get_ics(), rid, lines, zone, tz)?;
     let obj = CalendarObject::import(&ics, None)?;
     confirm_visibility(cal, &obj, input.confirm_visibility)?;
     state.collections().put_object(cal, object_id, obj, true, Some(&existing.get_etag())).await?;

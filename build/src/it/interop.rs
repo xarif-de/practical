@@ -506,3 +506,33 @@ async fn an_outlook_series_with_an_override_saves() {
     edit(&mut c, &path, |d| (d["start"], d["end"]) = (json!("2026-10-22T11:00:00"), json!("2026-10-22T12:00:00"))).await;
     assert_eq!(shown(&mut c, "ol").await, ["2026-10-22T11:00:00 12:00 Jour London", "2026-10-29T14:00:00 15:00 Sonder", "2026-11-05T11:00:00 12:00 Jour London", "2026-11-12T11:00:00 12:00 Jour London"]);
 }
+
+/// Fails on v0.37.0 and on the code before: Outlook's zone (`W. Europe Standard Time`, which caldata maps to
+/// Europe/Berlin) was read as no zone — "only this one" and deleting one occurrence were refused (400: a RECURRENCE-ID
+/// could not be written in that form), "this and all following" wrote the old series' UNTIL as a floating time
+/// (400: RRule validation, UTC required). Now each works, also for a writer in London.
+#[tokio::test]
+async fn an_outlook_series_takes_one_occurrence_and_a_split() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "ol", &outlook_series("ol", false)).await;
+    let path = format!("/api/events/alice/{}/ol", s.privat);
+    // besides its override (29 Oct, 14:00): one alone on 22 Oct, one deleted alone on 5 Nov
+    let mut d = c.get_json(&format!("{path}?at=2026-10-22T10:00:00")).await.ok().json();
+    d["summary"] = json!("Allein");
+    let r = c.json(Method::PUT, &path, d).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(stored(&s.app, "alice", &s.privat, "ol").await.contains("RECURRENCE-ID;TZID=W. Europe Standard Time:20261022T100000"));
+    let etag = c.get_json(&path).await.ok().json()["etag"].as_str().unwrap().replace('"', "%22");
+    let r = c.delete(&format!("{path}?at=2026-11-05T10:00:00&etag={etag}")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // from 12 Nov on, written by a writer in London (an hour behind)
+    let mut f = c.get_json(&format!("{path}?at=2026-11-12T10:00:00&following=true")).await.ok().json();
+    (f["summary"], f["timezone"], f["start"], f["end"], f["following"]) = (json!("Teil"), json!("Europe/London"), json!("2026-11-12T09:00:00"), json!("2026-11-12T10:00:00"), json!("2026-11-12T09:00:00"));
+    let r = c.json(Method::PUT, &path, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(stored(&s.app, "alice", &s.privat, "ol").await.contains("UNTIL=20261112T085959Z"));
+    let w = c.get_json("/api/events?start=2026-10-20&end=2026-11-14").await.ok().json();
+    let got: Vec<String> = w.as_array().unwrap().iter().filter(|i| ["Jour", "Allein", "Teil", "Sonder"].contains(&i["summary"].as_str().unwrap())).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect();
+    assert_eq!(got, ["2026-10-22T10:00:00 Allein", "2026-10-29T14:00:00 Sonder", "2026-11-12T10:00:00 Teil"]);
+}
