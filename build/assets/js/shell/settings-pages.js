@@ -25,7 +25,7 @@
       const drawHist = async () => {
         const r = await practical.req('/api/search/history'), H = r.ok ? r.data : [];
         $('#hist-n', hp).textContent = H.length ? `(${H.length})` : ''; clr.disabled = !H.length;
-        list.innerHTML = H.length ? H.map(e => `<div class="cell noic" data-id="${e.id}"><span>${e2(e.q)}<span class="sub">${e2([when(e.used_at), e.uses > 1 ? D.tUses.replace('{n}', e.uses) : '', e.target && e.target.label ? '→ ' + e.target.label : ''].filter(Boolean).join(' · '))}</span></span><span class="val"><button type="button" class="btn icon-btn" data-hrm title="${e2(D.tRm)}" aria-label="${e2(D.tRm)}">${ico('x')}</button></span></div>`).join('')
+        list.innerHTML = H.length ? H.map(e => `<div class="cell noic" data-id="${e.id}"><span>${e2(e.q)}<span class="sub">${e2([when(e.used_at), e.uses > 1 ? D.tUses.replace('{n}', () => e.uses) : '', e.target && e.target.label ? '→ ' + e.target.label : ''].filter(Boolean).join(' · '))}</span></span><span class="val"><button type="button" class="btn icon-btn" data-hrm title="${e2(D.tRm)}" aria-label="${e2(D.tRm)}">${ico('x')}</button></span></div>`).join('')
           : `<div class="cell noic"><span class="muted">${e2(D.tEmpty)}</span></div>`;
       };
       list.addEventListener('click', async e => { const b = e.target.closest('[data-hrm]'); if (!b) return; practical.tell(await practical.req('/api/search/history/' + b.closest('[data-id]').dataset.id, { method: 'DELETE' })); drawHist(); });
@@ -276,7 +276,7 @@
         // the button the closed editor or question gave the focus back to, found again in the new rows
         const a = document.activeElement, row = list.contains(a) && a.closest('[data-name]'), back = want || (row ? [row.dataset.name, a.dataset.act] : null);
         const cell = c => {
-          const n = h(plural(scope === 'task' ? t.tCountTask : t.tCount, c.count).replace('{n}', c.count)), rule = tr(c.rule ? 'js-cat-rule-edit' : 'js-cat-rule-new');
+          const n = h(plural(scope === 'task' ? t.tCountTask : t.tCount, c.count).replace('{n}', () => c.count)), rule = tr(c.rule ? 'js-cat-rule-edit' : 'js-cat-rule-new');
           const sub = [c.conflict ? `<span class="warn">${h(tr('js-cat-conflict'))}</span>` : '', (c.others || []).length ? `<span>${h(tr('js-cat-others'))} ${c.others.map(o => `<button type="button" class="cat-adopt" data-act="adopt" data-who="${h(o.id)}" data-label="${h(o.label)}">${h(o.label)}</button>`).join(', ')}</span>` : ''].filter(Boolean).join('');
           return `<div class="cell noic" data-name="${h(c.name)}"><span class="cat-name"><span>${h(c.name)}</span>${sub ? `<span class="cat-sub">${sub}</span>` : ''}</span><span class="val cat-acts">`
             + `<button type="button" class="btn cat-n" data-act="search" title="${h(tr('js-cat-search'))}" aria-label="${h(tr('js-cat-search'))}: ${n}"${c.count ? '' : ' disabled'}>${ico('search')}<span>${c.count}</span></button>`

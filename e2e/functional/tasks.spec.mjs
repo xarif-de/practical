@@ -174,6 +174,19 @@ test('tick: completing asks (no keeps it open), reopening does not ask', async (
   expect(open.completed_at).toBeFalsy();
 });
 
+// a string replacement reads "$&", "$$", "$'" and "$`" as patterns: the question garbled such a title
+test('tick: the question shows the title as typed, $ patterns included', async ({ page }) => {
+  const summary = "F3 Miete $$ zahlen, $& und $' oder $` prüfen";
+  const key = await seedTask(page, summary);
+  try {
+    await view(page, 'groups');
+    const tpl = await page.evaluate(() => tr('js-tk-askDone'));
+    await item(page, key).locator('.tcb').click();
+    await expect(page.locator('.ask p')).toHaveText(tpl.split('%t').join(summary));
+    await page.click('.ask [data-a="0"]');
+  } finally { await api(page, 'DELETE', `/api/tasks/${key}`); }
+});
+
 test('every view shows the task (groups, table, board, timeline, deck, history)', async ({ page }) => {
   // without a STATUS: the board files it as open like every other view
   const key = await seedTask(page, 'F3 Überall', { start: '2026-10-10', start_all_day: true, due: '2026-11-05' });

@@ -35,7 +35,7 @@
     ralarms.forEach((a, i) => { if (ALARMS[i]) ALARMS[i]._mode = a.mode; }); rlinks.forEach((l, i) => { if (LK.links[i]) LK.links[i]._mode = l.mode; });
     const has = { when: true, where: RM.location !== 'off', alarm: ALARMS.length > 0, repeat: RM.rrule !== 'off', status: STATUS_KEYS.some(k => CARD_OF(k) === 'status' && RM[k] !== 'off'), links: LK.links.length > 0 };
     RULE_CARDS.forEach(n => { const c = $(`.card[data-card="${n}"]`, form); if (!c) return; if (has[n]) c.dataset.added = '1'; else delete c.dataset.added; });
-    mode('edit'); rulesApply('open'); f.summary.placeholder = D.tTitle; f.summary.required = false; $('#ed-sub').textContent = D.tRuleTitle.replace('{name}', name); $x('#ed-hint').textContent = tr('js-ct-lock-own'); /* the title field holds the title template; the rule name goes to the subtitle; the hint: where a lock holds (categories.js `personal`) */
+    mode('edit'); rulesApply('open'); f.summary.placeholder = D.tTitle; f.summary.required = false; $('#ed-sub').textContent = D.tRuleTitle.replace('{name}', () => name); $x('#ed-hint').textContent = tr('js-ct-lock-own'); /* the title field holds the title template; the rule name goes to the subtitle; the hint: where a lock holds (categories.js `personal`) */
     ed.hidden = false; baseline = sig(); updateButtons(); $('#ed-delete').disabled = !ruleFor(name);
   }
   function ruleOf() {

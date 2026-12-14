@@ -165,6 +165,32 @@ test('sharing: two letters suggest people, the second one picked goes into the f
   await expect(page.locator('[id="cal-alice-5eed0000-0000-4000-8000-000000000001"] .share-row', { hasText: 'erin' })).toHaveCount(1);
 });
 
+// a string replacement reads "$&", "$$", "$'" and "$`" as patterns: the question garbled such a group name
+test('sharing: the question shows a group name as typed, $ patterns included', async ({ page }) => {
+  const name = "F7 Kasse $& Co $' $$";
+  await page.goto('/settings#groups');
+  const csrf = await page.locator('meta[name=csrf]').getAttribute('content');
+  const made = await page.request.post('/settings/groups', { form: { name, csrf }, headers: { Accept: 'application/json', Origin: BASE } });
+  expect((await made.json()).ok).toBe(true);
+  const gid = ((await (await page.request.get('/settings')).text()).match(/\/settings\/groups\/(group\.f7-kasse[^/"]*)\//) || [])[1];
+  expect(gid).toBeTruthy();
+  try {
+    const sh = await api(page, 'GET', '/api/sharee?q=' + encodeURIComponent(gid));
+    expect(sh.name).toBe(name);
+    await page.goto('/settings#cal-alice-5eed0000-0000-4000-8000-000000000001');
+    const form = page.locator('[id="cal-alice-5eed0000-0000-4000-8000-000000000001"] form.share-add');
+    const t = await form.evaluate(f => ({ c: f.dataset.tConfirm, g: f.dataset.tGroup, m: f.dataset.tMembers }));
+    await form.locator('input[name=sharee]').fill(gid);
+    await form.locator('button[type=submit]').click();
+    const want = t.c.split('%name').join(`${name} (${gid})`) + ' ' + t.g + (sh.members ? ' ' + t.m.split('%list').join(sh.members.join(', ')) : '');
+    await expect(page.locator('.ask p')).toHaveText(want);
+    await answer(page, false);
+  } finally {
+    await page.request.post(`/settings/groups/${gid}/delete`, { form: { csrf }, headers: { Accept: 'application/json', Origin: BASE } });
+    await page.request.post(`/settings/trash/groups/${gid}/purge`, { form: { csrf }, headers: { Accept: 'application/json', Origin: BASE } });
+  }
+});
+
 test('a group\'s new member: typed, suggested without those already in it, picked by keyboard, added', async ({ page }) => {
   await page.goto('/settings#groups');
   const form = page.locator('form.member-add[action="/settings/groups/group.familie/members"]');

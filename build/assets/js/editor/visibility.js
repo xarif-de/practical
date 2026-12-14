@@ -29,7 +29,7 @@
     $x('#ed-vis-out', VIS).textContent = any && !cls ? VIS.dataset.tAny : opt ? opt.textContent : cls;
     const o = f.calendar.selectedOptions[0], pol = o && o.dataset.vis ? o.dataset.vis.split(',').map(Number) : null, hint = $x('#ed-vis-hint', VIS);
     hint.hidden = !pol || (any && !cls);
-    if (pol) hint.textContent = VIS.dataset.tHint.replace('{what}', VIS.dataset.tLevels.split('|')[visLevel(cls, pol)] || '');
+    if (pol) hint.textContent = VIS.dataset.tHint.replace('{what}', () => VIS.dataset.tLevels.split('|')[visLevel(cls, pol)] || '');
     // the steps over the slider: "beliebig" only in rule mode; each sits over its stop (--i of --n, css card-form.css)
     const shown = $$('.vis-steps button', VIS).filter(b => { b.hidden = !any && b.dataset.i === '-1'; return !b.hidden; });
     shown.forEach((b, k) => { b.style.setProperty('--i', String(k)); b.style.setProperty('--n', String(shown.length)); b.classList.toggle('first', k === 0); b.classList.toggle('last', k === shown.length - 1); b.classList.toggle('on', b.dataset.i === visRange.value); b.disabled = visRange.disabled; });

@@ -60,10 +60,10 @@
   const rrOrdTxt = () => RT.tOrd.split('|')[RR.ordinal === -1 ? 4 : RR.ordinal - 1];
   // the sentence of the view mode: "Wöchentlich am Dienstag, 6-mal"
   function rrSentence() { const r = RR; if (!r.freq) return ''; if (r.freq === 'RAW') return r.raw; const longs = RT.tFreqsLong.split('|'), s0 = rrStart();
-    let t = r.interval > 1 ? D.tEvery.replace('{n}', r.interval) + ' ' + rrUnit() : longs[RR_FREQS.indexOf(r.freq) + 1];
+    let t = r.interval > 1 ? D.tEvery.replace('{n}', () => r.interval) + ' ' + rrUnit() : longs[RR_FREQS.indexOf(r.freq) + 1];
     if (r.freq === 'WEEKLY' && r.byday.length) t += ' ' + D.tOn + ' ' + r.byday.map(d => DOWL[DAYS.indexOf(d)]).join(', ');
     if (r.freq === 'MONTHLY' || r.freq === 'YEARLY') { t += ' ' + D.tOn + ' ' + (r.mode === 'ordinal' ? `${rrOrdTxt()} ${DOWL[DAYS.indexOf(r.ordday)]}` : `${r.bymonthday || s0.getDate()}.`); if (r.freq === 'YEARLY') t += ' ' + RT.tIn + ' ' + MON[(r.bymonth || s0.getMonth() + 1) - 1]; }
-    if (r.end.kind === 'count') t += ', ' + plural(D.tCount, r.end.count).replace('{n}', r.end.count); if (r.end.kind === 'until' && r.end.until) t += ', ' + D.tUntil + ' ' + fmtD(r.end.until);
+    if (r.end.kind === 'count') t += ', ' + plural(D.tCount, r.end.count).replace('{n}', () => r.end.count); if (r.end.kind === 'until' && r.end.until) t += ', ' + D.tUntil + ' ' + fmtD(r.end.until);
     return t.charAt(0).toUpperCase() + t.slice(1); }
   // occurrences for the strip (the server's caldata is authoritative; this covers what the strip can paint)
   function rrOccurrences(limit) { const r = RR, s0 = rrStart(), out = new Set(); if (!r.freq || r.freq === 'RAW') return out;
