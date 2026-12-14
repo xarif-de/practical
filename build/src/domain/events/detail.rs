@@ -92,10 +92,11 @@ pub async fn day_details(state: &AppState, auth: &crate::state::Authorized, obje
     let read_only = read_only || !auth.allows(Need::Write) || auth.level(&obj) < crate::state::FULL_LEVEL;
     let series = detail_of(&obj, auth, object_id, tz, read_only)?;
     let CalendarInnerData::Event(_, overrides) = obj.get_inner().get_inner() else { return Ok((series, vec![])) };
-    // an occurrence a THISANDFUTURE override makes is not the series' either (`ical::template_at`)
-    let future = overrides.iter().any(|o| o.recurid.as_ref().is_some_and(|r| r.2 == caldata::property::RecurIdRange::ThisAndFuture));
+    // an occurrence a THISANDFUTURE override makes is not the series' either (`ical::template_at`): those start at or
+    // after the earliest such override's start or RECURRENCE-ID (its shift moves them by the same amount)
+    let future = overrides.iter().filter_map(|o| o.recurid.as_ref().filter(|r| r.2 == caldata::property::RecurIdRange::ThisAndFuture).map(|r| ical::local(&r.0, tz).0.min(ical::local(&o.dtstart.0, tz).0))).min();
     let mut own = vec![];
-    for &at in starts.iter().filter(|at| future || overrides.iter().any(|o| ical::local(&o.dtstart.0, tz).0 == **at)) {
+    for &at in starts.iter().filter(|at| future.is_some_and(|f| **at >= f) || overrides.iter().any(|o| ical::local(&o.dtstart.0, tz).0 == **at)) {
         let Ok((one, _)) = occurrence_object(&obj, at, tz) else { continue };
         let Ok(mut d) = detail_of(&one, auth, object_id, tz, read_only) else { continue };
         (d.etag, d.occurrence, d.rrule, d.rrule_until) = (series.etag.clone(), Some(at), series.rrule.clone(), series.rrule_until);

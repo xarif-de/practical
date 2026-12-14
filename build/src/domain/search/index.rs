@@ -284,14 +284,14 @@ impl Index {
                     let objs: Vec<_> = state.collections().objects(&cal.auth).await?.into_iter().filter(|(id, _)| !known.contains(format!("{}/{}/{id}", cal.principal, cal.id).as_str())).collect();
                     let (c, i18n, lang) = (cal.clone(), state.i18n.clone(), lang.to_string());
                     // every occurrence of each object, made into its documents one object at a time: CPU work off the
-                    // async worker (`events::offload`), and no calendar's instances held all at once
+                    // async worker (`events::offload_bulk`), and no calendar's instances held all at once
                     parts.extend(
-                        events::offload(move || {
+                        events::offload_bulk(move || {
                             objs.into_iter()
                                 .filter_map(|(id, obj)| {
                                     let mut insts = events::object_instances(&obj, &c, &id, lo, hi, tz);
                                     insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
-                                    (!insts.is_empty()).then(|| obj_part(&i18n, &lang, &insts, events::object_extra(&obj, &c, &id)))
+                                    (!insts.is_empty()).then(|| obj_part(&i18n, &lang, &insts, events::object_extra(&obj, &c, &id, tz)))
                                 })
                                 .collect::<Vec<_>>()
                         })
@@ -353,7 +353,7 @@ async fn cal_part_update(state: &AppState, lang: &str, cal: &crate::domain::coll
             continue;
         }
         insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
-        let x = events::object_extra(&obj, cal, &id);
+        let x = events::object_extra(&obj, cal, &id, tz);
         objs.insert(id, obj_part(&state.i18n, lang, &insts, x));
     }
     // a calendar at the instance limit: a full read decides what is left out (`events::expand`)
@@ -368,12 +368,40 @@ fn texts(i: &Instance) -> (&str, &str, &str, &[String]) {
     (&i.summary, &i.location, &i.description, &i.categories)
 }
 
-/// The document of one event or series from its instances in the window (sorted by start) and the
-/// object's search extras. Its texts, occurrences and dates are those of the occurrences most of them share (one
-/// changed on its own is not the series', even when it comes first: `alt_doc`); its "related" field is made without titles here: `index` fills
-/// it in.
+/// Status words of an event's extras (`word_field` keys).
+fn status_keys(x: &events::SearchExtra) -> Vec<String> {
+    let mut keys: Vec<String> = vec![];
+    match x.status.as_str() { "CONFIRMED" => keys.push("ed-st-confirmed".into()), "TENTATIVE" => keys.push("ed-st-tentative".into()), "CANCELLED" => keys.push("ed-st-cancelled".into()), _ => {} }
+    match x.transp.as_str() { "OPAQUE" => keys.push("ed-transp-opaque".into()), "TRANSPARENT" => keys.push("ed-transp-transparent".into()), _ => {} }
+    match x.class.as_str() { "PUBLIC" => keys.push("ed-class-public".into()), "PRIVATE" => keys.push("ed-class-private".into()), "CONFIDENTIAL" => keys.push("ed-class-confidential".into()), _ => {} }
+    keys.extend(x.priority.and_then(prio_key).map(String::from));
+    keys
+}
+
+/// The people fields (names, e-mails) of an event's extras.
+fn people_fields(x: &events::SearchExtra) -> [Field; 2] {
+    let names: Vec<&str> = x.people.iter().map(|p| p.name.as_str()).filter(|n| !n.is_empty()).collect();
+    let mails: Vec<&str> = x.people.iter().map(|p| p.email.as_str()).filter(|n| !n.is_empty()).collect();
+    [Field::new("person", &names.join(", "), 0.6), Field::new("email", &mails.join(", "), 0.5)]
+}
+
+/// The extras of the occurrences `members` (sorted by start): the override standing at one of their starts, else
+/// the THISANDFUTURE override before them (it makes them), else the series' (`x`).
+fn extras_of<'a>(x: &'a events::SearchExtra, members: &[&Instance]) -> &'a events::SearchExtra {
+    x.overrides
+        .iter()
+        .find(|o| members.iter().any(|m| m.start == o.0))
+        .or_else(|| x.overrides.iter().filter(|o| o.1 && members.first().is_some_and(|m| o.0 <= m.start)).max_by_key(|o| o.0))
+        .map_or(x, |o| &o.2)
+}
+
+/// The document of one event or series from its instances in the window (sorted by start) and the object's search
+/// extras. Occurrences are grouped by their texts (title, place, note, categories); the largest group is the
+/// series'. A group under the series' title stays in the series' document, its other place, note, categories and
+/// people added there; a group under a title of its own (an occurrence renamed, or a THISANDFUTURE part) is a
+/// document of its own (`alt_doc`): a search finds it under that title on its own day, and finds the series once.
+/// Its "related" field is made without titles here: `index` fills it in.
 fn obj_part(i18n: &crate::i18n::I18n, lang: &str, insts: &[Instance], x: events::SearchExtra) -> ObjPart {
-    // occurrences by their texts, in order of appearance: the largest group is the series'
     let mut groups: Vec<(usize, Vec<usize>)> = vec![];
     for (n, i) in insts.iter().enumerate() {
         match groups.iter_mut().find(|g| texts(&insts[g.0]) == texts(i)) {
@@ -383,35 +411,60 @@ fn obj_part(i18n: &crate::i18n::I18n, lang: &str, insts: &[Instance], x: events:
     }
     let main = (0..groups.len()).max_by(|a, b| groups[*a].1.len().cmp(&groups[*b].1.len()).then(b.cmp(a))).unwrap_or(0);
     let i = &insts[groups.get(main).map_or(0, |g| g.0)];
-    let names: Vec<&str> = x.people.iter().map(|p| p.name.as_str()).filter(|n| !n.is_empty()).collect();
-    let mails: Vec<&str> = x.people.iter().map(|p| p.email.as_str()).filter(|n| !n.is_empty()).collect();
-    let mut keys: Vec<String> = vec![];
-    match x.status.as_str() { "CONFIRMED" => keys.push("ed-st-confirmed".into()), "TENTATIVE" => keys.push("ed-st-tentative".into()), "CANCELLED" => keys.push("ed-st-cancelled".into()), _ => {} }
-    match x.transp.as_str() { "OPAQUE" => keys.push("ed-transp-opaque".into()), "TRANSPARENT" => keys.push("ed-transp-transparent".into()), _ => {} }
-    match x.class.as_str() { "PUBLIC" => keys.push("ed-class-public".into()), "PRIVATE" => keys.push("ed-class-private".into()), "CONFIDENTIAL" => keys.push("ed-class-confidential".into()), _ => {} }
-    keys.extend(x.priority.and_then(prio_key).map(String::from));
+    let [person, email] = people_fields(&x);
     let [link_names, link_uris] = link_fields(&x.links);
-    let status = word_field(i18n, lang, &keys, 0.3);
-    let geo = Field::new("geo", &geo_text(x.geo), 0.25);
-    let fields = vec![
+    let mut fields = vec![
         Field::new("title", &i.summary, 1.0).shown(),
         Field::new("location", &i.location, 0.75),
         Field::new("cats", &i.categories.join(", "), 0.7),
-        Field::new("person", &names.join(", "), 0.6),
-        Field::new("email", &mails.join(", "), 0.5),
+        person,
+        email,
         link_names,
         link_uris,
         Field::new("note", &i.description.chars().take(2000).collect::<String>(), 0.4),
         Field::new("related", "", 0.3),
-        status,
-        geo,
+        word_field(i18n, lang, &status_keys(&x), 0.3),
+        Field::new("geo", &geo_text(x.geo), 0.25),
         Field::collection(&i.cal_name).shown(),
     ];
-    let (occ, dates) = occurrences(groups.get(main).map_or(&[][..], |g| &g.1[..]).iter().map(|m| &insts[*m]));
-    let alt = groups.iter().enumerate().filter(|(n, _)| *n != main).map(|(_, (rep, members))| Arc::new(alt_doc(i, &fields, &insts[*rep], members.iter().map(|m| &insts[*m])))).collect();
+    let mut cats = folded(&i.categories);
+    let mut own: Vec<usize> = vec![];
+    let mut alt = vec![];
+    for (n, (rep, members)) in groups.iter().enumerate() {
+        let o = &insts[*rep];
+        let m: Vec<&Instance> = members.iter().map(|k| &insts[*k]).collect();
+        if n == main {
+            own.extend(members);
+        } else if o.summary == i.summary {
+            // the series under its own title: what differs is found in the series' document
+            own.extend(members);
+            if o.location != i.location {
+                fields.push(Field::new("location", &o.location, 0.75));
+            }
+            if o.description != i.description {
+                fields.push(Field::new("note", &o.description.chars().take(2000).collect::<String>(), 0.4));
+            }
+            for c in folded(&o.categories) {
+                if !cats.contains(&c) {
+                    cats.push(c);
+                }
+            }
+            if o.categories != i.categories {
+                fields.push(Field::new("cats", &o.categories.join(", "), 0.7));
+            }
+            let ox = extras_of(&x, &m);
+            if ox.people.iter().map(|p| &p.email).ne(x.people.iter().map(|p| &p.email)) {
+                fields.extend(people_fields(ox));
+            }
+        } else {
+            alt.push(Arc::new(alt_doc(i18n, lang, i, o, extras_of(&x, &m), &m)));
+        }
+    }
+    own.sort_unstable();
+    let (occ, dates) = occurrences(own.iter().map(|k| &insts[*k]));
     let (f, l) = (&insts[0], &insts[insts.len() - 1]);
     ObjPart {
-        doc: Arc::new(EvDoc { key: i.key(), uid: i.uid.clone(), summary: i.summary.to_string(), color: i.color.clone(), cal_name: i.cal_name.clone(), cancelled: i.cancelled, occ, older: 0, doc: Doc { fields, dates, cats: folded(&i.categories), ..Default::default() } }),
+        doc: Arc::new(EvDoc { key: i.key(), uid: i.uid.clone(), summary: i.summary.to_string(), color: i.color.clone(), cal_name: i.cal_name.clone(), cancelled: i.cancelled, occ, older: 0, doc: Doc { fields, dates, cats, ..Default::default() } }),
         alt,
         related: x.related,
         related_text: String::new(),
@@ -420,25 +473,26 @@ fn obj_part(i18n: &crate::i18n::I18n, lang: &str, insts: &[Instance], x: events:
     }
 }
 
-/// The document of the occurrences `members` whose texts (`o`'s) differ from the series' (`s`, whose document has
-/// `series` fields): the differing title, place and note, its own categories (a category filter keeps it), the
-/// series' people, links, status words, coordinates and related titles (`index` fills those), the collection, and
-/// the members' dates (the series' document has only its own): a search finds each occurrence under its own title,
-/// on its own day, once.
-fn alt_doc<'a>(s: &Instance, series: &[Field], o: &Instance, members: impl Iterator<Item = &'a Instance>) -> EvDoc {
-    let mut fields = vec![];
-    if o.summary != s.summary {
-        fields.push(Field::new("title", &o.summary, 1.0).shown());
-    }
+/// The document of the occurrences `members` under a title of their own (`o`'s; the series' is `s`'s): that title,
+/// its place and note where they differ from the series', its categories, the people, links, status words and
+/// coordinates of the component that makes them (`ox`: their override, else the series'), the related titles
+/// (`index` fills them), the collection, and their dates.
+fn alt_doc(i18n: &crate::i18n::I18n, lang: &str, s: &Instance, o: &Instance, ox: &events::SearchExtra, members: &[&Instance]) -> EvDoc {
+    let mut fields = vec![Field::new("title", &o.summary, 1.0).shown()];
     if o.location != s.location {
         fields.push(Field::new("location", &o.location, 0.75));
     }
     fields.push(Field::new("cats", &o.categories.join(", "), 0.7));
+    fields.extend(people_fields(ox));
+    fields.extend(link_fields(&ox.links));
     if o.description != s.description {
         fields.push(Field::new("note", &o.description.chars().take(2000).collect::<String>(), 0.4));
     }
-    fields.extend(series.iter().filter(|f| matches!(f.code, "person" | "email" | "link" | "related" | "status" | "geo" | "coll")).cloned());
-    let (occ, dates) = occurrences(members);
+    fields.push(Field::new("related", "", 0.3));
+    fields.push(word_field(i18n, lang, &status_keys(ox), 0.3));
+    fields.push(Field::new("geo", &geo_text(ox.geo), 0.25));
+    fields.push(Field::collection(&o.cal_name).shown());
+    let (occ, dates) = occurrences(members.iter().copied());
     EvDoc { key: o.key(), uid: o.uid.clone(), summary: o.summary.to_string(), color: o.color.clone(), cal_name: o.cal_name.clone(), cancelled: o.cancelled, occ, older: 0, doc: Doc { fields, dates, cats: folded(&o.categories), ..Default::default() } }
 }
 

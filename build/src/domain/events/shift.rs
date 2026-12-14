@@ -301,7 +301,26 @@ pub(super) fn new_override_from(master: &Block, base: &Block, rid: When, days: i
         When::Local(t) => When::Local(t.checked_add_signed(shift).ok_or(AppError::bad("err-date-range"))?),
         When::Utc(t) => When::Utc(t.checked_add_signed(shift).ok_or(AppError::bad("err-date-range"))?),
     };
-    let master = base;
+    // without VALARMs of its own a THISANDFUTURE override's occurrences remind with the master's, as every occurrence
+    // without own alarms does in the views (`events::expand_object`)
+    let with_alarms: Block;
+    let master = if !std::ptr::eq(base, master) && !base.iter().any(|l| l == "BEGIN:VALARM") && master.iter().any(|l| l == "BEGIN:VALARM") {
+        let mut depth = 0;
+        let alarms = master.iter().filter(|l| {
+            if l.starts_with("BEGIN:") {
+                depth += 1;
+            }
+            let keep = depth >= 2;
+            if l.starts_with("END:") {
+                depth -= 1;
+            }
+            keep
+        });
+        with_alarms = base[..base.len().saturating_sub(1)].iter().chain(alarms).chain(base.last()).cloned().collect();
+        &with_alarms
+    } else {
+        base
+    };
     let e = match s {
         When::Date(t) => When::Date(t.checked_add_signed(Duration::days(dur.num_days().max(1))).ok_or(AppError::bad("err-date-range"))?),
         When::Local(t) => When::Local(t.checked_add_signed(dur).ok_or(AppError::bad("err-date-range"))?),
@@ -379,7 +398,10 @@ fn move_date(master: &Block, from: NaiveDate, to: NaiveDate) -> AppResult<Block>
 }
 
 /// The stored object text moved by `days` (module doc). `one`: only the occurrence with this RECURRENCE-ID instant
-/// (`When::instant`) — its override, or a new one after the master (`dur` = the master's duration).
+/// (`When::instant`) — its override, or a new one after the master (`dur` = the master's duration; an occurrence a
+/// THISANDFUTURE override makes: from that override, `template_of`). The THISANDFUTURE override's own occurrence moves
+/// that override, so the occurrences after it move along: its start shift is theirs (RFC 5545 §3.8.4.4; test
+/// `moving_a_this_and_future_override_moves_its_followers`).
 pub fn shift_ics(ics: &str, days: i64, one: Option<(When, Duration)>, tz: chrono_tz::Tz) -> AppResult<String> {
     let mut parts = blocks(ics);
     let is_event = |b: &Block| b.first().is_some_and(|l| l == "BEGIN:VEVENT");
@@ -419,7 +441,7 @@ pub fn shift_ics(ics: &str, days: i64, one: Option<(When, Duration)>, tz: chrono
             } else {
                 let Ok(master) = &parts[at] else { return Err(AppError::NotFound) };
                 let o = match &tmpl {
-                    Some((base, shift, len)) => new_override_from(master, base, rid, days, (*shift, len.unwrap_or(dur)), tz)?,
+                    Some((base, shift, len)) => new_override_from(master, base, rid, days, (*shift, len.unwrap_or_default()), tz)?,
                     None => new_override(master, rid, days, dur, tz)?,
                 };
                 parts.insert(at + 1, Ok(o));

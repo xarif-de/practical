@@ -198,3 +198,29 @@ async fn an_occurrence_with_its_own_title_keeps_categories_and_people() {
     assert_eq!(titles(c.get_json("/api/search?q=category:%22Projekt%20Nordlicht%22").await.ok().json()), ["Planung", "Planung Sonder"]);
     assert_eq!(titles(c.get_json("/api/search?q=Wegerich").await.ok().json()), ["Planung", "Planung Sonder"]);
 }
+
+/// An occurrence under a title of its own is found by its own attendees, not the series'; one that changed only its
+/// place stays in the series' document (found by that place, one hit).
+#[tokio::test]
+async fn an_occurrence_s_own_attendees_and_a_place_change_under_the_series_title() {
+    use crate::testkit::{TestApp, ics};
+    let app = TestApp::new().await;
+    app.user("alice", "Alice").await;
+    let cal = app.calendar("alice", "Kal", "#0a84ff", &["VEVENT"]).await;
+    let d0 = crate::clock::today_in(&chrono_tz::Europe::Berlin) + Duration::days(7);
+    let f = |d: NaiveDate| d.format("%Y%m%d").to_string();
+    let (a, b, c2) = (f(d0), f(d0 + Duration::days(7)), f(d0 + Duration::days(14)));
+    let ev = |extra: &str| format!("BEGIN:VEVENT\nUID:s\nDTSTAMP:20260901T000000Z\n{extra}\nEND:VEVENT");
+    let body = [
+        ev(&format!("SUMMARY:Beirat\nATTENDEE;CN=Ottilie Brennecke:mailto:ob@example.org\nDTSTART;TZID=Europe/Berlin:{a}T090000\nDTEND;TZID=Europe/Berlin:{a}T100000\nRRULE:FREQ=WEEKLY;COUNT=4")),
+        ev(&format!("RECURRENCE-ID;TZID=Europe/Berlin:{b}T090000\nSUMMARY:Beirat extern\nATTENDEE;CN=Hartwig Quellmalz:mailto:hq@example.org\nDTSTART;TZID=Europe/Berlin:{b}T090000\nDTEND;TZID=Europe/Berlin:{b}T100000")),
+        ev(&format!("RECURRENCE-ID;TZID=Europe/Berlin:{c2}T090000\nSUMMARY:Beirat\nLOCATION:Turmzimmer\nATTENDEE;CN=Ottilie Brennecke:mailto:ob@example.org\nDTSTART;TZID=Europe/Berlin:{c2}T090000\nDTEND;TZID=Europe/Berlin:{c2}T100000")),
+    ]
+    .join("\n");
+    app.put_ics("alice", &cal, "s", &ics(&body)).await;
+    let mut c = app.login("alice").await;
+    let titles = |v: serde_json::Value| v["events"].as_array().unwrap().iter().map(|e| format!("{} {}", e["summary"].as_str().unwrap(), e["count"])).collect::<Vec<_>>();
+    assert_eq!(titles(c.get_json("/api/search?q=Quellmalz").await.ok().json()), ["Beirat extern 1"]);
+    assert_eq!(titles(c.get_json("/api/search?q=Brennecke").await.ok().json()), ["Beirat 3"]);
+    assert_eq!(titles(c.get_json("/api/search?q=Turmzimmer").await.ok().json()), ["Beirat 3"]);
+}

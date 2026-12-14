@@ -377,19 +377,26 @@ async fn expand(state: &AppState, cal: &CalInfo, start: NaiveDate, end: NaiveDat
 /// worker they ran one after another. The permit goes with `f`, so a request dropped while it runs (the blocking
 /// task cannot be cancelled) still counts until it ends.
 pub(crate) async fn offload<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
-    let permit = offload_slots().clone().acquire_owned().await.map_err(|e| AppError::Internal(format!("expansion slots: {e}")))?;
+    static SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    run_in(SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(2, |n| n.get().max(2))))), f).await
+}
+
+/// `offload` for whole-calendar jobs (the search corpus over all years, the suggestions' history since 1900): one at a
+/// time, in a pool of their own, so the views' windows (`offload`, the CPUs, at least two) never queue behind them
+/// (test `a_view_is_served_while_bulk_jobs_run`).
+pub(crate) async fn offload_bulk<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
+    static SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    run_in(SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1))), f).await
+}
+
+async fn run_in<T: Send + 'static>(slots: &std::sync::Arc<tokio::sync::Semaphore>, f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
+    let permit = slots.clone().acquire_owned().await.map_err(|e| AppError::Internal(format!("expansion slots: {e}")))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         f()
     })
     .await
     .map_err(|e| AppError::Internal(format!("expansion task: {e}")))
-}
-
-/// Offloaded jobs at once: the CPUs the process may use, at least two (as the async workers, `main::worker_threads`).
-fn offload_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
-    static SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
-    SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(2, |n| n.get().max(2)))))
 }
 
 /// `expand`'s work on the objects the store returned for [start, end) (clamped).
@@ -399,7 +406,7 @@ fn expand_objects(objs: Vec<(String, CalendarObject)>, cal: &CalInfo, start: Nai
     for (id, obj) in objs {
         let key = format!("{}/{}/{id}", cal.principal, cal.id);
         if extras {
-            x.insert(key.clone(), per_object(&key, || search_extra(&obj)).unwrap_or_default());
+            x.insert(key.clone(), per_object(&key, || search_extra(&obj, tz)).unwrap_or_default());
         }
         if out.len() >= EXPAND_MAX {
             if first_time(format!("{}/{} over the instance limit", cal.principal, cal.id)) {
@@ -505,7 +512,7 @@ pub async fn past(state: &AppState, cals: &[CalInfo], from: NaiveDate, split: Na
         let part = std::sync::Arc::new(if objs.is_empty() {
             vec![]
         } else {
-            offload(move || objs.iter().filter_map(|(id, obj)| {
+            offload_bulk(move || objs.iter().filter_map(|(id, obj)| {
                 let key = format!("{}/{}/{id}", c.principal, c.id);
                 per_object(&key, || past_of(obj, &c, id, from, split, to, tz)).flatten()
             }).collect::<Vec<_>>()).await?
@@ -522,30 +529,53 @@ type PastKey = (i64, chrono_tz::Tz, NaiveDate, NaiveDate, NaiveDate);
 
 /// `past` per calendar (`state::Authorized::cache_key`) for its synctoken, zone and dates: the suggestions' index is
 /// rebuilt whenever any calendar changes, and a calendar's history costs its every occurrence since 1900 (a minutely
-/// series: `ical::EXPAND_BUDGET`). One entry per calendar, at most `PAST_KEEP` calendars.
+/// series: `ical::EXPAND_BUDGET`). One entry per calendar, served only for its exact key; a newly read one always
+/// replaces it (a request that read before a write only costs the next one a miss — never older data for a newer
+/// token, nor a recreated calendar another's). Least recently used entries go first above `PAST_CACHE_BYTES`
+/// (estimated heap, `est_bytes`); an entry above a quarter of it is not kept.
 #[derive(Default)]
-pub struct PastCache(std::sync::Mutex<std::collections::HashMap<String, (PastKey, std::sync::Arc<Vec<Past>>)>>);
+pub struct PastCache(std::sync::Mutex<PastEntries>);
 
-const PAST_KEEP: usize = 64;
+#[derive(Default)]
+pub struct PastEntries {
+    map: std::collections::HashMap<String, (PastKey, std::sync::Arc<Vec<Past>>, usize, u64)>,
+    bytes: usize,
+    tick: u64,
+}
+
+const PAST_CACHE_BYTES: usize = 4 << 20;
 
 impl PastCache {
     fn get(&self, cal: &str, k: &PastKey) -> Option<std::sync::Arc<Vec<Past>>> {
-        self.0.lock().unwrap().get(cal).filter(|e| e.0 == *k).map(|e| e.1.clone())
+        let mut g = self.0.lock().unwrap();
+        g.tick += 1;
+        let t = g.tick;
+        g.map.get_mut(cal).filter(|e| e.0 == *k).map(|e| {
+            e.3 = t;
+            e.1.clone()
+        })
     }
     fn put(&self, cal: String, k: PastKey, v: std::sync::Arc<Vec<Past>>) {
-        let mut m = self.0.lock().unwrap();
-        // a read from before a write must not replace the newer token's entry
-        if m.get(&cal).is_some_and(|e| e.0.0 > k.0) {
+        let size = v.iter().map(|p| est_bytes(std::slice::from_ref(&p.first)) + p.recent.len() * 16 + 64).sum::<usize>() + 64;
+        let mut g = self.0.lock().unwrap();
+        let g = &mut *g;
+        if let Some(old) = g.map.remove(&cal) {
+            g.bytes -= old.2;
+        }
+        if size > PAST_CACHE_BYTES / 4 {
             return;
         }
-        if m.len() >= PAST_KEEP && !m.contains_key(&cal) {
-            m.clear();
+        while g.bytes + size > PAST_CACHE_BYTES {
+            let Some(lru) = g.map.iter().min_by_key(|(_, e)| e.3).map(|(c, _)| c.clone()) else { break };
+            g.bytes -= g.map.remove(&lru).unwrap().2;
         }
-        m.insert(cal, (k, v));
+        g.tick += 1;
+        g.map.insert(cal, (k, v, size, g.tick));
+        g.bytes += size;
     }
     #[cfg(test)]
     pub fn token_of(&self, cal: &str) -> Option<i64> {
-        self.0.lock().unwrap().get(cal).map(|e| e.0.0)
+        self.0.lock().unwrap().map.get(cal).map(|e| e.0.0)
     }
 }
 
@@ -581,8 +611,8 @@ fn past_of(obj: &CalendarObject, cal: &CalInfo, id: &str, from: NaiveDate, split
 }
 
 /// `search_extra` of one object, a panic caught as `expand` catches it (none: the default).
-pub(crate) fn object_extra(obj: &CalendarObject, cal: &CalInfo, id: &str) -> SearchExtra {
-    per_object(&format!("{}/{}/{id}", cal.principal, cal.id), || search_extra(obj)).unwrap_or_default()
+pub(crate) fn object_extra(obj: &CalendarObject, cal: &CalInfo, id: &str, tz: chrono_tz::Tz) -> SearchExtra {
+    per_object(&format!("{}/{}/{id}", cal.principal, cal.id), || search_extra(obj, tz)).unwrap_or_default()
 }
 
 /// (calendar + view + path: `state::Authorized::cache_key`, synctoken, zone, window)
@@ -669,7 +699,7 @@ pub async fn instances_with_extras(state: &AppState, cals: &[CalInfo], start: Na
 
 /// What the top-bar search indexes beyond an `Instance` (domain::search): people, links, status words,
 /// GEO and RELATED-TO of the master, per object key ("principal/cal/object").
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SearchExtra {
     /// the organizer first, then the attendees
     pub people: Vec<Person>,
@@ -681,16 +711,48 @@ pub struct SearchExtra {
     pub geo: Option<(f64, f64)>,
     /// RELATED-TO UIDs
     pub related: Vec<String>,
+    /// each override's own (RECURRENCE-ID components carry their own people, links …): its local start in the
+    /// user's zone, whether it is RANGE=THISANDFUTURE, its extras (their own `overrides` empty)
+    pub overrides: Vec<(NaiveDateTime, bool, SearchExtra)>,
 }
 
-pub(crate) fn search_extra(obj: &CalendarObject) -> SearchExtra {
-    let (raw, _) = split_ics(&obj.get_ics());
-    let p = &raw.props;
+pub(crate) fn search_extra(obj: &CalendarObject, tz: chrono_tz::Tz) -> SearchExtra {
+    let ics = obj.get_ics();
+    let (raw, _) = split_ics(&ics);
+    let mut x = extra_of(&raw.props);
+    if matches!(obj.get_inner().get_inner(), CalendarInnerData::Event(_, o) if !o.is_empty()) {
+        for b in blocks(&ics).into_iter().flatten().filter(|b| b.first().is_some_and(|l| l == "BEGIN:VEVENT")) {
+            let (Some(r), Some(ds)) = (top(&b, "RECURRENCE-ID"), top(&b, "DTSTART")) else { continue };
+            let Some(w) = When::parse(head_value(ds).1) else { continue };
+            let future = ical::split_line(r).1.iter().any(|(k, v)| k == "RANGE" && v == "THISANDFUTURE");
+            let mut depth = 0;
+            let props: Vec<String> = b
+                .iter()
+                .filter(|l| {
+                    if l.starts_with("BEGIN:") {
+                        depth += 1;
+                    }
+                    let keep = depth == 1 && !l.starts_with("BEGIN:") && !l.starts_with("END:");
+                    if l.starts_with("END:") {
+                        depth -= 1;
+                    }
+                    keep
+                })
+                .cloned()
+                .collect();
+            x.overrides.push((when_local(w, tzid_of(ds), tz), future, extra_of(&props)));
+        }
+    }
+    x
+}
+
+/// `SearchExtra` of one component's top-level lines.
+fn extra_of(p: &[String]) -> SearchExtra {
     let get = |n: &str| p.iter().find(|l| prop_name(l) == n).map(|l| ical::split_line(l).2.trim().to_ascii_uppercase()).unwrap_or_default();
     let mut people = persons_of(p, "ORGANIZER");
     people.extend(persons_of(p, "ATTENDEE"));
     let geo = p.iter().find(|l| prop_name(l) == "GEO").and_then(|l| { let v = ical::split_line(l).2; let (a, b) = v.split_once(';')?; Some((a.trim().parse().ok()?, b.trim().parse().ok()?)) });
-    SearchExtra { people, links: links_of(p), status: get("STATUS"), transp: get("TRANSP"), class: shown_class(p.iter().find(|l| prop_name(l) == "CLASS").map(|l| ical::unescape(ical::split_line(l).2.trim())).as_deref()), priority: get("PRIORITY").parse().ok(), geo, related: related_of(p).into_iter().map(|r| r.uid).collect() }
+    SearchExtra { people, links: links_of(p), status: get("STATUS"), transp: get("TRANSP"), class: shown_class(p.iter().find(|l| prop_name(l) == "CLASS").map(|l| ical::unescape(ical::split_line(l).2.trim())).as_deref()), priority: get("PRIORITY").parse().ok(), geo, related: related_of(p).into_iter().map(|r| r.uid).collect(), overrides: vec![] }
 }
 
 /// Number of instances per month of `year` (picker density) — one pass over the year per calendar,

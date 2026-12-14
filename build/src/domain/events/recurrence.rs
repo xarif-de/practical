@@ -218,7 +218,8 @@ async fn an_occurrence_of_a_this_and_future_override_opens_and_moves_as_shown() 
     let one_rows: Vec<String> = object_instances(&one, &cals[0], "tf", date("2026-10-26"), date("2026-10-27"), berlin()).iter().map(|i| format!("{} {}→{}", i.summary, i.start.format("%H:%M"), i.end.format("%H:%M"))).collect();
     assert_eq!(one_rows, ["Kurs neu 11:00→12:30"]);
     // the day view's details of that occurrence
-    let (_, own) = day_details(&app.state, &cals[0].auth, "tf", berlin(), false, &[t("2026-10-26T11:00")]).await.unwrap();
+    // (09:00 on 5 October is the master's: not read as an occurrence of its own)
+    let (_, own) = day_details(&app.state, &cals[0].auth, "tf", berlin(), false, &[t("2026-10-05T09:00"), t("2026-10-26T11:00")]).await.unwrap();
     assert_eq!(own.iter().map(|(at, d)| (*at, d.summary.clone(), d.start, d.end)).collect::<Vec<_>>(), [(t("2026-10-26T11:00"), "Kurs neu".to_string(), t("2026-10-26T11:00"), t("2026-10-26T12:30"))]);
     // dragged a day on: the same time, title and length a day later, nothing left on its day
     let user = app.principal("alice").await;
@@ -261,4 +262,78 @@ async fn the_past_cache_is_read_back_and_renewed_after_a_write() {
     let cals = collections::calendars_for(&app.state, &user, false).await.unwrap();
     assert_eq!(past(&app.state, &cals, from, split, to, berlin()).await.unwrap().len(), 2);
     assert_eq!(app.state.caches.past.token_of(&key), Some(cals[0].synctoken));
+}
+
+/// A THISANDFUTURE override without DTEND/DURATION makes zero-length occurrences, in the views and for "only this
+/// one"; its VALARMs remind for the occurrences it makes, and one without VALARMs leaves them the master's (as the
+/// new override "only this one" writes them).
+#[tokio::test]
+async fn a_this_and_future_override_s_length_and_alarms_go_with_its_occurrences() {
+    let (app, cals) = app().await;
+    let cal = cals[0].id.clone();
+    let alarm = |t: &str| format!("BEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:x\nTRIGGER:{t}\nEND:VALARM");
+    app.put_ics("alice", &cal, "a", &series("a", &format!("SUMMARY:Serie\nDTSTART;TZID=Europe/Berlin:20261005T090000\nDTEND;TZID=Europe/Berlin:20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=4\n{}", alarm("-PT15M")), &[&format!("SUMMARY:Ab jetzt\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261012T090000\nDTSTART;TZID=Europe/Berlin:20261012T100000\n{}", alarm("-PT1H"))])).await;
+    app.put_ics("alice", &cal, "b", &series("b", &format!("SUMMARY:Zweite\nDTSTART;TZID=Europe/Berlin:20261006T090000\nDTEND;TZID=Europe/Berlin:20261006T100000\nRRULE:FREQ=WEEKLY;COUNT=4\n{}", alarm("-PT15M")), &["SUMMARY:Zweite neu\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261013T090000\nDTSTART;TZID=Europe/Berlin:20261013T110000\nDTEND;TZID=Europe/Berlin:20261013T120000"])).await;
+    let w = instances(&app.state, &cals, date("2026-10-19"), date("2026-10-21"), berlin()).await.unwrap();
+    assert_eq!(w.iter().map(|i| (rows(std::slice::from_ref(i))[0].clone(), i.alarms.clone())).collect::<Vec<_>>(), [("Ab jetzt 2026-10-19T10:00→2026-10-19T10:00".to_string(), vec![60]), ("Zweite neu 2026-10-20T11:00→2026-10-20T12:00".to_string(), vec![15])]);
+    use rustical_store::CalendarReadStore;
+    let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+    for (id, at, want) in [("a", "2026-10-19T10:00", ("Ab jetzt", t("2026-10-19T10:00"), t("2026-10-19T10:00"), vec![60])), ("b", "2026-10-20T11:00", ("Zweite neu", t("2026-10-20T11:00"), t("2026-10-20T12:00"), vec![15]))] {
+        let obj = app.state.raw().calendars.get_object("alice", &cal, id, false).await.unwrap();
+        let (one, _) = occurrence_object(&obj, t(at), berlin()).unwrap();
+        let d = detail_of(&one, &cals[0].auth, id, berlin(), false).unwrap();
+        assert_eq!((d.summary.as_str(), d.start, d.end, d.alarms.iter().map(|a| a.minutes).collect::<Vec<_>>()), (want.0, want.1, want.2, want.3), "{id}");
+    }
+}
+
+/// Dragging the THISANDFUTURE override's own occurrence moves that override, and the occurrences after it with it:
+/// its start shift is theirs (RFC 5545 §3.8.4.4). An occurrence after it moves alone.
+#[tokio::test]
+async fn moving_a_this_and_future_override_moves_its_followers() {
+    let (app, cals) = app().await;
+    let cal = cals[0].id.clone();
+    app.put_ics("alice", &cal, "tf", &series("tf", "SUMMARY:Kurs\nDTSTART;TZID=Europe/Berlin:20261005T090000\nDTEND;TZID=Europe/Berlin:20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=4", &["SUMMARY:Kurs neu\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261012T090000\nDTSTART;TZID=Europe/Berlin:20261012T110000\nDTEND;TZID=Europe/Berlin:20261012T120000"])).await;
+    let user = app.principal("alice").await;
+    let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+    move_event(&app.state, &user, "alice", &cal, "tf", 1, Some(t("2026-10-12T11:00")), None, berlin()).await.unwrap();
+    let cals = collections::calendars_for(&app.state, &user, false).await.unwrap();
+    assert_eq!(win(&app, &cals, "2026-10-05", "2026-11-01").await, ["Kurs 2026-10-05T09:00→2026-10-05T10:00", "Kurs neu 2026-10-13T11:00→2026-10-13T12:00", "Kurs neu 2026-10-20T11:00→2026-10-20T12:00", "Kurs neu 2026-10-27T11:00→2026-10-27T12:00"]);
+}
+
+/// `PastCache` keeps many calendars within its bytes (least recently used first) and a newly read entry replaces a
+/// calendar's old one whatever its synctoken (a recreated calendar starts lower).
+#[test]
+fn the_past_cache_keeps_many_calendars_and_takes_the_newest_read() {
+    let c = PastCache::default();
+    let past = |n: usize| std::sync::Arc::new(vec![Past { first: crate::testkit::instance("a", "x", "X", "2026-10-01T09:00", "2026-10-01T10:00"), older: n, latest_older: None, recent: vec![] }]);
+    let k = |t: i64| (t, berlin(), date("1900-01-01"), date("2026-10-01"), date("2026-10-03"));
+    for n in 0..100 {
+        c.put(format!("cal{n}"), k(5), past(n));
+    }
+    assert!(c.get("cal0", &k(5)).is_some_and(|p| p[0].older == 0), "a hundred small calendars fit");
+    c.put("cal0".into(), k(1), past(7));
+    assert_eq!(c.token_of("cal0"), Some(1));
+    assert!(c.get("cal0", &k(5)).is_none());
+    assert_eq!(c.get("cal0", &k(1)).map(|p| p[0].older), Some(7));
+}
+
+/// The views' expansions have their own pool: two whole-calendar jobs (`offload_bulk`) running and waiting do not
+/// hold up a view's window.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_view_is_served_while_bulk_jobs_run() {
+    let (app, cals) = app().await;
+    app.put_ics("alice", &cals[0].id, "w", &vevent("w", "Woche", "DTSTART;TZID=Europe/Berlin:20261005T090000\nDTEND;TZID=Europe/Berlin:20261005T100000\nRRULE:FREQ=WEEKLY")).await;
+    let user = app.principal("alice").await;
+    let cals = collections::calendars_for(&app.state, &user, false).await.unwrap();
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+    let jobs: Vec<_> = (0..2).map(|_| { let rx = rx.clone(); tokio::spawn(offload_bulk(move || { let _ = rx.lock().unwrap().recv(); })) }).collect();
+    let view = tokio::time::timeout(std::time::Duration::from_secs(20), instances(&app.state, &cals, date("2026-10-12"), date("2026-10-19"), berlin())).await;
+    for _ in 0..2 {
+        let _ = tx.send(());
+    }
+    for j in jobs {
+        j.await.unwrap().unwrap();
+    }
+    assert_eq!(view.expect("the view waited for the bulk jobs").unwrap().len(), 1);
 }

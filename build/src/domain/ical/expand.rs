@@ -148,7 +148,8 @@ pub struct Occ<'a> {
 
 enum Src<'a> {
     Own(&'a IcalEvent),
-    Gen { template: &'a IcalEvent, rid: CalDateOrDateTime },
+    /// `future`: the template is a THISANDFUTURE override (its VALARMs go with it)
+    Gen { template: &'a IcalEvent, rid: CalDateOrDateTime, future: bool },
 }
 
 impl<'a> Occ<'a> {
@@ -162,11 +163,12 @@ impl<'a> Occ<'a> {
     }
 
     /// The occurrence as a component: a stored one in UTC (or floating, or a DATE); a generated one with the
-    /// template's properties, RECURRENCE-ID (RANGE=THIS), DTSTART, DTEND and DURATION — no VALARM, no rule.
+    /// template's properties, RECURRENCE-ID (RANGE=THIS), DTSTART, DTEND and DURATION, no rule — and no VALARM
+    /// unless a THISANDFUTURE override is the template (the views give one without own alarms the master's).
     pub fn event(&self) -> IcalEvent {
         match self.src {
             Src::Own(e) => e.clone().to_utc_or_local(),
-            Src::Gen { template, rid } => IcalEvent {
+            Src::Gen { template, rid, future } => IcalEvent {
                 uid: template.uid.clone(),
                 dtstamp: template.dtstamp.clone(),
                 dtstart: IcalDTSTARTProperty(self.start, Default::default()),
@@ -179,7 +181,7 @@ impl<'a> Occ<'a> {
                 recurid: Some(IcalRECURIDProperty(rid, Default::default(), RecurIdRange::This)),
                 summary: template.summary.clone(),
                 other_properties: template.other_properties.clone(),
-                alarms: vec![],
+                alarms: if future { template.alarms.clone() } else { vec![] },
                 rruleset: None,
             },
         }
@@ -346,23 +348,23 @@ fn shift_of(main: &IcalEvent, o: &IcalEvent, rid: CalDateOrDateTime, whole_day: 
 /// the master), shifting its start and giving its duration; a PERIOD gives its own duration.
 fn generated<'a>(main: &'a IcalEvent, futures: &[Future<'a>], periods: &[(DateTime<Utc>, Duration)], master_len: Option<Len>, at: DateTime<Tz>, rid: CalDateOrDateTime, whole_day: bool) -> Occ<'a> {
     let at_u = at.with_timezone(&Utc);
-    let (template, shift, len) = match futures.iter().rev().find(|f| f.rid < at_u) {
-        Some(f) => (f.o, f.shift, f.len),
-        None => (main, Duration::zero(), master_len),
+    let (template, shift, len, future) = match futures.iter().rev().find(|f| f.rid < at_u) {
+        Some(f) => (f.o, f.shift, f.len, true),
+        None => (main, Duration::zero(), master_len, false),
     };
     let len = periods.iter().find(|p| p.0 == at_u).map(|p| Len::Exact(p.1)).or(len);
     if whole_day {
         let start = if shift.is_zero() { rid } else { at.date_naive().checked_add_signed(Duration::days(shift.num_days())).map_or(rid, |d| CalDateOrDateTime::Date(CalDate(d))) };
         let dur = len.map(Len::exact);
         let end = dur.and_then(|d| start.as_datetime_floor().checked_add_signed(d)).map(|e| CalDateOrDateTime::DateTime(CalDateTime::from(e)));
-        return Occ { src: Src::Gen { template, rid }, start, end, dur };
+        return Occ { src: Src::Gen { template, rid, future }, start, end, dur };
     }
     let (start_at, start) = match at.naive_local().checked_add_signed(shift).and_then(|n| wall(at.timezone(), n)) {
         Some(s) if !shift.is_zero() => (s, CalDateOrDateTime::DateTime(CalDateTime::from(s)).utc_or_local()),
         _ => (at, rid),
     };
     let end_at = len.and_then(|l| l.end(start_at));
-    Occ { src: Src::Gen { template, rid }, start, end: end_at.map(|e| CalDateOrDateTime::DateTime(CalDateTime::from(e)).utc_or_local()), dur: end_at.map(|e| e - start_at) }
+    Occ { src: Src::Gen { template, rid, future }, start, end: end_at.map(|e| CalDateOrDateTime::DateTime(CalDateTime::from(e)).utc_or_local()), dur: end_at.map(|e| e - start_at) }
 }
 
 /// Calls `f` with every occurrence of the event `sel` holds — generated ones in the order of their RECURRENCE-ID,

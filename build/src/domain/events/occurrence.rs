@@ -70,7 +70,7 @@ pub(super) fn occurrence_ics(ics: &str, rid: When, dur: Duration, tz: chrono_tz:
             let master = events.iter().find(|b| block_rid(b).is_none()).ok_or(AppError::NotFound)?;
             // made by a THISANDFUTURE override: that one's lines, shift and length, as the views show it
             match template_of(ics, &parts, rid) {
-                Some((base, shift, len)) => new_override_from(master, &base, rid, 0, (shift, len.unwrap_or(dur)), tz)?,
+                Some((base, shift, len)) => new_override_from(master, &base, rid, 0, (shift, len.unwrap_or_default()), tz)?,
                 None => new_override(master, rid, 0, dur, tz)?,
             }
         }
@@ -177,7 +177,7 @@ fn rid_local(rid: When, tz: chrono_tz::Tz) -> NaiveDateTime {
 }
 
 /// The local start (user's zone) a value of a date line names (its TZID, else floating / UTC / whole day).
-fn when_local(w: When, tzid: Option<chrono_tz::Tz>, tz: chrono_tz::Tz) -> NaiveDateTime {
+pub(super) fn when_local(w: When, tzid: Option<chrono_tz::Tz>, tz: chrono_tz::Tz) -> NaiveDateTime {
     rid_local(w.instant(tzid), tz)
 }
 
