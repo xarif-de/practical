@@ -111,6 +111,7 @@ pub async fn delete(state: &AppState, user: &Principal, id: &str) -> AppResult<(
         return Err(AppError::NotFound);
     }
     state.principals().remove_app_token(&user.id, id).await?;
+    state.guards.access.changed(); // a change stream opened with this token ends before its next event
     Ok(())
 }
 

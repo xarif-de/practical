@@ -55,19 +55,24 @@ use geo_api::*;
 /// `Guards::access` says so (a logout, a membership change, or `recheck` passed: [`crate::state::StreamAccess`]): a session
 /// that ended ends the stream with `auth` (what `auth::require_user` answers a new one, popovers-stream.js goes to the
 /// login and does not reconnect), a membership that ended filters its group out (it/http.rs
-/// `the_change_stream_follows_logout_and_membership`). A read that fails keeps what was checked last: a database hiccup
-/// must not log anybody out.
-async fn changes(State(state): State<SharedState>, user: Principal, session: Session, axum::Extension(store): axum::Extension<crate::sessions::DbStore>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+/// `the_change_stream_follows_logout_and_membership`, `..._trash_restore_and_token_revocation`). A read that fails keeps
+/// what was checked last: a database hiccup must not log anybody out. The first event is always checked: the memberships
+/// came from `AuthenticationLayer` before this handler read the epoch, a change in between would otherwise go unseen.
+async fn changes(State(state): State<SharedState>, user: Principal, session: Session, headers: HeaderMap, axum::Extension(store): axum::Extension<crate::sessions::DbStore>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = state.changes.subscribe();
-    // signed in by this session (a browser), not by an app token (Basic): the session is checked again too
-    let sid = match session.id() {
-        Some(id) if session.get::<String>(crate::ctx::SESSION_USER).await.ok().flatten().as_deref() == Some(user.id.as_str()) => Some(id),
-        _ => None,
+    // what signed the request in, checked again later: an app token (Basic wins over a session in AuthenticationLayer),
+    // else the session (a browser)
+    let by = match basic_token(&state, &headers).await {
+        Some((owner, token)) => By::Token { owner, token },
+        None => match session.id() {
+            Some(id) if session.get::<String>(crate::ctx::SESSION_USER).await.ok().flatten().as_deref() == Some(user.id.as_str()) => By::Session(id),
+            _ => By::Neither,
+        },
     };
-    let seen = Seen { mine: user.memberships().into_iter().map(str::to_string).collect(), epoch: state.guards.access.epoch(), at: tokio::time::Instant::now() };
+    let seen = Seen { mine: user.memberships().into_iter().map(str::to_string).collect(), epoch: None, at: tokio::time::Instant::now() };
     let st = state.clone();
     let stream = futures_util::stream::unfold((Box::pin(tokio_stream_wrapper(rx)), seen, false), move |(mut events, mut seen, over)| {
-        let (state, store, id) = (st.clone(), store.clone(), user.id.clone());
+        let (state, store, id, by) = (st.clone(), store.clone(), user.id.clone(), by.clone());
         async move {
             if over {
                 return None;
@@ -81,11 +86,11 @@ async fn changes(State(state): State<SharedState>, user: Principal, session: Ses
                 };
                 let access = &state.guards.access;
                 let mine = seen.mine.iter().any(|m| m == &ev.principal);
-                if access.epoch() != seen.epoch || (mine && seen.at.elapsed() >= access.recheck()) {
+                if seen.epoch != Some(access.epoch()) || (mine && seen.at.elapsed() >= access.recheck()) {
                     let epoch = access.epoch();
-                    match still_allowed(&state, &store, sid.as_ref(), &id).await {
+                    match still_allowed(&state, &store, &by, &id).await {
                         Some(None) => return Some((Ok(Event::default().event("auth").data("login")), (events, seen, true))),
-                        Some(Some(m)) => seen = Seen { mine: m, epoch, at: tokio::time::Instant::now() },
+                        Some(Some(m)) => seen = Seen { mine: m, epoch: Some(epoch), at: tokio::time::Instant::now() },
                         None => {}
                     }
                 }
@@ -99,21 +104,56 @@ async fn changes(State(state): State<SharedState>, user: Principal, session: Ses
     Sse::new(stream.take_until(state.guards.stopping())).keep_alive(KeepAlive::default())
 }
 
-/// What an open change stream last checked ([`changes`]).
+/// What an open change stream last checked ([`changes`]); `epoch` `None`: not yet.
 struct Seen {
     mine: Vec<String>,
-    epoch: u64,
+    epoch: Option<u64>,
     at: tokio::time::Instant,
 }
 
-/// `user`'s memberships (self included) if the stream may go on: `Some(None)` once its session ended or the principal is
-/// gone, `None` when a read failed (the caller keeps what it had).
-async fn still_allowed(state: &SharedState, store: &crate::sessions::DbStore, sid: Option<&tower_sessions::session::Id>, user: &str) -> Option<Option<Vec<String>>> {
+/// How a change stream's request was signed in ([`changes`]).
+#[derive(Clone)]
+enum By {
+    /// an app token: its owner (the Basic user name before a `$group`) and its id
+    Token { owner: String, token: String },
+    Session(tower_sessions::session::Id),
+    Neither,
+}
+
+/// The app token a Basic request signs in with, as rustical_store's `validate_app_token` matches it (`<id prefix>_<secret>`,
+/// the user name `owner` or `owner$group`): (owner, token id). One password hash check, once per stream.
+async fn basic_token(state: &SharedState, headers: &HeaderMap) -> Option<(String, String)> {
+    use base64ct::Encoding;
     use rustical_store::auth::AuthenticationProvider;
-    if let Some(id) = sid
-        && store.user_of(id).await.ok()?.as_deref() != Some(user)
-    {
-        return Some(None);
+    let (scheme, b64) = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?.trim().split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return None;
+    }
+    let raw = String::from_utf8(base64ct::Base64::decode_vec(b64.trim()).ok()?).ok()?;
+    let (name, password) = raw.split_once(':')?;
+    let owner = name.split_once('$').map_or(name, |(a, _)| a);
+    let (prefix, secret) = password.split_once('_').unwrap_or(("", password));
+    let tokens = state.principals().get_app_tokens(owner).await.ok()?;
+    let t = tokens.into_iter().find(|t| t.id.starts_with(prefix) && password_auth::verify_password(secret, t.token.as_ref()).is_ok())?;
+    Some((owner.to_string(), t.id))
+}
+
+/// `user`'s memberships (self included) if the stream may go on: `Some(None)` once its session ended, its app token was
+/// deleted (or its owner left the group it acts for) or the principal is gone; `None` when a read failed (the caller keeps
+/// what it had).
+async fn still_allowed(state: &SharedState, store: &crate::sessions::DbStore, by: &By, user: &str) -> Option<Option<Vec<String>>> {
+    use rustical_store::auth::AuthenticationProvider;
+    match by {
+        By::Session(id) if store.user_of(id).await.ok()?.as_deref() != Some(user) => return Some(None),
+        By::Token { owner, token } => {
+            if !state.principals().get_app_tokens(owner).await.ok()?.iter().any(|t| &t.id == token) {
+                return Some(None);
+            }
+            if owner != user && !state.principals().get_principal(owner).await.ok()?.is_some_and(|o| o.memberships().contains(&user)) {
+                return Some(None);
+            }
+        }
+        _ => {}
     }
     Some(state.principals().get_principal(user).await.ok()?.map(|p| p.memberships().into_iter().map(str::to_string).collect()))
 }

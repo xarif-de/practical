@@ -282,6 +282,7 @@ impl AppState {
             groups::renew(self, gid, &c.claim).await?;
             // one transaction; members deleted since are skipped
             self.principals.set_memberships(gid, &c.members).await?;
+            self.guards.access.changed(); // the members' open streams carry the group's changes again
             if !self.principals.list_members(gid).await?.iter().any(|m| m == &actor.id) {
                 return Err(AppError::conflict("err-group-gone"));
             }
@@ -357,7 +358,8 @@ impl AppState {
             Ok(()) | Err(rustical_store::Error::NotFound) => {}
             Err(e) => return Err(e.into()),
         }
-        self.guards.access.changed(); // its members' memberships went with it
+        // a trash interrupted before `clear_memberships` (groups::trash_steps) left members; the principal's removal took them
+        self.guards.access.changed();
         groups::delete_claimed(self, gid, &c.claim).await
     }
 
