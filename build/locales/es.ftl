@@ -392,6 +392,7 @@ err-changed-contact = El contacto se cambió en otro lugar: vuelve a cargar.
 err-changed-event = El evento se cambió en otro lugar: vuelve a cargar.
 err-move-uid = El calendario de destino ya contiene este evento (mismo UID). Se canceló el traslado.
 err-move-uid-contact = La libreta de direcciones de destino ya contiene este contacto (mismo UID). Se canceló el traslado.
+err-move-owner-trash = El propietario de este calendario aún tiene este evento en su papelera, y no se puede recuperar de ahí a través de un compartido. El propietario puede restaurarlo en «Cambios»; después puedes eliminar tu copia.
 err-contact-date = Fecha no válida: { $date }
 err-purge-not-trashed = Solo se puede eliminar definitivamente lo que está en la papelera.
 err-occurrence-move = Una sola repetición se queda en el calendario de su serie.

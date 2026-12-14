@@ -679,25 +679,66 @@ impl Collections<'_> {
         Ok(refused)
     }
 
-    /// The owner's reminders of `from` onto `to`, both objects of one owner's calendars written through shares: a series
+    /// The owner's stored text of object `id` when `a` is a share (it holds what the sharee's view leaves out: the owner's
+    /// reminders); None in an own calendar. Read before a move or a split writes anything, for [`Self::carry_owner_alarms`].
+    pub async fn owner_text(&self, a: &Authorized, id: &str) -> AppResult<Option<String>> {
+        if a.is_own() {
+            return Ok(None);
+        }
+        Ok(Some(self.0.calendars.get_object(a.owner(), a.id(), id, false).await?.get_ics().to_string()))
+    }
+
+    /// The owner's reminders of a source onto `to`, both objects of one owner's calendars written through shares: a series
     /// split writes the part from the split on as a new object, a move writes the event into the other calendar under a
     /// new id, and a share keeps a write's alarms only from what is stored under its id (rustical_ical visibility.rs
-    /// `with_stored_alarms`) — nothing, so the owner's reminders would end there. Written to the owner's store directly:
-    /// alarms only, which a sharee never sees. Nothing when `to` is the writer's own calendar (its alarms came with the
-    /// write) or the two belong to different owners (the reminders were the source owner's, not the target's).
-    pub async fn carry_owner_alarms(&self, (from_cal, from): (&Authorized, &str), (to_cal, to): (&Authorized, &str)) -> AppResult<()> {
+    /// `with_stored_alarms`) — nothing, so the owner's reminders would end there. `from`: the source's calendar and its
+    /// owner's text read before the write ([`Self::owner_text`]); each of its components' reminders go onto the component
+    /// of `to` for the same occurrence (master → master; an override → the override whose RECURRENCE-ID names its local
+    /// start `shift` later in `tz`: the save moved the series by that, `events::with_component_alarms`). Written to the
+    /// owner's store directly: alarms only, which a sharee never sees. Nothing when `to` is the writer's own calendar (its
+    /// alarms came with the write) or the two belong to different owners (the reminders were the source owner's).
+    pub async fn carry_owner_alarms(&self, (from_cal, from): (&Authorized, Option<&str>), (to_cal, to): (&Authorized, &str), shift: chrono::Duration, tz: chrono_tz::Tz) -> AppResult<()> {
+        let Some(from) = from else { return Ok(()) };
         if to_cal.is_own() || from_cal.owner() != to_cal.owner() {
             return Ok(());
         }
-        let s = self.0;
-        let old = s.calendars.get_object(from_cal.owner(), from_cal.id(), from, false).await?;
-        let alarms = crate::domain::events::master_alarms(&old.get_ics());
+        let alarms = crate::domain::events::component_alarms(from, tz);
         if alarms.is_empty() {
             return Ok(());
         }
+        let s = self.0;
         let new = s.calendars.get_object(to_cal.owner(), to_cal.id(), to, false).await?;
-        let obj = rustical_ical::CalendarObject::import(&crate::domain::events::with_master_alarms(&new.get_ics(), &alarms), None)?;
+        let obj = rustical_ical::CalendarObject::import(&crate::domain::events::with_component_alarms(&new.get_ics(), &alarms, shift, tz), None)?;
         s.calendars.put_object(to_cal.owner(), to_cal.id(), to, obj, true).await?;
+        Ok(())
+    }
+
+    /// The ETag of object `id` as `a`'s owner stores it (through a share not the sharee's view of it).
+    pub async fn stored_etag(&self, a: &Authorized, id: &str) -> AppResult<String> {
+        Ok(self.0.calendars.get_object(a.owner(), a.id(), id, false).await?.get_etag())
+    }
+
+    /// The trashed object `a` holds under `id` (own calendars: what [`Self::id_of_uid`] names as trashed).
+    pub async fn trashed_object(&self, a: &Authorized, id: &str) -> AppResult<CalendarObject> {
+        Ok(self.0.calendars.get_object(a.owner(), a.id(), id, true).await?)
+    }
+
+    /// Takes back an object this request wrote under `id` (`etag`: as the owner stores it now, [`Self::stored_etag`]; a
+    /// change by anyone else since then stays: `PreconditionFailed`). `held`: the trashed object it overwrote, written
+    /// back and trashed again; else removed without the trash bin — a trashed copy would hold its UID there, and through a
+    /// share a later write of that UID is refused (`CopyRule::TrashHref`). In the owner's store: a sharee never deletes
+    /// past the owner's trash bin, but this undoes the sharee's own write of a moment ago.
+    pub async fn take_back(&self, a: &Authorized, id: &str, etag: &str, held: Option<CalendarObject>) -> AppResult<()> {
+        let s = self.0;
+        let if_match = etag.parse::<rustical_store::shared::ETag>().ok().map(IfMatch::from);
+        let pre = Preconditions { if_match: if_match.as_ref(), if_none_match: None };
+        match held {
+            Some(old) => {
+                s.calendars.put_object_checked(a.owner(), a.id(), id, old, true, pre).await?;
+                s.calendars.delete_object(a.owner(), a.id(), id, true).await?;
+            }
+            None => s.calendars.delete_object_checked(a.owner(), a.id(), id, false, pre).await?,
+        }
         Ok(())
     }
 
@@ -713,8 +754,20 @@ impl Collections<'_> {
         if !a.is_own() {
             return Ok(None);
         }
+        self.holder_of_uid(a, uid).await
+    }
+
+    /// [`Self::id_of_uid`] in the calendar behind `a`, through a share too (the owner's rows).
+    async fn holder_of_uid(&self, a: &Authorized, uid: &str) -> AppResult<Option<(String, bool)>> {
         let row = sqlx::query("SELECT id, deleted_at IS NOT NULL AS trashed FROM calendarobjects WHERE principal = ? AND cal_id = ? AND uid = ?").bind(a.owner()).bind(a.id()).bind(uid).fetch_optional(&self.0.db).await?;
         Ok(row.map(|r| (sqlx::Row::get(&r, "id"), sqlx::Row::get(&r, "trashed"))))
+    }
+
+    /// Whether `a`'s owner keeps `uid` in the trash bin of `a`'s calendar — through a share too, where [`Self::id_of_uid`]
+    /// answers None: what a sharee's write of that UID is refused for (`CopyRule::TrashHref` under its id, `ForeignUid`
+    /// under another), so a refused move can say so.
+    pub async fn owner_trash_holds(&self, a: &Authorized, uid: &str) -> AppResult<bool> {
+        Ok(self.holder_of_uid(a, uid).await?.is_some_and(|(_, trashed)| trashed))
     }
 
     /// Every UID `a` holds in its trash bin, with the id it holds it under (uid → id): what [`Self::id_of_uid`] answers
@@ -754,9 +807,48 @@ impl Collections<'_> {
         rustical_store::shared::put_address_object(&*self.0.addressbooks, &*self.0.shares, &a.resolved, object_id, object, overwrite, pre).await.map_err(write_error)
     }
 
-    pub async fn delete_address_object(&self, a: &Authorized, object_id: &str) -> AppResult<()> {
+    /// The trashed card `a`'s owner holds under `id`; None: none in the trash under that id (the store reads a trashed
+    /// card only with `show_deleted`, which answers a live one too).
+    pub async fn trashed_address_object(&self, a: &Authorized, id: &str) -> AppResult<Option<AddressObject>> {
+        let get = |deleted: bool| AddressbookReadStore::get_object(&*self.0.addressbooks, a.owner(), a.id(), id, deleted);
+        match get(false).await {
+            Err(rustical_store::Error::NotFound) => {}
+            _ => return Ok(None),
+        }
+        match get(true).await {
+            Ok(o) => Ok(Some(o)),
+            Err(rustical_store::Error::NotFound) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The ETag of card `id` as `a`'s owner stores it.
+    pub async fn stored_address_etag(&self, a: &Authorized, id: &str) -> AppResult<String> {
+        Ok(AddressbookReadStore::get_object(&*self.0.addressbooks, a.owner(), a.id(), id, false).await?.get_etag())
+    }
+
+    /// [`Self::take_back`] for a card: the copy a refused contact move wrote.
+    pub async fn take_back_address(&self, a: &Authorized, id: &str, etag: &str, held: Option<AddressObject>) -> AppResult<()> {
+        let s = self.0;
+        let if_match = etag.parse::<rustical_store::shared::ETag>().ok().map(IfMatch::from);
+        let pre = Preconditions { if_match: if_match.as_ref(), if_none_match: None };
+        match held {
+            Some(old) => {
+                AddressbookWriteStore::put_object_checked(&*s.addressbooks, a.owner(), a.id(), id, old, true, pre).await?;
+                AddressbookWriteStore::delete_object(&*s.addressbooks, a.owner(), a.id(), id, true).await?;
+            }
+            None => AddressbookWriteStore::delete_object_checked(&*s.addressbooks, a.owner(), a.id(), id, false, pre).await?,
+        }
+        Ok(())
+    }
+
+    /// Into the trash bin (always, through a share); `etag`: the version the deleter based it on, checked in the
+    /// deletion's transaction (`None`: no condition)
+    pub async fn delete_address_object(&self, a: &Authorized, object_id: &str, etag: Option<&str>) -> AppResult<()> {
         a.checked(Need::Write)?;
-        rustical_store::shared::delete_address_object(&*self.0.addressbooks, &*self.0.shares, &a.resolved, object_id, true, Preconditions::default()).await.map_err(write_error)
+        let if_match = etag.and_then(|e| e.parse::<rustical_store::shared::ETag>().ok()).map(IfMatch::from);
+        let pre = Preconditions { if_match: if_match.as_ref(), if_none_match: None };
+        rustical_store::shared::delete_address_object(&*self.0.addressbooks, &*self.0.shares, &a.resolved, object_id, true, pre).await.map_err(write_error)
     }
 
     // --- collections themselves ---

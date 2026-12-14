@@ -139,7 +139,7 @@ async fn del_local(state: &AppState, link: &Link, object_id: &str) -> AppResult<
     let a = local(state, link).await?;
     match link.kind {
         Kind::Cal => state.collections().delete_object(&a, object_id, None).await?,
-        Kind::Ab => state.collections().delete_address_object(&a, object_id).await?,
+        Kind::Ab => state.collections().delete_address_object(&a, object_id, None).await?,
     }
     g.commit().await;
     Ok(())

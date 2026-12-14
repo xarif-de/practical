@@ -600,7 +600,12 @@ pub async fn delete_object(state: &AppState, user: &Principal, store: Store, pri
             {
                 return Err(AppError::conflict("err-changed-contact"));
             }
-            state.collections().delete_address_object(&a, object_id).await?
+            // the version checked again in the deletion's transaction: a change landing after the check above stays
+            // (test `it::api_events::a_contact_changed_after_the_version_check_is_not_deleted`)
+            state.collections().delete_address_object(&a, object_id, etag).await.map_err(|e| match e {
+                AppError::Conflict(_) => AppError::conflict("err-changed-contact"),
+                e => e,
+            })?
         }
     }
     Ok(())

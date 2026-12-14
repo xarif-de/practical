@@ -269,7 +269,7 @@ async fn delete_obj(state: &AppState, (store, p, c, id): &ObjKey) -> AppResult<(
         }
         Store::Ab => {
             let (a, _) = state.collections().own_addressbook(p, c, false).await?;
-            state.collections().delete_address_object(&a, id).await?
+            state.collections().delete_address_object(&a, id, None).await?
         }
     }
     Ok(())
