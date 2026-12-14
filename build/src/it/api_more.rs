@@ -478,11 +478,12 @@ async fn download_names_outside_ascii_are_sent_as_rfc6266_filename_star() {
     assert_eq!(v.header("content-disposition").as_deref(), Some("attachment; filename=\"Gr__e.vcf\"; filename*=UTF-8''Gr%C3%BC%C3%9Fe.vcf"));
 }
 
-/// A contact move whose source changed after the editor read it, between its copy and its delete: refused (409) with
-/// the copy taken back (no card in both address books, a trashed card under its name put back as it was), and a retry
-/// after a reload moves it. Own address books, one holding the UID's name in its trash, and a group's write share.
+/// A contact move whose source changed after its version check, before its delete (another client's write, held there
+/// by `testkit::SyncGate`): refused (409) with nothing written to the target — no copy, a trashed card under its name
+/// untouched (its deletion time too), the target's synctoken where it was — and a retry after a reload moves it. Own
+/// address books, one holding the UID's name in its trash, and a group's write share.
 #[tokio::test]
-async fn a_contact_move_refused_after_its_copy_takes_the_copy_back() {
+async fn a_contact_move_refused_after_its_source_changed_writes_nothing() {
     let w = super::seed::seed_shared().await;
     let app = &w.s.app;
     let other = app.addressbook("alice", "Arbeit", "#000000").await;
@@ -492,27 +493,26 @@ async fn a_contact_move_refused_after_its_copy_takes_the_copy_back() {
     app.put_vcf("alice", &other, "c-held", &vcf("c-held", "Alt")).await;
     let own = app.state.collections().own_addressbook("alice", &other, false).await.unwrap().0;
     app.state.collections().delete_address_object(&own, "c-held", None).await.unwrap();
-    let rows = |owner: &'static str, ab: String, id: &'static str| async move {
-        sqlx::query_as::<_, (String, bool)>("SELECT vcf, deleted_at IS NOT NULL FROM addressobjects WHERE principal = ? AND addressbook_id = ? AND id = ?").bind(owner).bind(ab).bind(id).fetch_all(&app.state.db).await.unwrap()
+    let state_of = |owner: &'static str, ab: String, id: &'static str| async move {
+        let rows = sqlx::query_as::<_, (String, Option<String>)>("SELECT vcf, deleted_at FROM addressobjects WHERE principal = ? AND addressbook_id = ? AND id = ?").bind(owner).bind(&ab).bind(id).fetch_all(&app.state.db).await.unwrap();
+        let token: i64 = sqlx::query_scalar("SELECT synctoken FROM addressbooks WHERE principal = ? AND id = ?").bind(owner).bind(&ab).fetch_one(&app.state.db).await.unwrap();
+        (rows, token)
     };
+    let gate = crate::testkit::SyncGate::on(&app.state.db).await;
     for (who, id, (so, sa), (pp, pa), (to, ta, tp, tpa)) in [
         ("alice", "c-own", ("alice", w.s.freunde.clone()), ("alice", w.s.freunde.clone()), ("alice", other.clone(), "alice", other.clone())),
         ("alice", "c-held", ("alice", w.s.freunde.clone()), ("alice", w.s.freunde.clone()), ("alice", other.clone(), "alice", other.clone())),
         ("erin", "c-sh", ("bob", w.team_ab.clone()), ("group.team", w.team_ab_copy.clone()), ("erin", erins.clone(), "erin", erins.clone())),
     ] {
         app.put_vcf(so, &sa, id, &vcf(id, "Original")).await;
-        let before = rows(to, ta.clone(), id).await;
+        let before = state_of(to, ta.clone(), id).await;
         let mut c = app.login(who).await;
         let path = format!("/api/contacts/{pp}/{pa}/{id}");
-        for (n, when, cond) in [("i", "AFTER INSERT", ""), ("u", "AFTER UPDATE", " AND OLD.deleted_at IS NOT NULL")] {
-            sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TRIGGER card_edit_{n} {when} ON addressobjects WHEN NEW.principal = '{to}' AND NEW.addressbook_id = '{ta}'{cond} BEGIN UPDATE addressobjects SET vcf = replace(vcf, 'FN:Original', 'FN:Anderswo') WHERE principal = '{so}' AND addressbook_id = '{sa}' AND id = '{id}'; END"))).execute(&app.state.db).await.unwrap();
-        }
         let mut d = c.get_json(&path).await.ok().json();
         (d["principal"], d["ab_id"]) = (json!(tp), json!(tpa));
-        let r = c.json(Method::PUT, &path, d).await;
-        sqlx::raw_sql("DROP TRIGGER card_edit_i; DROP TRIGGER card_edit_u").execute(&app.state.db).await.unwrap();
+        let r = gate.write_between(|s| s.contains("FROM addressobjects"), |s| s.starts_with("BEGIN"), c.json(Method::PUT, &path, d), app.put_vcf(so, &sa, id, &vcf(id, "Anderswo"))).await;
         assert_eq!((r.status, r.body.as_str()), (StatusCode::CONFLICT, "Der Kontakt wurde anderswo geändert – bitte neu laden."), "{id}");
-        assert_eq!(rows(to, ta.clone(), id).await, before, "{id}: the target as before");
+        assert_eq!(state_of(to, ta.clone(), id).await, before, "{id}: the target exactly as before");
         assert!(c.get_json(&path).await.ok().body.contains("Anderswo"), "{id}: the source stays, as edited elsewhere");
         // reloaded and moved again
         let mut d = c.get_json(&path).await.ok().json();
@@ -523,4 +523,14 @@ async fn a_contact_move_refused_after_its_copy_takes_the_copy_back() {
         let nid = r.json()["id"].as_str().unwrap().to_string();
         assert!(c.get_json(&format!("/api/contacts/{tp}/{tpa}/{nid}")).await.ok().body.contains("Anderswo"), "{id}");
     }
+    // a target refusing the copy after the source was deleted (the UID live there under another name): the source back
+    app.put_vcf("alice", &w.s.freunde, "c-twice", &vcf("c-twice", "Zweimal")).await;
+    app.put_vcf("alice", &other, "elsewhere", &vcf("c-twice", "Zweimal")).await;
+    let mut c = app.login("alice").await;
+    let path = format!("/api/contacts/alice/{}/c-twice", w.s.freunde);
+    let mut d = c.get_json(&path).await.ok().json();
+    d["ab_id"] = json!(other);
+    let r = c.json(Method::PUT, &path, d).await;
+    assert_eq!((r.status, r.body.as_str()), (StatusCode::CONFLICT, "Im Ziel-Adressbuch gibt es diesen Kontakt schon (gleiche UID). Verschieben abgebrochen."));
+    assert_eq!(state_of("alice", w.s.freunde.clone(), "c-twice").await.0, [(vcf("c-twice", "Zweimal"), None)], "the source live again");
 }

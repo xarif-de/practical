@@ -154,9 +154,9 @@ fn rewritten(cal: &crate::state::Authorized, object_id: &str, existing: &Calenda
 
 /// Moves event `(p, c, object_id)` into the calendar `input` names (as a CalDAV MOVE: same UID, object id = UID or a trashed holder's), saved
 /// from `input` like `update_event` — overrides, attachments and every line the editor does not model go along. Read
-/// in the version the editor showed (`etag`), and deleted at the source only in that version: a change by someone else
-/// in between (or the source gone) refuses the move and takes the copy back (`Collections::take_back`), so the event
-/// stays where it was and a retry after a reload succeeds. A sharee moves only what it sees in full; between two
+/// in the version the editor showed (`etag`); the source is deleted first, in that version (checked in the deletion's
+/// transaction): a change by someone else in between, or the source gone, refuses the move with nothing written, and a
+/// retry after a reload succeeds. A copy the target refuses puts the source back from the trash. A sharee moves only what it sees in full; between two
 /// calendars of one owner the owner's reminders go along, an override's with it. A live event with the UID in the
 /// target: `err-move-uid`; through a share a UID the owner keeps in the target's trash: `err-move-owner-trash`. Returns
 /// the new object id.
@@ -181,38 +181,50 @@ pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_
     if state.collections().objects(&target).await?.iter().any(|(_, o)| o.get_uid() == uid) {
         return Err(AppError::conflict("err-move-uid"));
     }
-    // a trashed one holds the UID too (`Collections::id_of_uid`): overwritten under its id, so it comes back as this event
-    let holder = state.collections().id_of_uid(&target, &uid).await?;
-    let held = match &holder {
-        Some((id, true)) => Some(state.collections().trashed_object(&target, id).await?),
-        _ => None,
+    // a trashed one holds the UID too (`Collections::id_of_uid`): overwritten under its id, so it comes back as this event;
+    // else a name no object of the target has, live or trashed (the UID's own first): a write under the name of another
+    // UID's object would replace it
+    let id = match state.collections().id_of_uid(&target, &uid).await? {
+        Some((id, _)) => id,
+        None => {
+            let digest = crate::domain::uploader::digest_id(&uid);
+            let mut free = None;
+            for c in [uid.clone(), digest.clone()].into_iter().chain((2..100).map(|n| format!("{digest}-{n}"))) {
+                if !state.collections().id_taken(&target, &c).await? {
+                    free = Some(c);
+                    break;
+                }
+            }
+            free.ok_or_else(|| AppError::conflict("err-move-uid"))?
+        }
     };
-    let id = holder.map_or_else(|| uid.clone(), |(id, _)| id);
     // the owner's reminders as stored before anything is written (the sharee's view has none)
     let (owner_text, shift) = (state.collections().owner_text(&source, object_id).await?, input.start - detail_of(&existing, &source, object_id, tz, false)?.start);
+    // the source goes first, in the version the editor showed (checked in the deletion's transaction): changed or gone
+    // meanwhile, the move is refused with nothing written. A copy written first and taken back after a refused delete
+    // left the target's trash, a trashed holder's deletion time or a concurrent edit of the copy changed
+    state.collections().delete_object(&source, object_id, Some(&existing.get_etag())).await?;
+    // the copy refused: the source comes back from the trash as it was (`Collections::restore`)
+    let back = async |e: AppError| {
+        if let Err(u) = state.collections().restore(&source, object_id).await {
+            tracing::warn!("move of {}/{}/{object_id} into {}/{} refused ({e}): the source not restored from the trash: {u}", source.owner(), source.id(), target.owner(), target.id());
+        }
+        e
+    };
     match state.collections().put_object(&target, &id, obj, true, None).await {
-        Err(AppError::Store(rustical_store::Error::AlreadyExists | rustical_store::Error::UidConflict(_))) => return Err(AppError::conflict("err-move-uid")),
+        Err(AppError::Store(rustical_store::Error::AlreadyExists | rustical_store::Error::UidConflict(_))) => return Err(back(AppError::conflict("err-move-uid")).await),
         // through a share: the owner keeps the UID in the target's trash, which a sharee never revives (`id_of_uid`)
-        Err(AppError::Rejected(_, m)) if !target.is_own() && matches!(m.key, "err-share-trash-href" | "err-share-foreign-uid") && state.collections().owner_trash_holds(&target, &uid).await? => return Err(AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-move-owner-trash", args: vec![] })),
-        r => r?,
+        Err(AppError::Rejected(s, m)) if !target.is_own() && matches!(m.key, "err-share-trash-href" | "err-share-foreign-uid") => {
+            let e = if state.collections().owner_trash_holds(&target, &uid).await.unwrap_or(false) { AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-move-owner-trash", args: vec![] }) } else { AppError::Rejected(s, m) };
+            return Err(back(e).await);
+        }
+        Err(e) => return Err(back(e).await),
+        Ok(_) => {}
     };
     // through a share the moved event keeps none of the owner's reminders (`carry_owner_alarms`); the copy is stored,
     // so a failure is logged and the move completes
     if let Err(e) = state.collections().carry_owner_alarms((&source, owner_text.as_deref()), (&target, &id), shift, tz).await {
         tracing::warn!("move of {}/{}/{object_id}: the owner's reminders not carried onto {id}: {e}", source.owner(), source.id());
-    }
-    // the copy as stored now: what is taken back if the source cannot go
-    let written = state.collections().stored_etag(&target, &id).await;
-    if let Err(e) = state.collections().delete_object(&source, object_id, Some(&existing.get_etag())).await {
-        match written {
-            Ok(etag) => {
-                if let Err(u) = state.collections().take_back(&target, &id, &etag, held).await {
-                    tracing::warn!("move of {}/{}/{object_id} refused ({e}): its copy {id} in {}/{} not taken back: {u}", source.owner(), source.id(), target.owner(), target.id());
-                }
-            }
-            Err(u) => tracing::warn!("move of {}/{}/{object_id} refused ({e}): its copy {id} in {}/{} not read back: {u}", source.owner(), source.id(), target.owner(), target.id()),
-        }
-        return Err(e);
     }
     Ok(id)
 }

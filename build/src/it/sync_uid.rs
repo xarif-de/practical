@@ -384,19 +384,6 @@ async fn a_split_through_a_share_succeeds_when_carrying_the_reminders_fails() {
     assert!(objs.iter().any(|(id, o)| id != "jour" && o.get_ics().contains("Jour fixe neu")), "the new part is stored");
 }
 
-/// Another client edits object `id` of `owner/src` the moment anything is written into `owner/dst` (insert, or the
-/// overwrite of a trashed holder): the move's delete of its source then meets a version the editor never showed.
-async fn edit_source_on_write(app: &TestApp, (src_owner, src, id): (&str, &str, &str), (dst_owner, dst): (&str, &str)) {
-    for (n, when) in [("i", "AFTER INSERT"), ("u", "AFTER UPDATE")] {
-        let cond = if n == "u" { " AND OLD.deleted_at IS NOT NULL" } else { "" };
-        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TRIGGER source_edit_{n} {when} ON calendarobjects WHEN NEW.principal = '{dst_owner}' AND NEW.cal_id = '{dst}'{cond} BEGIN UPDATE calendarobjects SET ics = replace(ics, 'SUMMARY:Original', 'SUMMARY:Anderswo') WHERE principal = '{src_owner}' AND cal_id = '{src}' AND id = '{id}'; END"))).execute(&app.state.db).await.unwrap();
-    }
-}
-
-async fn no_more_source_edits(app: &TestApp) {
-    sqlx::raw_sql("DROP TRIGGER source_edit_i; DROP TRIGGER source_edit_u").execute(&app.state.db).await.unwrap();
-}
-
 /// The editor's move of `path` into `(principal, cal_id)` as last read; `confirm_alarms` for a share target.
 async fn move_to(c: &mut Client, path: &str, principal: &str, cal_id: &str) -> Resp {
     let mut d = c.get_json(path).await.ok().json();
@@ -404,12 +391,20 @@ async fn move_to(c: &mut Client, path: &str, principal: &str, cal_id: &str) -> R
     c.json(Method::PUT, path, d).await
 }
 
-/// A move whose source changed after the editor read it, between its copy and its delete: refused (409) with the copy
-/// taken back — no second live copy, no trash entry holding the UID in the target (through a share that would refuse
-/// the retry) — and a retry after a reload moves it. Own calendars, a group calendar, a share to a calendar of the same
-/// owner, a share to the sharee's own calendar, and an own target whose trash held the UID before.
+/// (deleted_at of every row of `owner/cal` with one of `uids`, the calendar's synctoken): what a refused move must leave
+/// exactly as it was.
+async fn state_of(app: &TestApp, owner: &str, cal: &str, uids: &[&str]) -> (Vec<(String, String, Option<String>)>, i64) {
+    let v: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT id, uid, deleted_at FROM calendarobjects WHERE principal = ? AND cal_id = ? ORDER BY id").bind(owner).bind(cal).fetch_all(&app.state.db).await.unwrap();
+    (v.into_iter().filter(|r| uids.contains(&r.1.as_str())).collect(), app.state.raw().calendars.get_calendar(owner, cal, true).await.unwrap().synctoken)
+}
+
+/// A move whose source changed after its version check, before its delete (another client's write, held there by
+/// `testkit::SyncGate`): refused (409) with nothing written to the target — no copy, no trash entry holding the UID
+/// (through a share that would refuse the retry), a trashed holder of the UID untouched (its deletion time too), the
+/// target's synctoken where it was — and a retry after a reload moves it. Own calendars, a group calendar, a share to
+/// a calendar of the same owner, a share to the sharee's own calendar, an own target whose trash holds the UID.
 #[tokio::test]
-async fn a_move_refused_after_its_copy_takes_the_copy_back() {
+async fn a_move_refused_after_its_check_writes_nothing() {
     let w = seed_shared().await;
     let app = &w.s.app;
     let team2 = app.calendar("bob", "Team2", "#ff9500", &["VEVENT", "VTODO"]).await;
@@ -422,6 +417,7 @@ async fn a_move_refused_after_its_copy_takes_the_copy_back() {
     // alice's Arbeit holds the UID u-held in its trash under another name
     app.put_ics("alice", &w.s.arbeit, "client-h", &ev("u-held", "Alt")).await;
     trash(app, "alice", &w.s.arbeit, "client-h").await;
+    let gate = crate::testkit::SyncGate::on(&app.state.db).await;
     let cases: [(&str, &str, (&str, &str), (&str, &str, &str), (&str, &str, &str)); 5] = [
         // (who, uid, source (owner, cal), (path principal, path cal, target principal), (target owner, target cal, target path cal))
         ("alice", "u-own", ("alice", &w.s.privat), ("alice", &w.s.privat, "alice"), ("alice", &w.s.arbeit, &w.s.arbeit)),
@@ -432,25 +428,52 @@ async fn a_move_refused_after_its_copy_takes_the_copy_back() {
     ];
     for (who, uid, (so, sc), (pp, pc, tp), (to, tc, tpc)) in cases {
         app.put_ics(so, sc, uid, &ev(uid, "Original")).await;
-        let before = rows(app, to, tc, &[uid]).await;
+        let before = state_of(app, to, tc, &[uid]).await;
         let mut c = app.login(who).await;
         let path = format!("/api/events/{pp}/{pc}/{uid}");
-        edit_source_on_write(app, (so, sc, uid), (to, tc)).await;
-        let r = move_to(&mut c, &path, tp, tpc).await;
-        no_more_source_edits(app).await;
+        let mut d = c.get_json(&path).await.ok().json();
+        (d["principal"], d["cal_id"], d["timezone"], d["confirm_alarms"]) = (json!(tp), json!(tpc), json!(null), json!(true));
+        // the other client writes once the move has read the source, before the move's first write transaction
+        let r = gate.write_between(|s| s.contains("FROM calendarobjects"), |s| s.starts_with("BEGIN"), c.json(Method::PUT, &path, d), app.put_ics(so, sc, uid, &ev(uid, "Anderswo"))).await;
         assert_eq!((r.status, r.body.as_str()), (StatusCode::CONFLICT, "Der Termin wurde anderswo geändert – bitte neu laden."), "{uid}");
-        // nothing changed but the other client's edit
         assert!(stored(app, so, sc, uid).await.expect("source live").contains("SUMMARY:Anderswo"), "{uid}");
-        assert_eq!(rows(app, to, tc, &[uid]).await, before, "{uid}: the target as before");
-        if uid == "u-held" {
-            assert!(app.state.raw().calendars.get_object("alice", &w.s.arbeit, "client-h", true).await.unwrap().get_ics().contains("SUMMARY:Alt"), "the trashed holder as it was");
-        }
+        assert_eq!(state_of(app, to, tc, &[uid]).await, before, "{uid}: the target exactly as before");
         // reloaded and moved again
         let r = move_to(&mut c, &path, tp, tpc).await;
         assert_eq!(r.status, StatusCode::OK, "{uid} retry: {}", r.body);
         let id = r.json()["id"].as_str().unwrap().to_string();
         assert!(stored(app, so, sc, uid).await.is_none(), "{uid}: the source went");
         assert!(stored(app, to, tc, &id).await.unwrap().contains("SUMMARY:Anderswo"), "{uid}");
+    }
+}
+
+/// A move never writes over another UID's object that happens to carry the moved UID as its name — live, trashed, or one
+/// the store cannot parse: the copy takes a free name, the other object stays.
+#[tokio::test]
+async fn a_move_never_writes_over_an_object_of_another_uid() {
+    let s = seed().await;
+    let app = &s.app;
+    let mut c = app.login("alice").await;
+    for (name, how) in [("u-live", "live"), ("u-trash", "trashed"), ("u-broken", "broken")] {
+        app.put_ics("alice", &s.arbeit, name, &ev("fremd", "Fremd")).await;
+        let fremd_uid = format!("fremd-{name}");
+        sqlx::query("UPDATE calendarobjects SET uid = ?, ics = replace(ics, 'UID:fremd', ?) WHERE principal = 'alice' AND cal_id = ? AND id = ?").bind(&fremd_uid).bind(format!("UID:{fremd_uid}")).bind(&s.arbeit).bind(name).execute(&app.state.db).await.unwrap();
+        match how {
+            "trashed" => trash(app, "alice", &s.arbeit, name).await,
+            "broken" => {
+                sqlx::query("UPDATE calendarobjects SET ics = 'BEGIN:VCALENDAR' WHERE principal = 'alice' AND cal_id = ? AND id = ?").bind(&s.arbeit).bind(name).execute(&app.state.db).await.unwrap();
+            }
+            _ => {}
+        }
+        let other: Option<(String, Option<String>)> = sqlx::query_as("SELECT ics, deleted_at FROM calendarobjects WHERE principal = 'alice' AND cal_id = ? AND id = ?").bind(&s.arbeit).bind(name).fetch_optional(&app.state.db).await.unwrap();
+        app.put_ics("alice", &s.privat, name, &ev(name, "Wandert")).await;
+        let r = move_to(&mut c, &format!("/api/events/alice/{}/{name}", s.privat), "alice", &s.arbeit).await;
+        assert_eq!(r.status, StatusCode::OK, "{how}: {}", r.body);
+        let id = r.json()["id"].as_str().unwrap().to_string();
+        assert_ne!(id, name, "{how}: a free name");
+        assert!(stored(app, "alice", &s.arbeit, &id).await.unwrap().contains("SUMMARY:Wandert"), "{how}");
+        let after: Option<(String, Option<String>)> = sqlx::query_as("SELECT ics, deleted_at FROM calendarobjects WHERE principal = 'alice' AND cal_id = ? AND id = ?").bind(&s.arbeit).bind(name).fetch_optional(&app.state.db).await.unwrap();
+        assert_eq!(after, other, "{how}: the other object as it was");
     }
 }
 
@@ -532,7 +555,8 @@ async fn a_sharees_move_back_onto_the_owners_trash_says_why() {
         let id = r.json()["id"].as_str().unwrap().to_string();
         let r = move_to(&mut erin, &format!("/api/events/erin/{mine}/{id}"), "group.team", &w.team_copy).await;
         assert_eq!((r.status, r.body.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "Der Besitzer dieses Kalenders hat den Termin noch im Papierkorb, und über eine Freigabe lässt er sich von dort nicht zurückholen. Der Besitzer kann ihn unter „Änderungen“ wiederherstellen; deine Kopie kannst du danach löschen."), "{src}");
-        assert!(stored(app, "erin", &mine, &id).await.is_some(), "{src}: stays in erin's calendar");
+        // the source was deleted before the copy was refused: back from the trash, live
+        assert_eq!(rows(app, "erin", &mine, &[if src == "plan" { "plan" } else { "other-uid" }]).await, [row(&id, if src == "plan" { "plan" } else { "other-uid" }, false)], "{src}: stays in erin's calendar");
     }
     // what the message says: bob restores it under "Changes" (the undo of erin's move out)
     let mut bob = app.login("bob").await;

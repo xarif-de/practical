@@ -713,33 +713,19 @@ impl Collections<'_> {
         Ok(())
     }
 
-    /// The ETag of object `id` as `a`'s owner stores it (through a share not the sharee's view of it).
-    pub async fn stored_etag(&self, a: &Authorized, id: &str) -> AppResult<String> {
-        Ok(self.0.calendars.get_object(a.owner(), a.id(), id, false).await?.get_etag())
-    }
-
-    /// The trashed object `a` holds under `id` (own calendars: what [`Self::id_of_uid`] names as trashed).
-    pub async fn trashed_object(&self, a: &Authorized, id: &str) -> AppResult<CalendarObject> {
-        Ok(self.0.calendars.get_object(a.owner(), a.id(), id, true).await?)
-    }
-
-    /// Takes back an object this request wrote under `id` (`etag`: as the owner stores it now, [`Self::stored_etag`]; a
-    /// change by anyone else since then stays: `PreconditionFailed`). `held`: the trashed object it overwrote, written
-    /// back and trashed again; else removed without the trash bin — a trashed copy would hold its UID there, and through a
-    /// share a later write of that UID is refused (`CopyRule::TrashHref`). In the owner's store: a sharee never deletes
-    /// past the owner's trash bin, but this undoes the sharee's own write of a moment ago.
-    pub async fn take_back(&self, a: &Authorized, id: &str, etag: &str, held: Option<CalendarObject>) -> AppResult<()> {
-        let s = self.0;
-        let if_match = etag.parse::<rustical_store::shared::ETag>().ok().map(IfMatch::from);
-        let pre = Preconditions { if_match: if_match.as_ref(), if_none_match: None };
-        match held {
-            Some(old) => {
-                s.calendars.put_object_checked(a.owner(), a.id(), id, old, true, pre).await?;
-                s.calendars.delete_object(a.owner(), a.id(), id, true).await?;
-            }
-            None => s.calendars.delete_object_checked(a.owner(), a.id(), id, false, pre).await?,
+    /// Whether `a`'s calendar has an object named `id`, live or trashed, parseable or not (through a share: the owner's).
+    pub async fn id_taken(&self, a: &Authorized, id: &str) -> AppResult<bool> {
+        match self.0.calendars.get_object(a.owner(), a.id(), id, true).await {
+            Err(rustical_store::Error::NotFound) => Ok(false),
+            Ok(_) | Err(rustical_store::Error::IcalError(_)) => Ok(true),
+            Err(e) => Err(e.into()),
         }
-        Ok(())
+    }
+
+    /// Object `id` of `a`'s calendar back from the trash bin as it was (through a share in the owner's store, where a
+    /// sharee's deletion put it): a move whose copy the target refused after the source was deleted.
+    pub async fn restore(&self, a: &Authorized, id: &str) -> AppResult<()> {
+        Ok(self.0.calendars.restore_object(a.owner(), a.id(), id).await?)
     }
 
     /// The id under which `a` holds `uid` and whether that object is in the trash bin; None: no object holds it. RustiCal
@@ -807,39 +793,9 @@ impl Collections<'_> {
         rustical_store::shared::put_address_object(&*self.0.addressbooks, &*self.0.shares, &a.resolved, object_id, object, overwrite, pre).await.map_err(write_error)
     }
 
-    /// The trashed card `a`'s owner holds under `id`; None: none in the trash under that id (the store reads a trashed
-    /// card only with `show_deleted`, which answers a live one too).
-    pub async fn trashed_address_object(&self, a: &Authorized, id: &str) -> AppResult<Option<AddressObject>> {
-        let get = |deleted: bool| AddressbookReadStore::get_object(&*self.0.addressbooks, a.owner(), a.id(), id, deleted);
-        match get(false).await {
-            Err(rustical_store::Error::NotFound) => {}
-            _ => return Ok(None),
-        }
-        match get(true).await {
-            Ok(o) => Ok(Some(o)),
-            Err(rustical_store::Error::NotFound) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    /// The ETag of card `id` as `a`'s owner stores it.
-    pub async fn stored_address_etag(&self, a: &Authorized, id: &str) -> AppResult<String> {
-        Ok(AddressbookReadStore::get_object(&*self.0.addressbooks, a.owner(), a.id(), id, false).await?.get_etag())
-    }
-
-    /// [`Self::take_back`] for a card: the copy a refused contact move wrote.
-    pub async fn take_back_address(&self, a: &Authorized, id: &str, etag: &str, held: Option<AddressObject>) -> AppResult<()> {
-        let s = self.0;
-        let if_match = etag.parse::<rustical_store::shared::ETag>().ok().map(IfMatch::from);
-        let pre = Preconditions { if_match: if_match.as_ref(), if_none_match: None };
-        match held {
-            Some(old) => {
-                AddressbookWriteStore::put_object_checked(&*s.addressbooks, a.owner(), a.id(), id, old, true, pre).await?;
-                AddressbookWriteStore::delete_object(&*s.addressbooks, a.owner(), a.id(), id, true).await?;
-            }
-            None => AddressbookWriteStore::delete_object_checked(&*s.addressbooks, a.owner(), a.id(), id, false, pre).await?,
-        }
-        Ok(())
+    /// [`Self::restore`] for a card: a contact move whose copy the target refused.
+    pub async fn restore_address(&self, a: &Authorized, id: &str) -> AppResult<()> {
+        Ok(AddressbookWriteStore::restore_object(&*self.0.addressbooks, a.owner(), a.id(), id).await?)
     }
 
     /// Into the trash bin (always, through a share); `etag`: the version the deleter based it on, checked in the

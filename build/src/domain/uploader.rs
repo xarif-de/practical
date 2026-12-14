@@ -330,7 +330,7 @@ pub fn object_id(uid: &str) -> String {
 }
 
 /// The digest form of [`object_id`], also the fallback when the plain form is taken by an object of another UID.
-fn digest_id(uid: &str) -> String {
+pub(crate) fn digest_id(uid: &str) -> String {
     use sha2::Digest;
     format!("u-{}", sha2::Sha256::digest(uid.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
