@@ -8,7 +8,7 @@
 //! - Password login is optional (`PRACTICAL__ALLOW_PASSWORD_LOGIN`). An unknown name is checked against a
 //!   dummy argon2 hash ([`dummy_hash`]), so it takes as long as a known one; [`LoginThrottle`] slows down
 //!   repeated failures.
-//! - [`require_user`] guards every page and API; [`safe_redirect`] keeps the post-login target on this site.
+//! - [`require_user`] guards every page and API; [`safe_redirect`] / [`local_path`] keep the post-login target (password and SSO form) on this site.
 //! - The login form's CSRF token is a cookie of its own ([`LOGIN_CSRF`]), so an anonymous visit creates no
 //!   session.
 //! - Logout ends the local session and, with OIDC, continues to the IdP's `LOGOUT_URL`: Authelia has no
@@ -291,7 +291,8 @@ pub async fn get_login(State(state): State<SharedState>, session: Session, ctx: 
         // only where an OIDC callback can send it: without SSO there is no sign-in that finds no account
         no_account: q.error.as_deref() == Some("3") && oidc_name.is_some(),
         ctx,
-        redirect_uri: q.redirect_uri.filter(|r| r.starts_with('/') && !r.starts_with("//")),
+        // the SSO form hands it to rustical_oidc, which redirects to it after the sign-in: only a resolved local path
+        redirect_uri: q.redirect_uri.as_deref().and_then(local_path),
         oidc_name,
         allow_password_login,
         sign_up: state.config.oidc.as_ref().is_some_and(|o| o.allow_sign_up),
@@ -426,13 +427,25 @@ pub async fn post_logout(State(state): State<SharedState>, session: Session, For
     Ok(Redirect::to("/login?manual=1").into_response())
 }
 
-/// A local path to return to after login, else /calendar. Browsers read `\` as `/` and drop
-/// tab/CR/LF inside a URL, so `/\evil.example` or `/<TAB>/evil.example` would leave the site.
+/// A local path to return to after login, else /calendar ([`local_path`]).
 pub fn safe_redirect(r: Option<&str>) -> String {
-    match r {
-        Some(p) if p.starts_with('/') && !p.starts_with("//") && !p.starts_with("/login") && !p.contains(['\\', '\t', '\n', '\r']) => p.to_string(),
-        _ => "/calendar".to_string(),
+    r.and_then(local_path).unwrap_or_else(|| "/calendar".to_string())
+}
+
+/// `r` as a path of this site, resolved as a browser (and rustical_oidc's callback, `Url::join`) resolves it, else
+/// `None`. The check runs on the RESOLVED form: dot segments collapse (`/./`, `/a/../`, `/%2e/`), so `/.//evil.example`
+/// becomes the path `//evil.example`, which a `Location` reads as another host (test `it::auth::login_target_*`).
+/// Refused: no leading `/`; a backslash or control character in the raw text (browsers read `\` as `/` and drop
+/// tab/CR/LF: `/<TAB>/evil.example` is `//evil.example`); a result off this origin or starting with `//` or `/login`.
+/// Kept: path, query and fragment, normalised (`/a/../tasks?q=a b` → `/tasks?q=a%20b`), so resolving it again is a no-op.
+pub fn local_path(r: &str) -> Option<String> {
+    if !r.starts_with('/') || r.contains(|c: char| c == '\\' || c.is_control()) {
+        return None;
     }
+    let base = Url::parse("http://x/").ok()?;
+    let u = base.join(r).ok()?;
+    let path = &u[url::Position::BeforePath..];
+    (u.origin() == base.origin() && !path.starts_with("//") && !path.starts_with("/login")).then(|| path.to_string())
 }
 
 pub fn urlenc(s: &str) -> String {
@@ -472,7 +485,7 @@ pub async fn require_user(request: Request, next: Next) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_redirect;
+    use super::{local_path, safe_redirect};
 
     #[test]
     fn redirect_stays_on_this_site() {
@@ -481,5 +494,23 @@ mod tests {
             assert_eq!(safe_redirect(Some(bad)), "/calendar", "{bad:?}");
         }
         assert_eq!(safe_redirect(None), "/calendar");
+    }
+
+    /// Dot segments, percent-encoded dots and backslashes that resolve to a path starting `//`: a browser reads
+    /// that `Location` as another host, so does `Url::join` in rustical_oidc's callback.
+    #[test]
+    fn resolved_paths_stay_on_this_site() {
+        let page = url::Url::parse("https://plan.example.org/login/oidc/callback").unwrap();
+        for bad in ["/.//evil.example/x", "/a/..//evil.example/x", "/%2e//evil.example/x", "/%2E%2E//evil.example/x", "/./\\evil.example/x", "/x/../../\\evil.example", "/./login", "/a/../login?x", "/\u{7f}/x", "/\u{85}/x"] {
+            assert_eq!(local_path(bad), None, "{bad:?}");
+            assert_eq!(safe_redirect(Some(bad)), "/calendar", "{bad:?}");
+        }
+        for (ok, want) in [("/tasks", "/tasks"), ("/calendar?view=week&date=2026-10-14", "/calendar?view=week&date=2026-10-14"), ("/tasks?view=board#x", "/tasks?view=board#x"), ("/editor?kind=event", "/editor?kind=event"), ("/a/../tasks?q=a b", "/tasks?q=a%20b"), ("/%2F/evil.example", "/%2F/evil.example"), ("/contacts#alice/abc", "/contacts#alice/abc"), ("/settings/x//y", "/settings/x//y")] {
+            let got = local_path(ok);
+            assert_eq!(got.as_deref(), Some(want), "{ok:?}");
+            // resolving it again (rustical_oidc's callback joins it onto the site) changes nothing and stays here
+            assert_eq!(page.join(want).unwrap().host_str(), Some("plan.example.org"), "{ok:?}");
+            assert_eq!(local_path(want).as_deref(), Some(want), "{ok:?}");
+        }
     }
 }

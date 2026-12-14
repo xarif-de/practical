@@ -102,6 +102,38 @@ async fn oidc_only_login_page_submits_itself_unless_asked_not_to() {
     assert_eq!((r.status, r.body.as_str()), (StatusCode::FORBIDDEN, "forbidden"), "password login is off");
 }
 
+/// The single sign-on form posts `redirect_uri` to rustical_oidc, whose callback redirects to `base.join(r).path()`
+/// (fork crates/oidc/src/routes.rs, `route_get_oidc_callback`): a target whose RESOLVED path starts with `//` is a
+/// scheme-relative `Location` to another host. The page gives the forms only a resolved local path (`auth::local_path`),
+/// auto-submitted or not.
+#[tokio::test]
+async fn login_target_reaches_the_sso_form_only_as_a_resolved_local_path() {
+    let app = TestApp::with(|c| {
+        c.oidc = Some(crate::config::OidcSettings { name: "Authelia".into(), ..crate::testkit::oidc_settings() });
+        c.allow_password_login = false;
+    })
+    .await;
+    let both = TestApp::with(|c| c.oidc = Some(crate::testkit::oidc_settings())).await;
+    let site = url::Url::parse("https://plan.example.org/login/oidc/callback").unwrap();
+    for bad in ["/.//evil.example/x", "/a/..//evil.example/x", "/%2e//evil.example/x", "/./\\evil.example/x", "/\t/evil.example", "//evil.example", "https://evil.example", "/./login?x"] {
+        for (app, auto) in [(&app, true), (&both, false)] {
+            let page = app.anonymous().get(&format!("/login?redirect_uri={}", crate::auth::urlenc(bad))).await;
+            page.ok().has(if auto { "id=\"oidc-form\" data-auto>" } else { "id=\"oidc-form\">" });
+            assert!(!page.body.contains("name=\"redirect_uri\""), "{bad:?} reaches a form:\n{}", page.body);
+        }
+    }
+    for (target, field) in [("/calendar?view=week&date=2026-10-14", "/calendar?view=week&#38;date=2026-10-14"), ("/tasks", "/tasks"), ("/editor?kind=event", "/editor?kind=event"), ("/a/../contacts#x", "/contacts#x")] {
+        let page = app.anonymous().get(&format!("/login?redirect_uri={}", crate::auth::urlenc(target))).await;
+        page.ok().has("id=\"oidc-form\" data-auto>").has(&format!("name=\"redirect_uri\" value=\"{field}\""));
+        let page = both.anonymous().get(&format!("/login?redirect_uri={}", crate::auth::urlenc(target))).await;
+        assert_eq!(page.body.matches(&format!("name=\"redirect_uri\" value=\"{field}\"")).count(), 2, "SSO and password form: {target:?}");
+        // what the callback makes of it (join, same origin, `.path()`) stays on the site
+        let resolved = crate::auth::local_path(target).unwrap();
+        let landed = site.join(site.join(&resolved).unwrap().path()).unwrap();
+        assert_eq!(landed.host_str(), Some("plan.example.org"), "{target:?}");
+    }
+}
+
 /// RustiCal's own frontend creates the principal at a first OIDC sign-in; with `OIDC__ALLOW_SIGN_UP`
 /// PractiCal does the same write (`SignInStore`), and refuses it in the three cases that would make a
 /// broken or foreign account. Drives the store directly: the way in is an identity provider's callback.
