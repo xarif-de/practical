@@ -68,7 +68,11 @@ pub(super) fn occurrence_ics(ics: &str, rid: When, dur: Duration, tz: chrono_tz:
         Some(o) => (*o).clone(),
         None => {
             let master = events.iter().find(|b| block_rid(b).is_none()).ok_or(AppError::NotFound)?;
-            new_override(master, rid, 0, dur, tz)?
+            // made by a THISANDFUTURE override: that one's lines, shift and length, as the views show it
+            match template_of(ics, &parts, rid) {
+                Some((base, shift, len)) => new_override_from(master, &base, rid, 0, (shift, len.unwrap_or(dur)), tz)?,
+                None => new_override(master, rid, 0, dur, tz)?,
+            }
         }
     };
     let mut depth = 0;

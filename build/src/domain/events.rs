@@ -372,9 +372,24 @@ async fn expand(state: &AppState, cal: &CalInfo, start: NaiveDate, end: NaiveDat
     offload(move || expand_objects(objs, &cal, start, end, tz, extras)).await
 }
 
-/// `f` on tokio's blocking pool (CPU-bound work: expansions, the search corpus beyond the window).
+/// `f` on tokio's blocking pool (CPU-bound work: expansions, the search corpus beyond the window), at most
+/// `OFFLOAD_MAX` at once: each may hold up to `EXPAND_MAX` instances, and production has 192 MiB — on the async
+/// worker they ran one after another. The permit goes with `f`, so a request dropped while it runs (the blocking
+/// task cannot be cancelled) still counts until it ends.
 pub(crate) async fn offload<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
-    tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Internal(format!("expansion task: {e}")))
+    let permit = offload_slots().clone().acquire_owned().await.map_err(|e| AppError::Internal(format!("expansion slots: {e}")))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        f()
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("expansion task: {e}")))
+}
+
+/// Offloaded jobs at once: the CPUs the process may use, at least two (as the async workers, `main::worker_threads`).
+fn offload_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
+    static SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(2, |n| n.get().max(2)))))
 }
 
 /// `expand`'s work on the objects the store returned for [start, end) (clamped).
@@ -462,6 +477,7 @@ pub(crate) fn object_instances(obj: &CalendarObject, cal: &CalInfo, id: &str, st
 /// One event or series as the title suggestions read its past (`search::suggest`): every occurrence touching
 /// `[from, to)` (`ical::Sel::Touching`), those starting before `split` only counted, the others listed — no cap
 /// (`ical::EXPAND_BUDGET` bounds the iteration: past it the count is short).
+#[derive(Clone)]
 pub struct Past {
     /// the earliest occurrence (title, colour, calendar, UID as a view shows them)
     pub first: Instance,
@@ -472,23 +488,65 @@ pub struct Past {
     pub recent: Vec<(NaiveDateTime, bool)>,
 }
 
-/// `Past` of every event and series of `cals` with an occurrence in `[from, to)`, ordered by first occurrence.
+/// `Past` of every event and series of `cals` with an occurrence in `[from, to)`, ordered by first occurrence. Each
+/// calendar's share comes from `PastCache` when it was read for the same synctoken, zone and dates.
 pub async fn past(state: &AppState, cals: &[CalInfo], from: NaiveDate, split: NaiveDate, to: NaiveDate, tz: chrono_tz::Tz) -> AppResult<Vec<Past>> {
     let mut out = vec![];
     let Some((from, to)) = clamp_window(from, to) else { return Ok(out) };
     for cal in cals.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
-        let objs = state.collections().query(&cal.auth, CalendarQuery { time_start: Some(from), time_end: Some(to) }).await?;
-        if objs.is_empty() {
+        let key: PastKey = (cal.synctoken, tz, from, split, to);
+        if let Some(p) = state.caches.past.get(&cal.auth.cache_key(), &key) {
+            out.extend(p.iter().map(|p| Past { first: Instance { cal_name: cal.displayname.clone(), color: if p.first.color.is_empty() { cal.color.clone() } else { p.first.color.clone() }, is_group: cal.is_group, ..p.first.clone() }, ..p.clone() }));
             continue;
         }
-        let c = cal.clone();
-        out.extend(offload(move || objs.iter().filter_map(|(id, obj)| {
-            let key = format!("{}/{}/{id}", c.principal, c.id);
-            per_object(&key, || past_of(obj, &c, id, from, split, to, tz)).flatten()
-        }).collect::<Vec<_>>()).await?);
+        let objs = state.collections().query(&cal.auth, CalendarQuery { time_start: Some(from), time_end: Some(to) }).await?;
+        // without the calendar's name and colour: those change without the synctoken (filled in above and below)
+        let c = CalInfo { displayname: String::new(), color: String::new(), is_group: false, ..cal.clone() };
+        let part = std::sync::Arc::new(if objs.is_empty() {
+            vec![]
+        } else {
+            offload(move || objs.iter().filter_map(|(id, obj)| {
+                let key = format!("{}/{}/{id}", c.principal, c.id);
+                per_object(&key, || past_of(obj, &c, id, from, split, to, tz)).flatten()
+            }).collect::<Vec<_>>()).await?
+        });
+        state.caches.past.put(cal.auth.cache_key(), key, part.clone());
+        out.extend(part.iter().map(|p| Past { first: Instance { cal_name: cal.displayname.clone(), color: if p.first.color.is_empty() { cal.color.clone() } else { p.first.color.clone() }, is_group: cal.is_group, ..p.first.clone() }, ..p.clone() }));
     }
     out.sort_by(|a, b| a.first.start.cmp(&b.first.start).then(b.first.all_day.cmp(&a.first.all_day)).then(a.first.summary.cmp(&b.first.summary)));
     Ok(out)
+}
+
+/// (synctoken, zone, from, split, to)
+type PastKey = (i64, chrono_tz::Tz, NaiveDate, NaiveDate, NaiveDate);
+
+/// `past` per calendar (`state::Authorized::cache_key`) for its synctoken, zone and dates: the suggestions' index is
+/// rebuilt whenever any calendar changes, and a calendar's history costs its every occurrence since 1900 (a minutely
+/// series: `ical::EXPAND_BUDGET`). One entry per calendar, at most `PAST_KEEP` calendars.
+#[derive(Default)]
+pub struct PastCache(std::sync::Mutex<std::collections::HashMap<String, (PastKey, std::sync::Arc<Vec<Past>>)>>);
+
+const PAST_KEEP: usize = 64;
+
+impl PastCache {
+    fn get(&self, cal: &str, k: &PastKey) -> Option<std::sync::Arc<Vec<Past>>> {
+        self.0.lock().unwrap().get(cal).filter(|e| e.0 == *k).map(|e| e.1.clone())
+    }
+    fn put(&self, cal: String, k: PastKey, v: std::sync::Arc<Vec<Past>>) {
+        let mut m = self.0.lock().unwrap();
+        // a read from before a write must not replace the newer token's entry
+        if m.get(&cal).is_some_and(|e| e.0.0 > k.0) {
+            return;
+        }
+        if m.len() >= PAST_KEEP && !m.contains_key(&cal) {
+            m.clear();
+        }
+        m.insert(cal, (k, v));
+    }
+    #[cfg(test)]
+    pub fn token_of(&self, cal: &str) -> Option<i64> {
+        self.0.lock().unwrap().get(cal).map(|e| e.0.0)
+    }
 }
 
 fn past_of(obj: &CalendarObject, cal: &CalInfo, id: &str, from: NaiveDate, split: NaiveDate, to: NaiveDate, tz: chrono_tz::Tz) -> Option<Past> {

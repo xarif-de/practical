@@ -469,7 +469,8 @@ async fn stop_signal() {
 
 /// Async workers: tokio's default is one per CPU the cgroup grants (std `available_parallelism`), one under the
 /// production limit of 1000m — where any request computing on its worker held every other one, /healthz too
-/// (it/runtime.rs `healthz_answers_during_a_heavy_view`). At least two; `TOKIO_WORKER_THREADS` wins as in tokio.
+/// (it/runtime.rs `healthz_answers_during_a_heavy_view`). At least two; `TOKIO_WORKER_THREADS` wins as in tokio,
+/// except that a value tokio refuses (not a number, or 0: its builder panics) is ignored here.
 fn worker_threads() -> usize {
     std::env::var("TOKIO_WORKER_THREADS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or_else(|| std::thread::available_parallelism().map_or(2, |n| n.get().max(2)))
 }

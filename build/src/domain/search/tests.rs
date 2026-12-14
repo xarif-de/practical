@@ -180,3 +180,21 @@ async fn a_long_daily_series_suggests_its_true_count_and_last_day() {
         assert_eq!(got, Some((n, last.to_string(), time.to_string())), "{q}");
     }
 }
+
+/// An occurrence with its own title keeps the series' categories, people and status: a category filter and a
+/// search for an attendee find it too (its date is no longer the series' document's).
+#[tokio::test]
+async fn an_occurrence_with_its_own_title_keeps_categories_and_people() {
+    use crate::testkit::{TestApp, ics};
+    let app = TestApp::new().await;
+    app.user("alice", "Alice").await;
+    let cal = app.calendar("alice", "Kal", "#0a84ff", &["VEVENT"]).await;
+    let d0 = crate::clock::today_in(&chrono_tz::Europe::Berlin) + Duration::days(7);
+    let f = |d: NaiveDate| d.format("%Y%m%d").to_string();
+    let (a, b) = (f(d0), f(d0 + Duration::days(7)));
+    app.put_ics("alice", &cal, "s", &ics(&format!("BEGIN:VEVENT\nUID:s\nDTSTAMP:20260901T000000Z\nSUMMARY:Planung\nCATEGORIES:Projekt Nordlicht\nATTENDEE;CN=Gundula Wegerich:mailto:gw@example.org\nDTSTART;TZID=Europe/Berlin:{a}T090000\nDTEND;TZID=Europe/Berlin:{a}T100000\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VEVENT\nBEGIN:VEVENT\nUID:s\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:{b}T090000\nSUMMARY:Planung Sonder\nCATEGORIES:Projekt Nordlicht\nATTENDEE;CN=Gundula Wegerich:mailto:gw@example.org\nDTSTART;TZID=Europe/Berlin:{b}T090000\nDTEND;TZID=Europe/Berlin:{b}T100000\nEND:VEVENT"))).await;
+    let mut c = app.login("alice").await;
+    let titles = |v: serde_json::Value| { let mut t: Vec<String> = v["events"].as_array().unwrap().iter().map(|e| e["summary"].as_str().unwrap().to_string()).collect(); t.sort(); t };
+    assert_eq!(titles(c.get_json("/api/search?q=category:%22Projekt%20Nordlicht%22").await.ok().json()), ["Planung", "Planung Sonder"]);
+    assert_eq!(titles(c.get_json("/api/search?q=Wegerich").await.ok().json()), ["Planung", "Planung Sonder"]);
+}

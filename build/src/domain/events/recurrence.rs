@@ -154,8 +154,8 @@ async fn an_old_sub_daily_series_shows_its_window() {
     assert!(first - chrono::NaiveDate::from_ymd_opt(2026, 10, 13).unwrap().and_hms_opt(22, 0, 0).unwrap().and_utc() < chrono::Duration::seconds(7));
 }
 
-/// `skip_ahead` continues caldata's own sequence: an old sub-daily rule gives the dates caldata gives from its DTSTART,
-/// across DST changes, for every interval, zone and UNTIL, and for an EXDATE and RDATE in the window.
+/// `skip_ahead` continues caldata's own sequence: an old sub-daily rule gives the dates caldata gives from its DTSTART
+/// (each instant once), across DST changes, for every interval, zone and UNTIL, and for an EXDATE and RDATE in the window.
 #[test]
 fn skipping_ahead_keeps_the_rule_s_dates() {
     let cases = [
@@ -173,6 +173,9 @@ fn skipping_ahead_keeps_the_rule_s_dates() {
         for (a, b) in [("2026-03-28", "2026-03-31"), ("2026-10-24", "2026-10-27"), ("2026-10-31", "2026-11-03")] {
             let (a, b) = (date(a).and_hms_opt(0, 0, 0).unwrap().and_utc(), date(b).and_hms_opt(0, 0, 0).unwrap().and_utc());
             let reference: Vec<String> = main.rruleset.clone().unwrap().after(a.with_timezone(&caldata::types::Tz::UTC)).before(b.with_timezone(&caldata::types::Tz::UTC)).all(u16::MAX).dates.iter().map(|d| d.naive_utc().to_string()).collect();
+            // a set holds each instant once: caldata yields the spring gap's 02:30 (read as 03:30) beside 03:30
+            let mut reference = reference;
+            reference.dedup();
             let got: Vec<String> = ical::expand(main, ov, ical::Sel::Starts(Some(a), Some(b))).0.iter().map(|e| e.dtstart.0.as_datetime_floor().naive_utc().to_string()).collect();
             assert!(!reference.is_empty() || body.contains("UNTIL"), "{body}");
             let n = reference.len().min(ical::EXPAND_CAP);
@@ -198,4 +201,64 @@ fn the_budget_bounds_an_unskippable_rule() {
     let (got, cut) = ical::expand(main, ov, ical::Sel::Touching(a, a + Duration::days(1), berlin()));
     assert!(!cut);
     assert_eq!(got.len(), 1440);
+}
+
+/// An occurrence a THISANDFUTURE override makes is opened and moved as the views show it: the editor's "only this
+/// one" has that override's time, title and length (not the master's 09:00 "Kurs"), a drag keeps them, and the day
+/// view's details are that occurrence's.
+#[tokio::test]
+async fn an_occurrence_of_a_this_and_future_override_opens_and_moves_as_shown() {
+    let (app, cals) = app().await;
+    let cal = cals[0].id.clone();
+    app.put_ics("alice", &cal, "tf", &series("tf", "SUMMARY:Kurs\nDTSTART;TZID=Europe/Berlin:20261005T090000\nDTEND;TZID=Europe/Berlin:20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=5", &["SUMMARY:Kurs neu\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261012T090000\nDTSTART;TZID=Europe/Berlin:20261012T110000\nDTEND;TZID=Europe/Berlin:20261012T123000"])).await;
+    use rustical_store::CalendarReadStore;
+    let obj = app.state.raw().calendars.get_object("alice", &cal, "tf", false).await.unwrap();
+    let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+    let (one, _) = occurrence_object(&obj, t("2026-10-26T11:00"), berlin()).unwrap();
+    let one_rows: Vec<String> = object_instances(&one, &cals[0], "tf", date("2026-10-26"), date("2026-10-27"), berlin()).iter().map(|i| format!("{} {}→{}", i.summary, i.start.format("%H:%M"), i.end.format("%H:%M"))).collect();
+    assert_eq!(one_rows, ["Kurs neu 11:00→12:30"]);
+    // the day view's details of that occurrence
+    let (_, own) = day_details(&app.state, &cals[0].auth, "tf", berlin(), false, &[t("2026-10-26T11:00")]).await.unwrap();
+    assert_eq!(own.iter().map(|(at, d)| (*at, d.summary.clone(), d.start, d.end)).collect::<Vec<_>>(), [(t("2026-10-26T11:00"), "Kurs neu".to_string(), t("2026-10-26T11:00"), t("2026-10-26T12:30"))]);
+    // dragged a day on: the same time, title and length a day later, nothing left on its day
+    let user = app.principal("alice").await;
+    move_event(&app.state, &user, "alice", &cal, "tf", 1, Some(t("2026-10-26T11:00")), None, berlin()).await.unwrap();
+    let cals = collections::calendars_for(&app.state, &user, false).await.unwrap();
+    assert_eq!(win(&app, &cals, "2026-10-26", "2026-10-28").await, ["Kurs neu 2026-10-27T11:00→2026-10-27T12:30"]);
+}
+
+/// caldata ends a rule that finds no date for 100 000 steps (rrule/iter MAX_ITER_LOOP): an endless rule that ends so
+/// is reported as cut (logged), not as a series without occurrences; an RDATE on a date the rule makes too is one
+/// occurrence, not two.
+#[test]
+fn a_rule_caldata_gives_up_on_is_cut_and_an_rdate_on_a_rule_date_counts_once() {
+    let obj = CalendarObject::from_ics(vevent("x", "X", "DTSTART:20260101T090000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=31")).unwrap();
+    let CalendarInnerData::Event(main, ov) = obj.get_inner().get_inner() else { panic!() };
+    let (got, cut) = ical::expand(main, ov, ical::Sel::Starts(None, None));
+    assert!(got.is_empty() && cut);
+    let obj = CalendarObject::from_ics(vevent("y", "Y", "DTSTART:20261005T090000Z\nDURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3\nRDATE:20261012T090000Z,20261014T090000Z")).unwrap();
+    let CalendarInnerData::Event(main, ov) = obj.get_inner().get_inner() else { panic!() };
+    let starts: Vec<String> = ical::expand_recurrence(main, None, None, ov).iter().map(|e| e.dtstart.0.utc().to_string()).collect();
+    assert_eq!(starts, ["2026-10-05 09:00:00 UTC", "2026-10-12 09:00:00 UTC", "2026-10-14 09:00:00 UTC", "2026-10-19 09:00:00 UTC"]);
+}
+
+/// `PastCache`: a calendar's history is read once per synctoken, zone and dates, and again after a write.
+#[tokio::test]
+async fn the_past_cache_is_read_back_and_renewed_after_a_write() {
+    let (app, cals) = app().await;
+    let cal = cals[0].id.clone();
+    app.put_ics("alice", &cal, "d", &vevent("d", "Täglich", "DTSTART;TZID=Europe/Berlin:20260101T080000\nDTEND;TZID=Europe/Berlin:20260101T081500\nRRULE:FREQ=DAILY")).await;
+    let user = app.principal("alice").await;
+    let cals = collections::calendars_for(&app.state, &user, false).await.unwrap();
+    let (from, split, to) = (date("1900-01-01"), date("2026-12-13"), date("2026-12-15"));
+    let a = past(&app.state, &cals, from, split, to, berlin()).await.unwrap();
+    assert_eq!((a.len(), a[0].older, a[0].recent.len(), &*a[0].first.cal_name), (1, 346, 2, "Kal"));
+    let key = cals[0].auth.cache_key();
+    assert_eq!(app.state.caches.past.token_of(&key), Some(cals[0].synctoken));
+    let b = past(&app.state, &cals, from, split, to, berlin()).await.unwrap();
+    assert_eq!((b[0].older, b[0].recent.len(), &*b[0].first.summary), (346, 2, "Täglich"));
+    app.put_ics("alice", &cal, "e", &vevent("e", "Einmal", "DTSTART;TZID=Europe/Berlin:20260301T080000\nDTEND;TZID=Europe/Berlin:20260301T081500")).await;
+    let cals = collections::calendars_for(&app.state, &user, false).await.unwrap();
+    assert_eq!(past(&app.state, &cals, from, split, to, berlin()).await.unwrap().len(), 2);
+    assert_eq!(app.state.caches.past.token_of(&key), Some(cals[0].synctoken));
 }

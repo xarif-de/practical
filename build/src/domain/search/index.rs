@@ -114,9 +114,9 @@ pub(super) fn fingerprint(cals: &[crate::domain::collections::CalInfo], abs: &[c
     h.finish()
 }
 /// A status-like word: quoted in the user's language, matched in every UI language.
-fn word_field(state: &AppState, lang: &str, keys: &[String], weight: f32) -> Field {
-    let raw = keys.iter().map(|k| state.i18n.t(lang, k)).collect::<Vec<_>>().join(" · ");
-    let all = keys.iter().flat_map(|k| crate::i18n::LANGS.iter().map(move |l| (l, k))).map(|(l, k)| state.i18n.t(l, k)).collect::<Vec<_>>().join(" ");
+fn word_field(i18n: &crate::i18n::I18n, lang: &str, keys: &[String], weight: f32) -> Field {
+    let raw = keys.iter().map(|k| i18n.t(lang, k)).collect::<Vec<_>>().join(" · ");
+    let all = keys.iter().flat_map(|k| crate::i18n::LANGS.iter().map(move |l| (l, k))).map(|(l, k)| i18n.t(l, k)).collect::<Vec<_>>().join(" ");
     Field::matching("status", &raw, &all, weight)
 }
 
@@ -209,17 +209,17 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
         .iter()
         .map(|(o, _, _)| {
             let text = related(&o.related);
-            let main = if text == o.related_text {
-                o.doc.clone()
-            } else {
+            std::iter::once(&o.doc).chain(&o.alt).map(move |doc| {
+                if text == o.related_text {
+                    return doc.clone();
+                }
                 // a related title changed: this document again with the new one
-                let mut d = (*o.doc).clone();
+                let mut d = (**doc).clone();
                 if let Some(f) = d.doc.fields.iter_mut().find(|f| f.code == "related") {
                     *f = Field::new("related", &text, 0.3);
                 }
                 Arc::new(d)
-            };
-            std::iter::once(main).chain(o.alt.iter().cloned())
+            })
         })
         .flatten()
         .collect();
@@ -236,7 +236,7 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
         match t.status.as_str() { "NEEDS-ACTION" => keys.push("ed-tst-open".into()), "IN-PROCESS" => keys.push("ed-tst-doing".into()), "COMPLETED" => keys.push("ed-tst-done".into()), "CANCELLED" => keys.push("ed-tst-cancelled".into()), _ => {} }
         keys.extend(prio_key(t.priority as i64).map(String::from));
         match t.class.as_str() { "PRIVATE" => keys.push("ed-class-private".into()), "CONFIDENTIAL" => keys.push("ed-class-confidential".into()), _ => {} }
-        let mut status = word_field(state, lang, &keys, 0.3);
+        let mut status = word_field(&state.i18n, lang, &keys, 0.3);
         if let Some(p) = t.percent.filter(|p| *p > 0) {
             status = Field::matching("status", &format!("{}{}{p} %", status.raw, if status.raw.is_empty() { "" } else { " · " }), &format!("{} {p}", status.text), 0.3);
         }
@@ -282,21 +282,21 @@ impl Index {
                 let mut parts: Vec<ObjPart> = vec![];
                 for cal in events::visible_calendars(state, user, None).await?.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
                     let objs: Vec<_> = state.collections().objects(&cal.auth).await?.into_iter().filter(|(id, _)| !known.contains(format!("{}/{}/{id}", cal.principal, cal.id).as_str())).collect();
-                    let c = cal.clone();
-                    // every occurrence of each object: CPU work off the async worker (`events::offload`)
-                    let read = events::offload(move || {
-                        objs.into_iter()
-                            .filter_map(|(id, obj)| {
-                                let mut insts = events::object_instances(&obj, &c, &id, lo, hi, tz);
-                                insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
-                                (!insts.is_empty()).then(|| (insts, events::object_extra(&obj, &c, &id)))
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .await?;
-                    for (insts, x) in read {
-                        parts.push(obj_part(state, lang, &insts, x));
-                    }
+                    let (c, i18n, lang) = (cal.clone(), state.i18n.clone(), lang.to_string());
+                    // every occurrence of each object, made into its documents one object at a time: CPU work off the
+                    // async worker (`events::offload`), and no calendar's instances held all at once
+                    parts.extend(
+                        events::offload(move || {
+                            objs.into_iter()
+                                .filter_map(|(id, obj)| {
+                                    let mut insts = events::object_instances(&obj, &c, &id, lo, hi, tz);
+                                    insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
+                                    (!insts.is_empty()).then(|| obj_part(&i18n, &lang, &insts, events::object_extra(&obj, &c, &id)))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .await?,
+                    );
                 }
                 parts.sort_by(|a, b| a.first.cmp(&b.first));
                 tracing::debug!(events = parts.len(), ms = t0.elapsed().as_millis() as u64, %today, "search corpus beyond the window");
@@ -317,7 +317,7 @@ async fn cal_part(state: &AppState, lang: &str, cal: &crate::domain::collections
     let mut objs = HashMap::new();
     for (id, insts) in by_obj {
         let x = extras.remove(&format!("{}/{}/{id}", cal.principal, cal.id)).unwrap_or_default();
-        objs.insert(id, obj_part(state, lang, &insts, x));
+        objs.insert(id, obj_part(&state.i18n, lang, &insts, x));
     }
     Ok(CalPart { token: cal.synctoken, name: cal.displayname.clone(), color: cal.color.clone(), objs })
 }
@@ -354,7 +354,7 @@ async fn cal_part_update(state: &AppState, lang: &str, cal: &crate::domain::coll
         }
         insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
         let x = events::object_extra(&obj, cal, &id);
-        objs.insert(id, obj_part(state, lang, &insts, x));
+        objs.insert(id, obj_part(&state.i18n, lang, &insts, x));
     }
     // a calendar at the instance limit: a full read decides what is left out (`events::expand`)
     if objs.values().flat_map(|o| std::iter::once(&o.doc).chain(&o.alt)).map(|d| d.occ.len()).sum::<usize>() >= events::EXPAND_MAX {
@@ -372,7 +372,7 @@ fn texts(i: &Instance) -> (&str, &str, &str, &[String]) {
 /// object's search extras. Its texts, occurrences and dates are those of the occurrences most of them share (one
 /// changed on its own is not the series', even when it comes first: `alt_doc`); its "related" field is made without titles here: `index` fills
 /// it in.
-fn obj_part(state: &AppState, lang: &str, insts: &[Instance], x: events::SearchExtra) -> ObjPart {
+fn obj_part(i18n: &crate::i18n::I18n, lang: &str, insts: &[Instance], x: events::SearchExtra) -> ObjPart {
     // occurrences by their texts, in order of appearance: the largest group is the series'
     let mut groups: Vec<(usize, Vec<usize>)> = vec![];
     for (n, i) in insts.iter().enumerate() {
@@ -391,6 +391,8 @@ fn obj_part(state: &AppState, lang: &str, insts: &[Instance], x: events::SearchE
     match x.class.as_str() { "PUBLIC" => keys.push("ed-class-public".into()), "PRIVATE" => keys.push("ed-class-private".into()), "CONFIDENTIAL" => keys.push("ed-class-confidential".into()), _ => {} }
     keys.extend(x.priority.and_then(prio_key).map(String::from));
     let [link_names, link_uris] = link_fields(&x.links);
+    let status = word_field(i18n, lang, &keys, 0.3);
+    let geo = Field::new("geo", &geo_text(x.geo), 0.25);
     let fields = vec![
         Field::new("title", &i.summary, 1.0).shown(),
         Field::new("location", &i.location, 0.75),
@@ -401,12 +403,12 @@ fn obj_part(state: &AppState, lang: &str, insts: &[Instance], x: events::SearchE
         link_uris,
         Field::new("note", &i.description.chars().take(2000).collect::<String>(), 0.4),
         Field::new("related", "", 0.3),
-        word_field(state, lang, &keys, 0.3),
-        Field::new("geo", &geo_text(x.geo), 0.25),
+        status,
+        geo,
         Field::collection(&i.cal_name).shown(),
     ];
     let (occ, dates) = occurrences(groups.get(main).map_or(&[][..], |g| &g.1[..]).iter().map(|m| &insts[*m]));
-    let alt = groups.iter().enumerate().filter(|(n, _)| *n != main).map(|(_, (rep, members))| Arc::new(alt_doc(i, &insts[*rep], members.iter().map(|m| &insts[*m])))).collect();
+    let alt = groups.iter().enumerate().filter(|(n, _)| *n != main).map(|(_, (rep, members))| Arc::new(alt_doc(i, &fields, &insts[*rep], members.iter().map(|m| &insts[*m])))).collect();
     let (f, l) = (&insts[0], &insts[insts.len() - 1]);
     ObjPart {
         doc: Arc::new(EvDoc { key: i.key(), uid: i.uid.clone(), summary: i.summary.to_string(), color: i.color.clone(), cal_name: i.cal_name.clone(), cancelled: i.cancelled, occ, older: 0, doc: Doc { fields, dates, cats: folded(&i.categories), ..Default::default() } }),
@@ -418,10 +420,12 @@ fn obj_part(state: &AppState, lang: &str, insts: &[Instance], x: events::SearchE
     }
 }
 
-/// The document of the occurrences `members` whose texts (`o`'s) differ from the series' (`s`): only the differing
-/// title, place, note and categories, the collection to narrow, and the members' dates (the series' document has
-/// only its own): a search finds each occurrence under its own title, on its own day, once.
-fn alt_doc<'a>(s: &Instance, o: &Instance, members: impl Iterator<Item = &'a Instance>) -> EvDoc {
+/// The document of the occurrences `members` whose texts (`o`'s) differ from the series' (`s`, whose document has
+/// `series` fields): the differing title, place and note, its own categories (a category filter keeps it), the
+/// series' people, links, status words, coordinates and related titles (`index` fills those), the collection, and
+/// the members' dates (the series' document has only its own): a search finds each occurrence under its own title,
+/// on its own day, once.
+fn alt_doc<'a>(s: &Instance, series: &[Field], o: &Instance, members: impl Iterator<Item = &'a Instance>) -> EvDoc {
     let mut fields = vec![];
     if o.summary != s.summary {
         fields.push(Field::new("title", &o.summary, 1.0).shown());
@@ -429,16 +433,13 @@ fn alt_doc<'a>(s: &Instance, o: &Instance, members: impl Iterator<Item = &'a Ins
     if o.location != s.location {
         fields.push(Field::new("location", &o.location, 0.75));
     }
-    if o.categories != s.categories {
-        fields.push(Field::new("cats", &o.categories.join(", "), 0.7));
-    }
+    fields.push(Field::new("cats", &o.categories.join(", "), 0.7));
     if o.description != s.description {
         fields.push(Field::new("note", &o.description.chars().take(2000).collect::<String>(), 0.4));
     }
-    fields.push(Field::collection(&o.cal_name).shown());
-    let cats = if o.categories != s.categories { folded(&o.categories) } else { vec![] };
+    fields.extend(series.iter().filter(|f| matches!(f.code, "person" | "email" | "link" | "related" | "status" | "geo" | "coll")).cloned());
     let (occ, dates) = occurrences(members);
-    EvDoc { key: o.key(), uid: o.uid.clone(), summary: o.summary.to_string(), color: o.color.clone(), cal_name: o.cal_name.clone(), cancelled: o.cancelled, occ, older: 0, doc: Doc { fields, dates, cats, ..Default::default() } }
+    EvDoc { key: o.key(), uid: o.uid.clone(), summary: o.summary.to_string(), color: o.color.clone(), cal_name: o.cal_name.clone(), cancelled: o.cancelled, occ, older: 0, doc: Doc { fields, dates, cats: folded(&o.categories), ..Default::default() } }
 }
 
 /// A document's occurrences (start, time label) and its date field per occurrence.

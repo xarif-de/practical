@@ -306,6 +306,33 @@ struct Future<'a> {
     len: Option<Len>,
 }
 
+/// The THISANDFUTURE overrides of `overs` whose RECURRENCE-ID is an occurrence, by RECURRENCE-ID.
+fn futures<'a>(main: &IcalEvent, overs: &[&'a IcalEvent], set: &RRuleSet, whole_day: bool, budget: &mut usize) -> Vec<Future<'a>> {
+    let mut v: Vec<Future> = overs
+        .iter()
+        .filter_map(|o| {
+            let IcalRECURIDProperty(rid, _, range) = o.recurid.as_ref()?;
+            (*range == RecurIdRange::ThisAndFuture).then_some((*o, *rid))
+        })
+        .filter(|(_, rid)| is_occurrence(set, main, *rid, whole_day, budget))
+        .map(|(o, rid)| Future { rid: rid.utc(), o, shift: shift_of(main, o, rid, whole_day), len: Len::of(o) })
+        .collect();
+    v.sort_by_key(|f| f.rid);
+    v
+}
+
+/// The THISANDFUTURE override that makes the occurrence with RECURRENCE-ID `rid` (an instant; a whole day's at
+/// midnight UTC, as caldata reads floating and whole-day values), as `each_occurrence` applies it: the override, the
+/// shift of the start (wall clock in the series' zone; whole days for a whole-day series) and its length. `None`:
+/// the master is the template. The editor's "only this one" and a drag build the new override from it
+/// (`events::occurrence_object`, `events::move_event`), so they match what the views show.
+pub fn template_at<'a>(main: &'a IcalEvent, overrides: &'a [IcalEvent], rid: DateTime<Utc>) -> Option<(&'a IcalEvent, Duration, Option<Duration>)> {
+    let overs: Vec<&IcalEvent> = overrides.iter().filter(|o| o.recurid.is_some()).collect();
+    let set = with_dtstart(main.rruleset.clone()?, main);
+    let mut budget = EXPAND_BUDGET;
+    futures(main, &overs, &set, main.dtstart.0.is_date(), &mut budget).into_iter().rev().find(|f| f.rid < rid).map(|f| (f.o, f.shift, f.len.map(Len::exact)))
+}
+
 fn shift_of(main: &IcalEvent, o: &IcalEvent, rid: CalDateOrDateTime, whole_day: bool) -> Duration {
     if whole_day {
         return Duration::days((o.dtstart.0.date_floor() - rid.date_floor()).num_days());
@@ -356,16 +383,7 @@ pub fn each_occurrence<'a>(main: &'a IcalEvent, overrides: &'a [IcalEvent], sel:
     let set = with_dtstart(set, main);
     let whole_day = main.dtstart.0.is_date();
     let mut budget = EXPAND_BUDGET;
-    let mut futures: Vec<Future> = overs
-        .iter()
-        .filter_map(|o| {
-            let IcalRECURIDProperty(rid, _, range) = o.recurid.as_ref()?;
-            (*range == RecurIdRange::ThisAndFuture).then_some((*o, *rid))
-        })
-        .filter(|(_, rid)| is_occurrence(&set, main, *rid, whole_day, &mut budget))
-        .map(|(o, rid)| Future { rid: rid.utc(), o, shift: shift_of(main, o, rid, whole_day), len: Len::of(o) })
-        .collect();
-    futures.sort_by_key(|f| f.rid);
+    let futures = futures(main, &overs, &set, whole_day, &mut budget);
     let periods = periods(main);
     let master_len = Len::of(main);
     let longest = futures.iter().filter_map(|f| f.len).chain(master_len).map(Len::longest).chain(periods.iter().map(|p| p.1)).max().unwrap_or_default();
@@ -374,19 +392,24 @@ pub fn each_occurrence<'a>(main: &'a IcalEvent, overrides: &'a [IcalEvent], sel:
     let (lo, hi) = sel.rid_range(longest, ahead, behind);
     let iter_set = lo.and_then(|lo| skip_ahead(&set, main, lo)).unwrap_or_else(|| set.clone()).limit();
     let mut matched = vec![false; overs.len()];
-    let (mut cut, mut stopped, mut last) = (false, false, None);
+    let (mut cut, mut stopped, mut last, mut ended) = (false, false, None, true);
     for at in &iter_set {
         if budget == 0 {
-            cut = true;
+            (cut, ended) = (true, false);
             break;
         }
         budget -= 1;
         let at_u = at.with_timezone(&Utc);
+        // an RDATE on a date the rule makes too: caldata yields it twice (rruleset_iter.rs merges without dedup)
+        if last == Some(at_u) {
+            continue;
+        }
         last = Some(at_u);
         if lo.is_some_and(|lo| at_u < lo) {
             continue;
         }
         if hi.is_some_and(|hi| at_u > hi) {
+            ended = false;
             break;
         }
         let rid = rid_of(at, whole_day);
@@ -398,10 +421,13 @@ pub fn each_occurrence<'a>(main: &'a IcalEvent, overrides: &'a [IcalEvent], sel:
             None => generated(main, &futures, &periods, master_len, at, rid, whole_day),
         };
         if sel.holds(&occ) && !f(occ) {
-            stopped = true;
+            (stopped, ended) = (true, false);
             break;
         }
     }
+    // a rule without COUNT and UNTIL never ends: an end of the iteration is caldata's limit (rrule/iter MAX_ITER_LOOP:
+    // 100 000 steps without a date, e.g. BYMONTHDAY=31;BYMONTH=2) — the series is cut there
+    cut |= ended && set.get_rrule().iter().any(|r| r.get_count().is_none() && r.get_until().is_none());
     if stopped {
         return cut;
     }

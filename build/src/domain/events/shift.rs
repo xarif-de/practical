@@ -286,8 +286,22 @@ pub(super) fn rid_form(master: &Block, rid: When) -> AppResult<(String, When)> {
 /// without rule, RECURRENCE-ID in the form of its DTSTART, DTEND from the master's duration (`dur`). A whole-day
 /// occurrence too (caldata ≥ 0.19.1 applies a DATE override; the views' move still takes `move_date`).
 pub(super) fn new_override(master: &Block, rid: When, days: i64, dur: Duration, tz: chrono_tz::Tz) -> AppResult<Block> {
+    new_override_from(master, master, rid, days, (Duration::zero(), dur), tz)
+}
+
+/// `new_override` from the lines of `base` (the master, or the THISANDFUTURE override that makes the occurrence:
+/// `template_of`), its start shifted by `shift` (wall clock; whole days for a DATE) and lasting `dur`; RECURRENCE-ID
+/// still in the master's DTSTART form.
+pub(super) fn new_override_from(master: &Block, base: &Block, rid: When, days: i64, (shift, dur): (Duration, Duration), tz: chrono_tz::Tz) -> AppResult<Block> {
     let (tail, r) = rid_form(master, rid)?;
     let s = r.shift(days, tz).ok_or(AppError::bad("err-date-range"))?;
+    let s = match s {
+        _ if shift.is_zero() => s,
+        When::Date(t) => When::Date(t.checked_add_signed(Duration::days(shift.num_days())).ok_or(AppError::bad("err-date-range"))?),
+        When::Local(t) => When::Local(t.checked_add_signed(shift).ok_or(AppError::bad("err-date-range"))?),
+        When::Utc(t) => When::Utc(t.checked_add_signed(shift).ok_or(AppError::bad("err-date-range"))?),
+    };
+    let master = base;
     let e = match s {
         When::Date(t) => When::Date(t.checked_add_signed(Duration::days(dur.num_days().max(1))).ok_or(AppError::bad("err-date-range"))?),
         When::Local(t) => When::Local(t.checked_add_signed(dur).ok_or(AppError::bad("err-date-range"))?),
@@ -392,7 +406,9 @@ pub fn shift_ics(ics: &str, days: i64, one: Option<(When, Duration)>, tz: chrono
         Some((rid, dur)) => {
             let own = parts.iter().any(|p| p.as_ref().is_ok_and(|b| is_event(b) && rid_of(b) == Some(rid)));
             let at = parts.iter().position(|p| p.as_ref().is_ok_and(|b| is_event(b) && rid_of(b).is_none())).ok_or(AppError::NotFound)?;
-            if let (When::Date(d), false) = (rid, own) {
+            // an occurrence a THISANDFUTURE override makes moves as the views show it: with that override's lines
+            let tmpl = if own { None } else { template_of(ics, &parts, rid) };
+            if let (When::Date(d), false, None) = (rid, own, &tmpl) {
                 let to = d.checked_add_signed(Duration::days(days)).filter(|t| ical::write_date_ok(*t)).ok_or(AppError::bad("err-date-range"))?;
                 let Ok(master) = &mut parts[at] else { return Err(AppError::NotFound) };
                 *master = shift_block(&move_date(master, d, to)?, 0, false, tz)?;
@@ -402,12 +418,31 @@ pub fn shift_ics(ics: &str, days: i64, one: Option<(When, Duration)>, tz: chrono
                 }
             } else {
                 let Ok(master) = &parts[at] else { return Err(AppError::NotFound) };
-                let o = new_override(master, rid, days, dur, tz)?;
+                let o = match &tmpl {
+                    Some((base, shift, len)) => new_override_from(master, base, rid, days, (*shift, len.unwrap_or(dur)), tz)?,
+                    None => new_override(master, rid, days, dur, tz)?,
+                };
                 parts.insert(at + 1, Ok(o));
             }
         }
     }
     Ok(render(&parts))
+}
+
+/// The block of the THISANDFUTURE override that makes the occurrence `rid` (`ical::template_at`, as the views
+/// expand it), its start shift and length; `None` when the master does.
+pub(super) fn template_of(ics: &str, parts: &[Result<Block, String>], rid: When) -> Option<(Block, Duration, Option<Duration>)> {
+    let obj = CalendarObject::import(ics, None).ok()?;
+    let CalendarInnerData::Event(main, ov) = obj.get_inner().get_inner() else { return None };
+    // caldata reads floating and whole-day values at UTC
+    let at = match rid {
+        When::Date(d) => d.and_time(chrono::NaiveTime::MIN).and_utc(),
+        When::Local(t) | When::Utc(t) => t.and_utc(),
+    };
+    let (o, shift, len) = ical::template_at(main, ov, at)?;
+    let orid = ical::prop(o, "RECURRENCE-ID").and_then(|r| When::parse(&r.value).map(|w| w.instant(r.params.get_param("TZID").and_then(ical::parse_tz))))?;
+    let block = parts.iter().filter_map(|p| p.as_ref().ok()).find(|b| b.first().is_some_and(|l| l == "BEGIN:VEVENT") && top(b, "RECURRENCE-ID").and_then(|l| When::parse(head_value(l).1).map(|w| w.instant(tzid_of(l)))) == Some(orid))?;
+    Some((block.clone(), shift, len))
 }
 
 /// The object text of [`blocks`] again, folded.

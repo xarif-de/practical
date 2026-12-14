@@ -114,6 +114,8 @@ pub struct Caches {
     pub uploader: crate::domain::uploader::IndexCache,
     /// how far each event calendar's alarms reach from their anchors (`domain::push::reach`)
     pub reach: crate::domain::push::ReachCache,
+    /// each calendar's past occurrences for the title suggestions (`domain::events::past`)
+    pub past: crate::domain::events::PastCache,
 }
 
 /// Process-wide state of the HTTP layer; every part starts empty.
