@@ -1,6 +1,7 @@
 //! Contacts on RustiCal's address books. Parsing through caldata's vCard
 //! component; writing generates vCard 3.0 (the dialect Apple and DAVx⁵ both
-//! round-trip) and stores it through the store crate.
+//! round-trip; a stored 4.0 card stays 4.0, `Kept::v4`) and stores it through the store crate. A save writes
+//! every line it left as it was as stored, in the stored order (`ical::stabilize`).
 //!
 //! - [`Contact`] is the parsed card, [`ContactCache`] keeps them per address book and synctoken.
 //! - [`matches()`]: address-book entries for an ORGANIZER/ATTENDEE (same e-mail, else family name plus a given
@@ -8,7 +9,7 @@
 //! - [`yearly_in`]: a yearly date in a given year (29 February → 28 February in a common year).
 //! - Reading (vcard.rs): [`raw_lines`] (parameters from the raw text: caldata keeps only the first),
 //!   [`preserved_lines`] (copied verbatim on a save), [`bare_params_as_type`] (vCard 2.1 bare parameters).
-//! - Writing (write.rs): vCard 3.0. A `.vcf` import without UID gets one ([`crate::domain::transfer`]).
+//! - Writing (write.rs): vCard 3.0 (4.0 for a 4.0 card). A `.vcf` import without UID gets one ([`crate::domain::transfer`]).
 
 use crate::domain::collections::{self, AbInfo};
 use crate::domain::ical;
@@ -37,10 +38,18 @@ pub struct Typed {
     pub group: String,
 }
 
-/// ADR components we edit (PO box and extended address are dropped on write).
+/// ADR (RFC 6350 §6.3.1: pobox;ext;street;locality;region;code;country), each component in its field: a save writes
+/// them back where they were (a PO box or extended address that Google and Outlook exports fill used to be folded into
+/// the street; test `it::interop::an_address_keeps_po_box_and_extended_address`).
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Address {
     pub kind: String,
+    /// post office box (component 1)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pobox: String,
+    /// extended address: building, flat, c/o (component 2)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ext: String,
     #[serde(default)]
     pub street: String,
     #[serde(default)]
@@ -60,7 +69,7 @@ pub struct Address {
 impl Address {
     pub fn one_line(&self) -> String {
         let place = format!("{} {}", self.code, self.city).trim().to_string();
-        [self.street.as_str(), place.as_str(), self.region.as_str(), self.country.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ")
+        [self.pobox.as_str(), self.ext.as_str(), self.street.as_str(), place.as_str(), self.region.as_str(), self.country.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ")
     }
 }
 

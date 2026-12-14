@@ -119,6 +119,55 @@ const MANAGED: &[&str] = &[
     "BEGIN", "END", "VERSION", "PRODID", "UID", "REV", "FN", "N", "NICKNAME", "ORG", "TITLE", "EMAIL", "TEL", "ADR", "URL", "IMPP", "RELATED", "X-ABDATE", "BDAY", "ANNIVERSARY", "CATEGORIES", "NOTE",
 ];
 
+/// What a vCard line means for `ical::stabilize`: group (lower-case), name, value as written, and its parameters with
+/// the flags the editor does not model read as none (TYPE voice/internet/text/x-mobile, VALUE=text, a PREF other than
+/// 1) and `PREF=1` as TYPE pref — so an unchanged row keeps Apple's `type=INTERNET;type=HOME;type=pref` or vCard 4's
+/// `PREF=1`, `VALUE=TEXT` as stored (`build_vcf`; tests `it::interop::a_contact_save_changes_only_what_was_changed`).
+pub(super) fn canon_vcard(l: &str) -> String {
+    let Some(r) = raw_lines(l).into_iter().next() else { return l.to_string() };
+    // a date as `norm_partial` reads it (`1984-03-12` = `19840312`, VALUE=date the default), without the TYPE the
+    // editor has no field for
+    let date = matches!(r.name.as_str(), "BDAY" | "ANNIVERSARY" | "X-ABDATE");
+    // only EMAIL, TEL and ADR carry the preferred flag in the editor (`Typed::pref`, `Address::pref`)
+    let pref = matches!(r.name.as_str(), "EMAIL" | "TEL" | "ADR");
+    // ORG `Firma;` (an empty department, as `build_vcf` writes it) is `Firma`
+    let value = if date { norm_partial(&r.value) } else if r.name == "ORG" { r.value.trim_end_matches(';').to_string() } else { r.value.clone() };
+    let mut params: Vec<(String, String)> = r
+        .params
+        .iter()
+        .filter_map(|(k, v)| {
+            let low = v.trim().to_lowercase();
+            match k.as_str() {
+                "TYPE" | "VALUE" if date => None,
+                "TYPE" if matches!(low.as_str(), "voice" | "internet" | "text" | "x-mobile" | "") || (!pref && low == "pref") => None,
+                "TYPE" => Some((k.clone(), low)),
+                "VALUE" if low == "text" => None,
+                // `TEL;VALUE=uri:tel:…` (vCard 4): the editor holds the value as written and writes no VALUE
+                "VALUE" if low == "uri" && matches!(r.name.as_str(), "TEL" | "URL" | "IMPP") => None,
+                "VALUE" => Some((k.clone(), low)),
+                "PREF" if low == "1" && pref => Some(("TYPE".into(), "pref".into())),
+                "PREF" => None,
+                _ => Some((k.clone(), v.clone())),
+            }
+        })
+        .collect();
+    params.sort();
+    params.dedup();
+    format!("{}\u{1}{}\u{1}{:?}\u{1}{value}", r.group.to_ascii_lowercase(), r.name, params)
+}
+
+/// A vCard line's property name without its group (`ical::stabilize`).
+pub(super) fn vcard_name(l: &str) -> String {
+    let head = l.split([';', ':']).next().unwrap_or("");
+    head.rsplit('.').next().unwrap_or(head).to_ascii_uppercase()
+}
+
+/// Every unfolded line of a card between BEGIN and END, as a save compares them (`bare_params_as_type`: what caldata
+/// reads).
+pub(super) fn card_lines(vcf: &str) -> Vec<String> {
+    unfold(&bare_params_as_type(vcf)).into_iter().filter(|l| !matches!(vcard_name(l).as_str(), "BEGIN" | "END")).collect()
+}
+
 /// Unfolded raw lines of `vcf` whose property is not managed by the editor.
 pub fn preserved_lines(vcf: &str) -> Vec<String> {
     unfold(vcf)
@@ -236,9 +285,8 @@ pub fn contact_from(vc: &VcardContact, raw: &[RawLine], ab: &AbInfo, object_id: 
         .map(|l| {
             let parts: Vec<String> = l.value.split(';').map(ical::unescape).collect();
             let g = |i: usize| parts.get(i).cloned().unwrap_or_default();
-            // ADR: pobox;ext;street;locality;region;postal;country — pobox/ext fold into the street
-            let street = [g(0), g(1), g(2)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
-            Address { kind: l.kind(), street, city: g(3), region: g(4), code: g(5), country: g(6), pref: l.pref(), group: l.group.clone() }
+            // ADR: pobox;ext;street;locality;region;postal;country
+            Address { kind: l.kind(), pobox: g(0), ext: g(1), street: g(2), city: g(3), region: g(4), code: g(5), country: g(6), pref: l.pref(), group: l.group.clone() }
         })
         .filter(|a| !a.one_line().is_empty())
         .collect();

@@ -11,6 +11,7 @@ mod connect;
 mod guards;
 mod history;
 mod http;
+mod interop;
 mod onboarding;
 mod remote;
 mod runtime;

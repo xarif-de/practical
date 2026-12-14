@@ -338,7 +338,7 @@ fn digest_id(uid: &str) -> String {
 /// A free id for a new object of `uid`: [`object_id`], else its digest form, else that with a counter. `taken`: every id
 /// the calendar holds (live or trashed) or this upload already writes — an id of another UID's object would overwrite
 /// it, and two puts of one id keep only the last (it::sync_uid::the_uploader_never_writes_two_uids_under_one_id).
-fn free_id(uid: &str, taken: &HashSet<String>) -> String {
+pub(crate) fn free_id(uid: &str, taken: &HashSet<String>) -> String {
     let (plain, digest) = (object_id(uid), digest_id(uid));
     [plain, digest.clone()].into_iter().chain((2..).map(|n| format!("{digest}-{n}"))).find(|id| !taken.contains(id)).unwrap_or(digest)
 }

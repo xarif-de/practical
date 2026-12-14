@@ -268,15 +268,36 @@ pub struct Person {
     pub cutype: String,
     #[serde(default)]
     pub extra: Vec<(String, String)>,
+    /// the CAL-ADDRESS as stored when it is no `mailto:` (`urn:uuid:…` of iCloud/CalendarServer, Apple's
+    /// `invalid:nomail`): written back as it is while `email` is the address read from it (`address_of`); empty for a
+    /// mailto address and for a person the editor added (`person_line` writes those as `mailto:`)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uri: String,
     /// address-book entries that look like this person (`contacts::matches`); output only
     #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub contacts: Vec<crate::domain::contacts::ContactHit>,
 }
 
+/// A URI with a scheme (RFC 3986 §3.1: `ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"`) that is not `mailto:`
+fn other_scheme(uri: &str) -> bool {
+    let Some((scheme, _)) = uri.split_once(':') else { return false };
+    scheme.bytes().next().is_some_and(|b| b.is_ascii_alphabetic()) && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')) && !scheme.eq_ignore_ascii_case("mailto")
+}
+
+/// The address the editor shows for a stored CAL-ADDRESS: a mailto's address; for another scheme the EMAIL parameter
+/// (RFC 7986 §6.2, iCloud writes it next to `urn:uuid:`) when there is one, else the URI itself.
+fn address_of(uri: &str, params: &[(String, String)]) -> String {
+    if !other_scheme(uri) {
+        return ical::strip_mailto(uri).to_string();
+    }
+    params.iter().find(|(k, v)| k == "EMAIL" && !v.trim().is_empty()).map_or_else(|| uri.to_string(), |(_, v)| v.trim().to_string())
+}
+
 pub(super) fn persons_of(props: &[String], name: &str) -> Vec<Person> {
     props.iter().filter(|l| prop_name(l) == name).map(|l| {
         let (_, params, value) = ical::split_line(l);
-        let mut p = Person { email: ical::strip_mailto(value.trim()).to_string(), ..Default::default() };
+        let uri = value.trim();
+        let mut p = Person { email: address_of(uri, &params), uri: if other_scheme(uri) { uri.to_string() } else { String::new() }, ..Default::default() };
         for (k, v) in params {
             match k.as_str() {
                 "CN" => p.name = v.trim_matches('"').to_string(),
@@ -304,8 +325,21 @@ pub(super) fn person_line(name: &str, p: &Person) -> Option<String> {
             l.push_str(&ical::param(k, &v.trim().to_ascii_uppercase()));
         }
     }
+    let uri = p.uri.trim();
+    let keep_uri = other_scheme(uri) && !uri.contains(['\r', '\n']) && address_of(uri, &p.extra) == email;
     for (k, v) in &p.extra {
+        // a person read from another URI whose address changed (the API) is written as a mailto: its EMAIL (RFC 7986 §6.2,
+        // the address beside that URI) would name the old one. A mailto person's own EMAIL (an alias) stays.
+        if other_scheme(uri) && !keep_uri && k == "EMAIL" && !v.trim().eq_ignore_ascii_case(email) {
+            continue;
+        }
         l.push_str(&ical::param(k, v));
+    }
+    // the stored URI while the address read from it is unchanged (an Apple `invalid:nomail` or iCloud `urn:uuid:` attendee
+    // was written as `mailto:invalid:nomail`, test `it::interop::non_mailto_people_keep_their_uri`); else, and for a
+    // person the editor added, a mailto
+    if keep_uri {
+        return Some(format!("{l}:{uri}"));
     }
     Some(format!("{l}:mailto:{email}"))
 }

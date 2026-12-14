@@ -180,7 +180,7 @@ async fn a_remote_import_is_recorded_as_the_users_import() {
     let (d3, d200) = (ago(3), ago(200));
     let part = |uid: &str, stamp: &str| crate::testkit::ics(&[format!("BEGIN:VEVENT\nUID:{uid}\nSUMMARY:{uid}\nDTSTART:20261110T100000Z\nDTEND:20261110T110000Z\nDTSTAMP:{stamp}\nEND:VEVENT\n")].concat());
     let m = crate::domain::remote::dav::Collection { href: "/remote.php/dav/calendars/alice/personal/".into(), name: "Personal".into(), color: "#0082c9".into(), description: String::new(), timezone: String::new(), components: vec!["VEVENT".into()], writable: true, ctag: String::new() };
-    let (_, n) = crate::domain::remote::take::import_fetched(&s.app.state, &alice, "alice", crate::domain::remote::dav::Kind::Cal, &m, "", "", &[part("remote-new", &d3.0), part("remote-old", &d200.0)]).await.unwrap();
+    let (_, n, _) = crate::domain::remote::take::import_fetched(&s.app.state, &alice, "alice", crate::domain::remote::dav::Kind::Cal, &m, "", "", &[part("remote-new", &d3.0), part("remote-old", &d200.0)]).await.unwrap();
     assert_eq!(n, 2);
     let d = dated(db).await;
     assert_eq!(d.get("remote-new").map(|x| (x.0.as_str(), x.1.as_str(), x.2.as_str())), Some(("import", d3.1.as_str(), "create")), "{d:?}");

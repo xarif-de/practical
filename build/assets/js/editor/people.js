@@ -11,7 +11,7 @@
   const peType = p => { const t = PT.tTypes.split('|'); return { GROUP: t[0], ROOM: t[1], RESOURCE: t[2] }[p.cutype] || ''; };
   const peAll = () => [...(PEOPLE.organizer ? [{ ...PEOPLE.organizer, role: 'ORGANIZER' }] : []), ...PEOPLE.attendees];
   const peName = p => p.name || p.email;
-  const peShort = uri => { const e = uri.replace(/^mailto:/i, ''); const q = peAll().find(x => x.email === e); return q ? peName(q).split(' ')[0] : e; };
+  const peShort = uri => { const e = uri.replace(/^mailto:/i, ''); const q = peAll().find(x => x.email === e || (x.uri && x.uri === uri)); return q ? peName(q).split(' ')[0] : e; }; // `uri`: a person addressed as urn:uuid:… (events::Person::uri)
   const peDeleg = p => { const f = p.extra.find(x => x[0] === 'DELEGATED-FROM'), t = p.extra.find(x => x[0] === 'DELEGATED-TO'); return f ? PT.tFrom.replace('{n}', () => peShort(f[1])) : t ? PT.tTo.replace('{n}', () => peShort(t[1])) : ''; };
   const peAv = p => { const ic = p.cutype === 'GROUP' ? 'i-users' : p.cutype === 'ROOM' ? 'i-room' : p.cutype === 'RESOURCE' ? 'i-res' : null; const ini = peName(p).split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '?'; const c = p.contacts && p.contacts.length === 1 ? p.contacts[0] : null;
     return ic ? `<span class="pav none" title="${esc(peType(p))}"><svg class="ico"><use href="${practical.sprite}#${ic}"/></svg></span>` : c ? `<span class="pav" style="background:var(--c${c.color_index})" title="${esc(PT.tKnown)}">${esc(ini)}</span>` : `<span class="pav none" title="${esc(PT.tUnknown)}">${esc(ini)}</span>`; };

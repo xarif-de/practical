@@ -30,7 +30,7 @@
 .cardform .row .edits { display: inline-flex; gap: 2px; align-items: center; }
 .cardform .row.xd .lbl { grid-area: t; }
 .cardform .adr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
-.cardform .adr-grid input[data-w=street], .cardform .adr-grid input[data-w=country] { grid-column: 1 / -1; }
+.cardform .adr-grid input[data-w=street], .cardform .adr-grid input[data-w=country], .cardform .adr-grid input[data-w=pobox], .cardform .adr-grid input[data-w=ext] { grid-column: 1 / -1; }
 .cardform .adr-grid .plz { display: grid; grid-template-columns: 90px 1fr; gap: 8px; grid-column: 1 / -1; }
 .cardform.mode-edit .row { grid-template-columns: 100px 1fr auto; grid-template-areas: "t v acts"; }
 .cardform.mode-edit .row .typ { background: var(--bg); border-radius: 8px; padding: 4px 6px; font-size: 12px; color: var(--fg-2); }

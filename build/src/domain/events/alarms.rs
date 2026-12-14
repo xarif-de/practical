@@ -169,9 +169,10 @@ impl Trigger {
         Self::of(&value, param("VALUE"), param("RELATED"), param("TZID"), tz)
     }
 
-    /// The first TRIGGER of each of a parsed component's VALARMs, in order (one without a usable TRIGGER is left out).
+    /// The first TRIGGER of each of a parsed component's VALARMs, in order (one without a usable TRIGGER and a placeholder,
+    /// `is_placeholder_alarm`, are left out).
     pub fn of_event(ev: &IcalEvent, tz: chrono_tz::Tz) -> Vec<Self> {
-        ev.alarms.iter().filter_map(|a| ical::prop(a, "TRIGGER")).filter_map(|t| Self::of(&t.value, t.params.get_param("VALUE"), t.params.get_param("RELATED"), t.params.get_param("TZID"), tz)).collect()
+        ev.alarms.iter().filter(|a| !is_placeholder_alarm(*a)).filter_map(|a| ical::prop(a, "TRIGGER")).filter_map(|t| Self::of(&t.value, t.params.get_param("VALUE"), t.params.get_param("RELATED"), t.params.get_param("TZID"), tz)).collect()
     }
 
     /// The instant it fires; `anchor` = the start's (or with `end` the end's) wall clock in `tz`. The nominal days move
@@ -183,6 +184,45 @@ impl Trigger {
             Trigger::Rel { days, secs, .. } => ical::wall_to_utc(anchor?.checked_add_signed(Duration::try_days(days)?)?, tz)?.checked_add_signed(Duration::try_seconds(secs)?),
         }
     }
+}
+
+/// Apple's placeholder VALARM: `ACTION:NONE` (RFC 9074 §7: an alarm that never alerts; Apple Calendar stores one with
+/// `TRIGGER;VALUE=DATE-TIME:19760401T005545Z` where the user declined the default alarm). It is no reminder: not shown
+/// in the editor, not counted, never pushed, and a save writes it back as stored (`build_vevent`, `build_vtodo`;
+/// test `it::interop::apple_placeholder_alarm_stays_none`).
+pub fn is_placeholder(lines: &[String]) -> bool {
+    lines.iter().any(|l| prop_name(l) == "ACTION" && ical::split_line(l).2.trim().eq_ignore_ascii_case("NONE"))
+}
+
+/// [`is_placeholder`] of a parsed VALARM.
+pub fn is_placeholder_alarm<C: caldata::component::GetContentLines>(a: &C) -> bool {
+    ical::prop(a, "ACTION").is_some_and(|p| p.value.trim().eq_ignore_ascii_case("NONE"))
+}
+
+/// The editor's reminders of stored VALARM blocks: each parsed with its index among all blocks, placeholders left out.
+pub(crate) fn editor_alarms(alarms: &[Vec<String>], tz: chrono_tz::Tz) -> Vec<Alarm> {
+    alarms.iter().enumerate().filter(|(_, a)| !is_placeholder(a)).map(|(n, a)| parse_alarm(n, a, tz)).collect()
+}
+
+/// The VALARM blocks of a save: the editor's `alarms` (`build_valarm`) and the stored placeholders (`is_placeholder`) as
+/// they are, each placeholder before the first of the editor's alarms that came after it in the stored object, so an
+/// unchanged save keeps the stored order.
+pub(crate) fn valarm_lines(alarms: &[Alarm], summary: &str, raw: Option<&RawMaster>, tz: chrono_tz::Tz) -> Vec<String> {
+    let mut held: Vec<(usize, &Vec<String>)> = raw.map(|r| r.alarms.iter().enumerate().filter(|(_, a)| is_placeholder(a)).collect()).unwrap_or_default();
+    let block = |a: &Vec<String>| std::iter::once("BEGIN:VALARM".to_string()).chain(a.iter().cloned()).chain(std::iter::once("END:VALARM".to_string())).collect::<Vec<_>>();
+    let mut out = vec![];
+    for a in alarms {
+        if let Some(i) = a.idx {
+            while held.first().is_some_and(|(n, _)| *n < i) {
+                out.extend(block(held.remove(0).1));
+            }
+        }
+        out.extend(build_valarm(a, summary, raw, tz));
+    }
+    for (_, a) in held {
+        out.extend(block(a));
+    }
+    out
 }
 
 pub(crate) fn parse_alarm(idx: usize, lines: &[String], tz: chrono_tz::Tz) -> Alarm {
@@ -292,6 +332,9 @@ pub(crate) fn build_valarm(a: &Alarm, summary: &str, raw: Option<&RawMaster>, tz
     }
     if let Some(src) = src {
         l.extend(src.iter().filter(|x| !alarm_line_managed(x, action)).cloned());
+        // what the editor left as it was stays as written, in the stored order (`ical::stabilize`)
+        let body = ical::stabilize(l.split_off(1), src, ical::canon_line, prop_name);
+        l.extend(body);
     }
     l.push("END:VALARM".into());
     l

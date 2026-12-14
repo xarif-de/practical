@@ -132,7 +132,14 @@ pub(super) struct Took {
     id: String,
     owner: String,
     count: usize,
+    /// objects RustiCal could not read back, left out (`transfer::import_new_calendar`; only when there were some)
+    #[serde(skip_serializing_if = "is_zero")]
+    skipped: usize,
     link_id: Option<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// A one-off import: fetches everything, creates the local collection through the existing
@@ -144,12 +151,12 @@ pub(super) async fn import(State(state): State<SharedState>, user: Principal, _:
     let (origin, login, secret) = state.remote_logins.granted(&q.handle, &user.id)?;
     let base: url::Url = origin.parse().map_err(|_| AppError::bad("err-remote-bad-server"))?;
     let dav = remote::dav::Dav::new(state.remote_http.clone(), base, login.clone(), secret.clone());
-    let (id, count) = remote::take::import(&state, &user, &owner, &dav, kind, &q.href, &q.name, &q.color).await?;
+    let (id, count, skipped) = remote::take::import(&state, &user, &owner, &dav, kind, &q.href, &q.name, &q.color).await?;
     /* The credential is NOT destroyed here: a user may take several collections from one sign-in,
        and each one is its own request. Doing it per import left the second request without a
        password (measured: picking two calendars imported one). `/settings/remote/done` is what
        ends the sign-in, and the handle expires on its own if the page is simply left. */
-    Ok(axum::Json(Took { id, owner, count, link_id: None }).into_response())
+    Ok(axum::Json(Took { id, owner, count, skipped, link_id: None }).into_response())
 }
 
 /// Creates the local collection AND the link, then runs the first round at once so the user sees
@@ -183,7 +190,7 @@ pub(super) async fn link(State(state): State<SharedState>, user: Principal, _: c
         q.every_min.unwrap_or(remote::DEFAULT_EVERY_MIN),
     )
     .await?;
-    Ok(axum::Json(Took { id, owner, count, link_id: Some(link_id) }).into_response())
+    Ok(axum::Json(Took { id, owner, count, skipped: 0, link_id: Some(link_id) }).into_response())
 }
 
 /// Ends a sign-in: forgets the handle and destroys the app password at the remote. Called once the

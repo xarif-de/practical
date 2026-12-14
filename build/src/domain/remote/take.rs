@@ -78,9 +78,9 @@ fn as_document(kind: Kind, parts: &[String]) -> String {
 }
 
 /// A one-off copy into a collection of `owner` (the user or one of their groups; the route checked it
-/// before the remote was asked for anything). Returns (local id, objects).
+/// before the remote was asked for anything). Returns (local id, objects, skipped: `transfer::import_new_calendar`).
 #[allow(clippy::too_many_arguments)]
-pub async fn import(state: &AppState, user: &Principal, owner: &str, dav: &Dav, kind: Kind, href: &str, name: &str, color: &str) -> AppResult<(String, usize)> {
+pub async fn import(state: &AppState, user: &Principal, owner: &str, dav: &Dav, kind: Kind, href: &str, name: &str, color: &str) -> AppResult<(String, usize, usize)> {
     let m = meta(dav, kind, href).await?;
     let parts = fetch_all(dav, kind, href).await?;
     import_fetched(state, user, owner, kind, &m, name, color, &parts).await
@@ -91,17 +91,17 @@ pub async fn import(state: &AppState, user: &Principal, owner: &str, dav: &Dav, 
 /// at its creation). Without the guard the history found the objects later as device changes, all at the
 /// import's minute (2026-11-03); the guard holds the history lock, so no network call may happen inside it.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn import_fetched(state: &AppState, user: &Principal, owner: &str, kind: Kind, m: &super::dav::Collection, name: &str, color: &str, parts: &[String]) -> AppResult<(String, usize)> {
+pub(crate) async fn import_fetched(state: &AppState, user: &Principal, owner: &str, kind: Kind, m: &super::dav::Collection, name: &str, color: &str, parts: &[String]) -> AppResult<(String, usize, usize)> {
     let label = if name.trim().is_empty() { m.name.trim() } else { name.trim() };
     let mut g = crate::domain::history::begin(state, crate::domain::history::Actor::import(user, label)).await;
-    let (id, n) = create_local(state, user, owner, kind, m, name, color, parts).await?;
+    let (id, n, skipped) = create_local(state, user, owner, kind, m, name, color, parts).await?;
     let store = match kind {
         Kind::Cal => crate::domain::history_text::Store::Cal,
         Kind::Ab => crate::domain::history_text::Store::Ab,
     };
     g.coll(store, owner, &id);
     g.commit().await;
-    Ok((id, n))
+    Ok((id, n, skipped))
 }
 
 /// Creates the local collection and the link, then runs the first round so the mapping is complete
@@ -125,7 +125,7 @@ pub async fn link(
         let m = meta_with(state, user, account_id, kind, href).await?;
         // a collection we may not write to can only ever be pulled
         let two_way = two_way && m.writable;
-        let (local_id, _) = create_local(state, user, owner, kind, &m, name, color, &[]).await?;
+        let (local_id, _, _) = create_local(state, user, owner, kind, &m, name, color, &[]).await?;
         super::create_link(state, user, owner, account_id, kind, &local_id, href, two_way, every_min).await?
     };
     let link = super::link_of(state, user, &link_id).await?;
@@ -167,7 +167,7 @@ async fn meta_with(state: &AppState, user: &Principal, account_id: &str, kind: K
 /// The local collection, through the existing importer. An empty object list means "create it
 /// empty", which is what a link does before its first round.
 #[allow(clippy::too_many_arguments)]
-async fn create_local(state: &AppState, user: &Principal, owner: &str, kind: Kind, m: &super::dav::Collection, name: &str, color: &str, parts: &[String]) -> AppResult<(String, usize)> {
+async fn create_local(state: &AppState, user: &Principal, owner: &str, kind: Kind, m: &super::dav::Collection, name: &str, color: &str, parts: &[String]) -> AppResult<(String, usize, usize)> {
     let name = if name.trim().is_empty() { m.name.clone() } else { name.trim().to_string() };
     let color = if color.trim().is_empty() { m.color.clone() } else { color.trim().to_string() };
     let color = if collections::valid_color(&color) { color } else { collections::PALETTE[0].to_string() };
@@ -183,7 +183,7 @@ async fn create_local(state: &AppState, user: &Principal, owner: &str, kind: Kin
             };
             if parts.is_empty() {
                 let id = collections::create_calendar(state, user, n).await?;
-                Ok((id, 0))
+                Ok((id, 0, 0))
             } else {
                 transfer::import_new_calendar(state, user, n, as_document(kind, parts).as_bytes()).await
             }
@@ -191,9 +191,10 @@ async fn create_local(state: &AppState, user: &Principal, owner: &str, kind: Kin
         Kind::Ab => {
             if parts.is_empty() {
                 let id = collections::create_addressbook(state, user, owner, &name, &color, &m.description).await?;
-                Ok((id, 0))
+                Ok((id, 0, 0))
             } else {
-                transfer::import_new_addressbook(state, user, owner, &name, &color, &m.description, as_document(kind, parts).as_bytes()).await
+                let (id, n) = transfer::import_new_addressbook(state, user, owner, &name, &color, &m.description, as_document(kind, parts).as_bytes()).await?;
+                Ok((id, n, 0))
             }
         }
     }

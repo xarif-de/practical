@@ -110,6 +110,82 @@ pub fn assemble(vtimezone: Option<String>, component: &str, lines: Vec<String>, 
     out
 }
 
+/// A save's lines `new` made byte-stable against the stored lines `stored` (both unfolded: one component's own
+/// properties, one VALARM's, or one vCard's): a written line whose `canon` equals that of a stored line not yet taken
+/// becomes that stored line as written — parameter order, case and quoting stay the other client's — and the result
+/// follows the stored order: a kept line at its place, a changed line of a property at the place of that property's
+/// first stored line not kept, an added one after the property's last line, a property the object did not have at the
+/// end (in written order). `name` is a line's property name. So a save that changes one field rewrites that field's
+/// lines and the stamps (DTSTAMP, SEQUENCE, LAST-MODIFIED, REV) only (tests `it::interop`).
+pub fn stabilize(new: Vec<String>, stored: &[String], canon: impl Fn(&str) -> String, name: impl Fn(&str) -> String) -> Vec<String> {
+    let keys: Vec<String> = stored.iter().map(|s| canon(s)).collect();
+    let mut used = vec![false; stored.len()];
+    // (line, the stored line it is, property name)
+    let items: Vec<(String, Option<usize>, String)> = new
+        .into_iter()
+        .map(|w| {
+            let c = canon(&w);
+            let hit = (0..stored.len()).find(|&i| !used[i] && keys[i] == c);
+            if let Some(i) = hit {
+                used[i] = true;
+            }
+            let n = name(&w);
+            (hit.map_or(w, |i| stored[i].clone()), hit, n)
+        })
+        .collect();
+    let mut done = vec![false; items.len()];
+    let mut out: Vec<(String, String)> = Vec::with_capacity(items.len());
+    for (i, s) in stored.iter().enumerate() {
+        if used[i] {
+            if let Some(j) = items.iter().position(|it| it.1 == Some(i)) {
+                done[j] = true;
+                out.push((items[j].2.clone(), items[j].0.clone()));
+            }
+            continue;
+        }
+        let n = name(s);
+        for (j, it) in items.iter().enumerate() {
+            if !done[j] && it.1.is_none() && it.2 == n {
+                done[j] = true;
+                out.push((it.2.clone(), it.0.clone()));
+            }
+        }
+    }
+    for (j, it) in items.into_iter().enumerate() {
+        if !done[j] {
+            let at = out.iter().rposition(|(n, _)| *n == it.2).map_or(out.len(), |p| p + 1);
+            out.insert(at, (it.2, it.0));
+        }
+    }
+    out.into_iter().map(|(_, l)| l).collect()
+}
+
+/// What an iCalendar line means for [`stabilize`]: its name, its parameters sorted (`split_line`: names and enumerated
+/// values upper-case, quotes gone) and its value, with the spellings PractiCal writes differently from other clients
+/// read as one: the `mailto:` scheme of a CAL-ADDRESS in any case, an RRULE as `rrule_meaning` reads it, GEO at the six
+/// decimals `build_vevent` writes, a VALUE naming the default type.
+pub fn canon_line(l: &str) -> String {
+    let (name, mut params, value) = split_line(l);
+    // a VALUE parameter that names the property's default type (RFC 5545 §3.8: URL and ATTACH are URIs, the dates
+    // DATE-TIME, a TRIGGER a DURATION; Apple writes `URL;VALUE=URI:`, Thunderbird `TRIGGER;VALUE=DURATION:`) says nothing
+    let default = match name.as_str() {
+        "URL" | "ATTACH" => "URI",
+        "DTSTART" | "DTEND" | "DUE" | "EXDATE" | "RDATE" | "RECURRENCE-ID" => "DATE-TIME",
+        "TRIGGER" => "DURATION",
+        _ => "",
+    };
+    params.retain(|(k, v)| !(k == "VALUE" && v == default));
+    params.sort();
+    let value = match name.as_str() {
+        "ORGANIZER" | "ATTENDEE" if value.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("mailto:")) => format!("mailto:{}", &value[7..]),
+        "RRULE" => rrule_meaning(&value),
+        "GEO" => value.split_once(';').and_then(|(a, b)| Some(format!("{:.6};{:.6}", a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?))).unwrap_or(value),
+        _ => value,
+    };
+    let params: Vec<String> = params.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+    format!("{name}\u{1}{}\u{1}{value}", params.join("\u{2}"))
+}
+
 /// Fold a content line at 75 octets (RFC 5545 §3.1). Every line PractiCal writes (events, tasks, vCards, history
 /// restores) passes here, so this is also where control characters end: a content line cannot carry any but
 /// HTAB (RFC 5545 §3.1 VALUE-CHAR, RFC 6350 §3.3), and a CR/LF that came in through a parameter or URI field
@@ -185,6 +261,28 @@ pub fn parse_tz(name: &str) -> Option<chrono_tz::Tz> {
 /// so `freq=weekly;byday=sa` is FREQ=WEEKLY;BYDAY=SA for every reader and writer here.
 pub fn rrule_canon(r: &str) -> String {
     strip_scheme(r.trim(), "rrule:").trim().to_ascii_uppercase()
+}
+
+/// An RRULE as it means (for "is it the same rule?"): `rrule_canon`, its parts sorted and each BY list sorted, INTERVAL=1
+/// as none, and WKST (default MO) only where it can move a date — WEEKLY with INTERVAL > 1 and more than one BYDAY, or a
+/// BYWEEKNO (RFC 5545 §3.3.10), as js/editor/recurrence.js `rrCanon`. The editor sends a stored rule back in its own
+/// order (`rrBuild`: FREQ, INTERVAL, BY…, WKST, COUNT/UNTIL), the store keeps caldata's (it/interop.rs
+/// `a_rule_sent_back_in_the_editors_order_is_unchanged`).
+pub fn rrule_meaning(r: &str) -> String {
+    let r = rrule_canon(r);
+    let parts: Vec<(&str, &str)> = r.split(';').filter(|p| !p.is_empty()).map(|p| p.split_once('=').unwrap_or((p, ""))).collect();
+    let get = |k: &str| parts.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+    let wkst = (get("FREQ") == Some("WEEKLY") && get("INTERVAL").and_then(|i| i.parse::<u32>().ok()).unwrap_or(1) > 1 && get("BYDAY").is_some_and(|d| d.contains(','))) || get("BYWEEKNO").is_some();
+    let mut out: Vec<String> = parts
+        .iter()
+        .filter(|(k, v)| !(*k == "WKST" || (*k == "INTERVAL" && *v == "1")))
+        .map(|(k, v)| if k.starts_with("BY") { let mut l: Vec<&str> = v.split(',').collect(); l.sort_unstable(); format!("{k}={}", l.join(",")) } else { format!("{k}={v}") })
+        .collect();
+    if wkst {
+        out.push(format!("WKST={}", get("WKST").unwrap_or("MO")));
+    }
+    out.sort();
+    out.join(";")
 }
 
 /// One `;NAME=value` parameter as written: the name must be a token (RFC 5545 §3.1 iana-token/x-name — else the

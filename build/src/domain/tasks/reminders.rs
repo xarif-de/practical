@@ -61,8 +61,8 @@ pub(super) fn seed_of(raw: &events::RawMaster, tz: chrono_tz::Tz) -> Option<Seed
         return None;
     }
     let (start, _) = stamp_of(p, "DTSTART", tz);
-    let (due, due_all_day) = stamp_of(p, "DUE", tz);
-    let ats: Vec<_> = raw.alarms.iter().filter_map(|lines| reminder_at(&events::Trigger::of_lines(lines, tz)?, start, due, tz)).map(|u| (u.with_timezone(&tz).naive_local(), u)).collect();
+    let (due, due_all_day) = due_of(p, tz);
+    let ats: Vec<_> = raw.alarms.iter().filter(|a| !events::is_placeholder(a)).filter_map(|lines| reminder_at(&events::Trigger::of_lines(lines, tz)?, start, due, tz)).map(|u| (u.with_timezone(&tz).naive_local(), u)).collect();
     (!ats.is_empty()).then(|| Seed { summary: text_of(p, "SUMMARY"), ats, due, due_all_day })
 }
 

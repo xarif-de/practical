@@ -134,7 +134,7 @@ pub(super) fn detail_of(obj: &CalendarObject, auth: &crate::state::Authorized, o
         rdates: dates_of(&raw.props, "RDATE", tz),
         organizer: persons_of(&raw.props, "ORGANIZER").into_iter().next(),
         attendees: persons_of(&raw.props, "ATTENDEE"),
-        alarms: raw.alarms.iter().enumerate().map(|(n, a)| parse_alarm(n, a, tz)).collect(),
+        alarms: editor_alarms(&raw.alarms, tz),
         categories: i.categories,
         status: ical::text(main, "STATUS").unwrap_or_default().to_ascii_uppercase(),
         transp: ical::text(main, "TRANSP").unwrap_or_default().to_ascii_uppercase(),
@@ -232,7 +232,8 @@ pub struct EventInput {
 pub struct Related {
     #[serde(default)]
     pub uid: String,
-    /// RELTYPE (PARENT | CHILD | SIBLING), empty = no parameter
+    /// RELTYPE: PARENT | CHILD | SIBLING, or any other RFC 9253 value / iana-token / x-name as stored (`related_lines`);
+    /// empty = no parameter
     #[serde(default)]
     pub reltype: String,
     #[serde(default)]
@@ -266,8 +267,12 @@ pub(crate) fn related_of(props: &[String]) -> Vec<Related> {
 pub(crate) fn related_lines(list: &[Related]) -> Vec<String> {
     list.iter().filter(|r| !r.uid.trim().is_empty() && !r.uid.contains(['\n', '\r', ';', ':'])).map(|r| {
         let mut line = "RELATED-TO".to_string();
-        if let Some(t) = one_of(&r.reltype, &["PARENT", "CHILD", "SIBLING"]) {
-            line.push_str(&format!(";RELTYPE={t}"));
+        // RFC 9253 §5 adds DEPENDS-ON, FIRST, NEXT, FINISHTOSTART, … and allows iana-tokens and x-names: every token is
+        // written as it came (`split_line` reads it upper-case, the parameter is case-insensitive); only a value that is
+        // no token (RFC 5545 §3.1: ALPHA / DIGIT / "-") is left out, which reads as PARENT (test `pinned::links_and_embedded_limits`)
+        let t = r.reltype.trim();
+        if !t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            line.push_str(&format!(";RELTYPE={}", t.to_ascii_uppercase()));
         }
         for (k, v) in &r.extra {
             line.push_str(&ical::param(k, v));
@@ -394,7 +399,7 @@ pub async fn resolve_related(state: &AppState, user: &Principal, related: &mut [
                     found.insert(uid, RelatedTarget { kind: "event".into(), key, summary: ical::text(ev, "SUMMARY").unwrap_or_default(), date: Some(ical::local(&ev.dtstart.0, tz).0.date()), done: ical::prop(ev, "STATUS").is_some_and(|s| s.value.eq_ignore_ascii_case("CANCELLED")) });
                 }
                 CalendarInnerData::Todo(t, _) => {
-                    found.insert(uid, RelatedTarget { kind: "task".into(), key, summary: ical::text(t, "SUMMARY").unwrap_or_default(), date: t.due.as_ref().map(|d| ical::local(&d.0, tz).0.date()), done: ical::prop(t, "STATUS").is_some_and(|s| s.value.eq_ignore_ascii_case("COMPLETED")) || ical::prop(t, "COMPLETED").is_some() });
+                    found.insert(uid, RelatedTarget { kind: "task".into(), key, summary: ical::text(t, "SUMMARY").unwrap_or_default(), date: t.due.as_ref().map(|d| ical::local(&d.0, tz).0.date()).or_else(|| Some(ical::local(&t.dtstart.as_ref()?.0, tz).0.checked_add_signed(t.duration.as_ref()?.0)?.date())), done: ical::prop(t, "STATUS").is_some_and(|s| s.value.eq_ignore_ascii_case("COMPLETED")) || ical::prop(t, "COMPLETED").is_some() });
                 }
                 _ => {}
             }

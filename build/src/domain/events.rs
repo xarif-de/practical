@@ -15,9 +15,12 @@
 //!   [`EMBED_TOTAL_MAX`] per save. RELATED-TO is resolved to the other event's or task's title and date
 //!   (detail.rs).
 //! - ORGANIZER and ATTENDEE are display only: RustiCal does no scheduling (RFC 6638), and every parameter is
-//!   saved back unchanged.
+//!   saved back unchanged, a CAL-ADDRESS that is no mailto (`urn:uuid:`, `invalid:nomail`) too (`Person::uri`).
+//! - A save writes every line it left as it was as stored, in the stored order (`ical::stabilize`): parameters,
+//!   case and order stay the other client's; unchanged times keep their stored lines (`rewritten`).
 //! - Reminders (alarms.rs): presets per user (`alarm_presets_json`, `/api/alarm-presets`; the built-in list
-//!   until the user changes it); PROXIMITY and ACKNOWLEDGED are kept as written.
+//!   until the user changes it); PROXIMITY and ACKNOWLEDGED are kept as written; Apple's `ACTION:NONE` placeholder
+//!   is no reminder and stays as stored (`is_placeholder`).
 //! - Recurrence: caldata is authoritative; the editor's preview is the client's. A rule the editor's strip
 //!   cannot paint (BYSETPOS, several ordinals, BYHOUR …) is saved as typed.
 
@@ -105,12 +108,12 @@ impl Instance {
 
 /// Relative alarms of an event as minutes before its start (a trigger after the start or
 /// relative to the end comes out negative/shifted). Absolute (VALUE=DATE-TIME) triggers are
-/// left out: they do not follow the instance. A TRIGGER `ical::parse_duration` refuses (beyond
-/// ±400 years, or no duration at all) is skipped.
+/// left out: they do not follow the instance, as are placeholders (`is_placeholder_alarm`). A TRIGGER
+/// `ical::parse_duration` refuses (beyond ±400 years, or no duration at all) is skipped.
 pub fn alarm_offsets(ev: &IcalEvent) -> Vec<i64> {
     let dur = ev.get_effective_duration().map(|d| d.num_minutes()).unwrap_or(0);
     let mut out = vec![];
-    for a in &ev.alarms {
+    for a in ev.alarms.iter().filter(|a| !is_placeholder_alarm(*a)) {
         let Some(t) = ical::prop(a, "TRIGGER") else { continue };
         if t.params.get_param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE-TIME")) {
             continue;

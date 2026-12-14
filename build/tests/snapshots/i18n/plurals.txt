@@ -154,6 +154,10 @@ de js-set-refused 0: %n Einträge übersprungen: Die Freigabe nimmt sie nicht an
 de js-set-refused 1: %n Eintrag übersprungen: Die Freigabe nimmt ihn nicht an.
 de js-set-refused 2: %n Einträge übersprungen: Die Freigabe nimmt sie nicht an.
 de js-set-refused 5: %n Einträge übersprungen: Die Freigabe nimmt sie nicht an.
+de js-set-skipped 0: %n Einträge übersprungen: Der Server kann sie nicht lesen.
+de js-set-skipped 1: %n Eintrag übersprungen: Der Server kann ihn nicht lesen.
+de js-set-skipped 2: %n Einträge übersprungen: Der Server kann sie nicht lesen.
+de js-set-skipped 5: %n Einträge übersprungen: Der Server kann sie nicht lesen.
 de js-snaps-n 0: %n Rastpunkte
 de js-snaps-n 1: %n Rastpunkt
 de js-snaps-n 2: %n Rastpunkte
@@ -422,6 +426,10 @@ en js-set-refused 0: %n entries skipped: the share does not take them.
 en js-set-refused 1: %n entry skipped: the share does not take it.
 en js-set-refused 2: %n entries skipped: the share does not take them.
 en js-set-refused 5: %n entries skipped: the share does not take them.
+en js-set-skipped 0: %n entries skipped: the server cannot read them.
+en js-set-skipped 1: %n entry skipped: the server cannot read it.
+en js-set-skipped 2: %n entries skipped: the server cannot read them.
+en js-set-skipped 5: %n entries skipped: the server cannot read them.
 en js-snaps-n 0: %n snap points
 en js-snaps-n 1: %n snap point
 en js-snaps-n 2: %n snap points
@@ -686,6 +694,10 @@ fr js-set-refused 0: %n élément ignoré : le partage ne l'accepte pas.
 fr js-set-refused 1: %n élément ignoré : le partage ne l'accepte pas.
 fr js-set-refused 2: %n éléments ignorés : le partage ne les accepte pas.
 fr js-set-refused 5: %n éléments ignorés : le partage ne les accepte pas.
+fr js-set-skipped 0: %n entrée ignorée : le serveur ne peut pas la lire.
+fr js-set-skipped 1: %n entrée ignorée : le serveur ne peut pas la lire.
+fr js-set-skipped 2: %n entrées ignorées : le serveur ne peut pas les lire.
+fr js-set-skipped 5: %n entrées ignorées : le serveur ne peut pas les lire.
 fr js-snaps-n 0: %n point d'accroche
 fr js-snaps-n 1: %n point d'accroche
 fr js-snaps-n 2: %n points d'accroche
@@ -958,6 +970,10 @@ es js-set-refused 0: %n elementos omitidos: el compartido no los acepta.
 es js-set-refused 1: %n elemento omitido: el compartido no lo acepta.
 es js-set-refused 2: %n elementos omitidos: el compartido no los acepta.
 es js-set-refused 5: %n elementos omitidos: el compartido no los acepta.
+es js-set-skipped 0: %n entradas omitidas: el servidor no puede leerlas.
+es js-set-skipped 1: %n entrada omitida: el servidor no puede leerla.
+es js-set-skipped 2: %n entradas omitidas: el servidor no puede leerlas.
+es js-set-skipped 5: %n entradas omitidas: el servidor no puede leerlas.
 es js-snaps-n 0: %n puntos de ajuste
 es js-snaps-n 1: %n punto de ajuste
 es js-snaps-n 2: %n puntos de ajuste
