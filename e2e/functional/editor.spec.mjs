@@ -332,14 +332,22 @@ test('rule mode: save and delete a rule for a new category', async ({ page }) =>
   expect(Object.keys(rules)).toEqual(expect.arrayContaining(['Urlaub', 'Arbeit']));
 });
 
-test('rule mode: a back link off this site is ignored', async ({ page }) => {
-  // the URL parser drops the tab: "/\t/evil.example" resolves to //evil.example
-  await page.goto('/calendar?rule=F3-Kat&back=%2F%09%2Fevil.example');
-  await page.locator('#ed.rulemode:not([hidden])').waitFor();
-  await page.locator('#ed-close').click();
-  await expect(page.locator('#ed')).toBeHidden();
-  expect(new URL(page.url()).pathname).toBe('/calendar');
-});
+// each resolves to the path "//evil.example…" on this origin, which a navigation reads as another host: the URL parser
+// drops the tab, collapses dot segments (percent-encoded ones too) and reads "\" as "/"
+for (const [back, how] of [['/\t/evil.example', 'close'], ['//evil.example/x', 'close'], ['/.//evil.example/x', 'close'], ['/a/..//evil.example/x', 'close'], ['/%2e//evil.example/x', 'close'], ['/./\\evil.example/x', 'close'], ['/.//evil.example/x', 'save']]) {
+  test(`rule mode: a back link off this site is ignored (${JSON.stringify(back)}, ${how})`, async ({ page }) => {
+    const away = []; // answered here: no request leaves the machine
+    await page.route(u => u.hostname === 'evil.example', r => { away.push(r.request().url()); return r.fulfill({ status: 200, contentType: 'text/html', body: 'stub' }); });
+    await page.goto('/calendar?rule=F3-Kat&back=' + encodeURIComponent(back));
+    await page.locator('#ed.rulemode:not([hidden])').waitFor();
+    if (how === 'close') await page.locator('#ed-close').click();
+    else { await addCard(page, 'where'); await page.locator('#ed-locin').fill('F3 Ort'); await page.locator('#edh').focus(); await page.locator('#ed-save').click(); }
+    await expect(page.locator('#ed')).toBeHidden();
+    if (how === 'save') await api(page, 'DELETE', '/api/category-rules/F3-Kat?scope=event');
+    expect(away).toEqual([]);
+    expect(new URL(page.url()).pathname).toBe('/calendar');
+  });
+}
 
 test('rule mode from an event: stacks over it and returns to it, on the calendar and on the tasks page', async ({ page }) => {
   const errors = []; page.on('pageerror', e => errors.push(String(e)));
