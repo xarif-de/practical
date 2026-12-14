@@ -22,7 +22,8 @@ fn reading_an_apple_card() {
     assert_eq!((c.org.as_str(), c.department.as_str()), ("ACME, Inc.", "Forschung"));
     assert_eq!(c.emails.iter().map(|e| (e.kind.as_str(), e.pref)).collect::<Vec<_>>(), [("home", true), ("work", false)]);
     assert_eq!(c.phones.iter().map(|e| (e.kind.as_str(), e.pref)).collect::<Vec<_>>(), [("cell", true), ("home", false)]);
-    assert_eq!(c.addresses[0].street, "Postfach 1, Hinterhaus, Hauptstr. 1");
+    // each ADR component in its field (they were folded into the street, and a save wrote them back there)
+    assert_eq!((c.addresses[0].pobox.as_str(), c.addresses[0].ext.as_str(), c.addresses[0].street.as_str()), ("Postfach 1", "Hinterhaus", "Hauptstr. 1"));
     assert_eq!(c.primary_address(), "Postfach 1, Hinterhaus, Hauptstr. 1, 01067 Dresden, Sachsen, Deutschland");
     assert_eq!(c.impp[0].kind, "Signal");
     assert!(c.related.is_empty(), "X-ABRELATEDNAMES is not RELATED");
@@ -102,7 +103,8 @@ fn apple_groups_org_units_and_year_less_dates_survive_a_save() {
     let mut i: ContactInput = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
     let kept = Kept::of(stored);
     let out = build_vcf("apple", &i, &kept).unwrap();
-    for want in ["ORG:ACME;Einkauf;Team Nord;Halle\\; 2", "item1.EMAIL:ada@example.org", "item1.X-ABLabel:Verein", "item2.X-ABDATE:20100612", "item2.X-ABLabel:_$!<Anniversary>!$_", "item3.TEL:+49 1", "item3.X-ABLabel:Ferienhaus", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15"] {
+    // the lines left as they were as stored (`ical::stabilize`): Apple's `type=INTERNET`, `type=pref` and date form stay
+    for want in ["ORG:ACME;Einkauf;Team Nord;Halle\\; 2", "item1.EMAIL;type=INTERNET:ada@example.org", "item1.X-ABLabel:Verein", "item2.X-ABDATE;type=pref:2010-06-12", "item2.X-ABLabel:_$!<Anniversary>!$_", "item3.TEL:+49 1", "item3.X-ABLabel:Ferienhaus", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15"] {
         assert!(out.split("\r\n").any(|l| l == want), "{want} missing:\n{out}");
     }
     assert_eq!(out.matches("X-ABLabel").count(), 3, "{out}");

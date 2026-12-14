@@ -165,9 +165,36 @@ fn a_save_writes_the_stored_time_forms() {
     // New York: 20:00 there is 02:00 the next day in Berlin (both summer time)
     assert_eq!(lines("DTSTART;TZID=America/New_York:20261012T200000\r\nDUE;TZID=America/New_York:20261012T210000\r\n", Some("2026-10-13T02:00"), Some("2026-10-13T03:00")), ["DTSTART;TZID=America/New_York:20261012T200000", "DUE;TZID=America/New_York:20261012T210000"]);
     assert_eq!(lines("DTSTART:20261012T230000Z\r\n", Some("2026-10-13T01:00"), Some("2026-10-13T02:00")), ["DTSTART:20261012T230000Z", "DUE:20261013T000000Z"], "a DUE added to a UTC task is UTC");
-    assert_eq!(lines("DUE:20261012T230000\r\n", Some("2026-10-12T22:00"), Some("2026-10-12T23:00")), ["DTSTART:20261012T220000", "DUE:20261012T230000"], "floating stays floating");
+    assert_eq!(lines("DUE:20261012T230000\r\n", Some("2026-10-12T22:00"), Some("2026-10-12T23:00")), ["DUE:20261012T230000", "DTSTART:20261012T220000"], "floating stays floating (the added DTSTART after the stored lines: `ical::stabilize`)");
     assert_eq!(lines("DTSTART;VALUE=DATE:20261012\r\nDUE;TZID=America/New_York:20261012T200000\r\n", Some("2026-10-12T08:00"), Some("2026-10-13T02:00")), ["DTSTART;TZID=America/New_York:20261012T020000", "DUE;TZID=America/New_York:20261012T200000"], "a former DATE takes the other line's zone");
     assert_eq!(lines("", Some("2026-10-12T08:00"), Some("2026-10-12T09:00")), ["DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T090000"], "a new task: the writer's zone");
     // between the two changes to winter time (Berlin 25 Oct, New York 1 Nov) the zones are 5 h apart: 04:00 CET = 23:00 EDT
     assert_eq!(lines("DUE;TZID=America/New_York:20261024T120000\r\n", None, Some("2026-10-25T04:00")), ["DUE;TZID=America/New_York:20261024T230000"]);
+}
+
+/// RFC 5545 §3.6.2: a VTODO's end may be DTSTART + DURATION. Its due date is that sum (days on DTSTART's wall clock,
+/// the rest exact), its RELATED=END reminder counts from it; Apple's ACTION:NONE placeholder never fires.
+#[test]
+fn a_duration_is_the_due_date_and_a_placeholder_never_reminds() {
+    let p = |s: &str| s.split('\n').map(str::to_string).collect::<Vec<_>>();
+    let at = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+    assert_eq!(due_of(&p("DTSTART;TZID=Europe/Berlin:20261020T090000\nDURATION:PT2H"), tz()), (Some(at("2026-10-20T11:00")), false));
+    // a nominal day across the end of DST (Sunday 2026-10-25 in Berlin): the same wall clock, 25 h later
+    assert_eq!(due_of(&p("DTSTART;TZID=Europe/Berlin:20261024T090000\nDURATION:P1D"), tz()), (Some(at("2026-10-25T09:00")), false));
+    // UTC start, read in the user's zone
+    assert_eq!(due_of(&p("DTSTART:20261020T070000Z\nDURATION:PT2H30M"), tz()), (Some(at("2026-10-20T11:30")), false));
+    // a date plus days is a date
+    assert_eq!(due_of(&p("DTSTART;VALUE=DATE:20261220\nDURATION:P3D"), tz()), (Some(at("2026-12-23T00:00")), true));
+    // DUE wins; no DTSTART, a negative or an unreadable DURATION: none
+    assert_eq!(due_of(&p("DTSTART;VALUE=DATE:20261220\nDUE;VALUE=DATE:20261221\nDURATION:P3D"), tz()), (Some(at("2026-12-21T00:00")), true));
+    assert_eq!(due_of(&p("DURATION:P3D"), tz()), (None, false));
+    assert_eq!(due_of(&p("DTSTART;VALUE=DATE:20261220\nDURATION:-P3D"), tz()), (None, false));
+    assert_eq!(due_of(&p("DTSTART;VALUE=DATE:20261220\nDURATION:soon"), tz()), (None, false));
+    let win = (NaiveDate::from_ymd_opt(2026, 10, 19).unwrap(), NaiveDate::from_ymd_opt(2026, 10, 21).unwrap());
+    let todo = |alarms: &str| format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:d\r\nDTSTAMP:20260901T100000Z\r\nSUMMARY:Bericht\r\nDTSTART;TZID=Europe/Berlin:20261020T090000\r\nDURATION:PT2H\r\n{alarms}END:VTODO\r\nEND:VCALENDAR\r\n");
+    let r = reminders_of(&todo("BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT30M\r\nDESCRIPTION:x\r\nEND:VALARM\r\n"), &cal(), "d", tz(), win.0, win.1);
+    assert_eq!((r.len(), r[0].at, r[0].due), (1, at("2026-10-20T10:30"), Some(at("2026-10-20T11:00"))));
+    let none = "BEGIN:VALARM\r\nTRIGGER;VALUE=DATE-TIME:19760401T005545Z\r\nACTION:NONE\r\nEND:VALARM\r\n";
+    let near_none = "BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:none\r\nEND:VALARM\r\n";
+    assert!(reminders_of(&todo(&format!("{none}{near_none}")), &cal(), "d", tz(), win.0, win.1).is_empty(), "ACTION:NONE never fires, in any case");
 }

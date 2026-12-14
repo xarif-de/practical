@@ -8,11 +8,13 @@
       "city": "Dresden",
       "code": "01067",
       "country": "Deutschland",
+      "ext": "Hinterhaus",
       "group": "item2",
       "kind": "home",
+      "pobox": "Postfach 1",
       "pref": true,
       "region": "Sachsen",
-      "street": "Postfach 1, Hinterhaus, Hauptstr. 1"
+      "street": "Hauptstr. 1"
     }
   ],
   "anniversary": "--06-12",

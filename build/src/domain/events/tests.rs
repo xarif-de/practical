@@ -193,7 +193,7 @@ fn links_related_and_embedded_attachments() {
     assert!(flat.contains("ATTACH;ENCODING=BASE64;VALUE=BINARY:d29ybGQ="), "{flat}");
     assert!(flat.contains("ATTACH;FMTTYPE=text/plain;FILENAME=\"new file.txt\";ENCODING=BASE64;VALUE=BINARY:aGk="), "{flat}");
     assert!(flat.contains("ATTACH;FMTTYPE=application/pdf;FILENAME=x.pdf;X-NC-FILE-ID=1:https://cloud.example.org/x.pdf"), "{flat}");
-    assert!(flat.contains("CONFERENCE;VALUE=URI;FEATURE=AUDIO,PHONE:tel:+49691234"), "{flat}");
+    assert!(flat.contains("CONFERENCE;VALUE=URI;FEATURE=audio,phone:tel:+49691234"), "unchanged: as stored (`ical::stabilize`) {flat}");
     assert!(flat.contains("RELATED-TO:abc") && flat.contains("RELATED-TO;RELTYPE=CHILD;X-FOO=1:def"), "{flat}");
     input.links.push(Link { kind: "url".into(), uri: "https://a.example.org/".into(), ..Default::default() });
     input.links.push(Link { kind: "url".into(), uri: "https://b.example.org/".into(), label: "B".into(), ..Default::default() });
@@ -276,9 +276,13 @@ fn unchanged_save_keeps_every_property() {
     assert_eq!(alarm_offsets(main), vec![15, 1440, 5 - 150, 60]);
     let flat = unfold(&out.replace("\r\n", "\n")).join("\n"); // long lines are folded in `out`
     assert!(flat.contains("ACKNOWLEDGED:20260915T170000Z") && flat.contains("PROXIMITY:DEPART"), "{flat}");
-    assert!(flat.contains("ATTENDEE;CN=Erika Musterfrau;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CUTYPE=INDIVIDUAL;RSVP=TRUE:mailto:erika@example.org"), "{flat}");
+    // unchanged lines as stored, parameter order and quoting included (`ical::stabilize`)
+    assert!(flat.contains("ATTENDEE;CN=Erika Musterfrau;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=TRUE;CUTYPE=INDIVIDUAL:mailto:erika@example.org"), "{flat}");
     assert!(flat.contains("EXDATE;TZID=Europe/Berlin:20261006T190000") && flat.contains("RDATE;TZID=Europe/Berlin:20261010T190000"), "{flat}");
-    assert!(flat.contains("CONFERENCE;VALUE=URI;FEATURE=AUDIO,VIDEO;LABEL=\"Videocall\":https://meet.example.org/demo"), "{flat}");
+    assert!(flat.contains("CONFERENCE;VALUE=URI;FEATURE=AUDIO,VIDEO;LABEL=Videocall:https://meet.example.org/demo"), "{flat}");
+    // every line of the master but the stamps and the zone-less copies is the stored one, in the stored order
+    let master = |t: &str| { let (m, _) = split_ics(t); m.props.into_iter().filter(|l| !["DTSTAMP", "SEQUENCE", "LAST-MODIFIED"].contains(&prop_name(l).as_str())).collect::<Vec<_>>() };
+    assert_eq!(master(&out), master(ics));
     assert!(flat.contains("ATTACH;FMTTYPE=text/plain;ENCODING=BASE64;VALUE=BINARY:SGFsbG8gRGVtbyE=") && flat.contains("GEO:51.050407;13.737262") && flat.contains("COLOR:tomato"), "{flat}");
     assert_eq!(flat.matches("\nURL:").count(), 1);
     assert_eq!(ical::expand_recurrence(main, None, None, overrides).len(), 6, "5 rule instances after the exclusion + the RDATE");

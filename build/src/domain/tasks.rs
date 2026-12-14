@@ -201,6 +201,41 @@ fn stamp_of(props: &[String], name: &str, tz: chrono_tz::Tz) -> (Option<NaiveDat
     }
 }
 
+/// The task's end as lists, editor and reminders read it (wall clock in `tz`, whether a date): DUE; without one
+/// DTSTART + DURATION (RFC 5545 §3.6.2: a VTODO carries DUE or DURATION, §3.8.2.5) — the days nominal on DTSTART's own
+/// wall clock, the rest exact (§3.3.6), a date plus whole days a date. A negative DURATION or one without DTSTART is
+/// none. Test `it::interop::a_task_duration_is_its_due_and_survives_tick_and_save`.
+pub(crate) fn due_of(props: &[String], tz: chrono_tz::Tz) -> (Option<NaiveDateTime>, bool) {
+    if first(props, "DUE").is_some() {
+        return stamp_of(props, "DUE", tz);
+    }
+    due_by_duration(props, tz).map_or((None, false), |(d, all_day)| (Some(d), all_day))
+}
+
+fn due_by_duration(props: &[String], tz: chrono_tz::Tz) -> Option<(NaiveDateTime, bool)> {
+    let (days, secs) = ical::parse_duration_parts(ical::split_line(first(props, "DURATION")?).2.trim())?;
+    if days < 0 || secs < 0 {
+        return None;
+    }
+    let (_, params, value) = ical::split_line(first(props, "DTSTART")?);
+    let value = value.trim();
+    let date = params.iter().any(|(k, v)| k == "VALUE" && v == "DATE") || value.len() == 8;
+    let day = chrono::Duration::try_days(days)?;
+    if date {
+        let d = NaiveDate::parse_from_str(value, "%Y%m%d").ok()?.and_hms_opt(0, 0, 0)?.checked_add_signed(day)?;
+        if secs == 0 {
+            return Some((d, true));
+        }
+        let at = ical::wall_to_utc(d, tz)?.checked_add_signed(chrono::Duration::try_seconds(secs)?)?;
+        return Some((at.with_timezone(&tz).naive_local(), false));
+    }
+    let naive = NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()?.checked_add_signed(day)?;
+    // UTC as it is; a TZID in its zone; floating or an unknown zone as the user's wall clock (as `stamp_of` reads it)
+    let base = if value.ends_with('Z') { chrono::TimeZone::from_utc_datetime(&chrono::Utc, &naive) } else { ical::wall_to_utc(naive, params.iter().find(|(k, _)| k == "TZID").and_then(|(_, v)| ical::parse_tz(v)).unwrap_or(tz))? };
+    let at = base.checked_add_signed(chrono::Duration::try_seconds(secs)?)?;
+    Some((at.with_timezone(&tz).naive_local(), false))
+}
+
 /// One VTODO object as a list row, plus its reminders (`Seed`). The calendar's name and colour are
 /// filled in by `tasks_for` (they change without the synctoken moving); `color` here is the task's
 /// own COLOR, maybe empty.
@@ -210,7 +245,7 @@ fn task_of(principal: &str, cal_id: &str, id: String, obj: &CalendarObject, tz: 
     let seed = seed_of(&raw, tz);
     let p = &raw.props;
     let (start, start_all_day) = stamp_of(p, "DTSTART", tz);
-    let (due, due_all_day) = stamp_of(p, "DUE", tz);
+    let (due, due_all_day) = due_of(p, tz);
     let completed_at = completed_of(p, tz);
     let task = Task {
         principal: principal.to_string(),
@@ -232,7 +267,7 @@ fn task_of(principal: &str, cal_id: &str, id: String, obj: &CalendarObject, tz: 
         priority: num_of(p, "PRIORITY").unwrap_or(0).clamp(0, 9) as u8,
         class: class_of(p),
         categories: cats_of(p),
-        alarms: raw.alarms.len(),
+        alarms: raw.alarms.iter().filter(|a| !events::is_placeholder(a)).count(),
         links: events::links_of(p).len(),
         created: stamp_of(p, "CREATED", tz).0,
         ro: false,
@@ -347,7 +382,7 @@ pub async fn get_task(state: &AppState, user: &Principal, principal: &str, cal_i
     let (raw, extra) = events::split_component(&obj.get_ics(), "VTODO");
     let p = &raw.props;
     let (start, start_all_day) = stamp_of(p, "DTSTART", tz);
-    let (due, due_all_day) = stamp_of(p, "DUE", tz);
+    let (due, due_all_day) = due_of(p, tz);
     Ok(TaskDetail {
         principal: principal.into(),
         cal_id: cal_id.into(),
@@ -370,7 +405,7 @@ pub async fn get_task(state: &AppState, user: &Principal, principal: &str, cal_i
         categories: cats_of(p),
         color: text_of(p, "COLOR"),
         geo: geo_of(p),
-        alarms: raw.alarms.iter().enumerate().map(|(n, a)| events::parse_alarm(n, a, tz)).collect(),
+        alarms: events::editor_alarms(&raw.alarms, tz),
         links: events::links_of(p),
         related: events::related_of(p),
         etag: obj.get_etag().to_string(),

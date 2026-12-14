@@ -767,6 +767,8 @@ ct-more-names = Weitere Namensfelder
 ct-org = Organisation
 ct-dept = Abteilung
 ct-title = Position
+ct-pobox = Postfach
+ct-ext = Adresszusatz (Gebäude, c/o)
 ct-street = Straße und Hausnummer
 ct-code = PLZ
 ct-city = Ort
@@ -1198,6 +1200,10 @@ js-set-refused = { $n ->
 js-set-alarms-dropped = { $n ->
     [one] Die Erinnerungen von %n Eintrag wurden nicht übernommen: In einem geteilten Kalender gelten nur die seines Besitzers.
    *[other] Die Erinnerungen von %n Einträgen wurden nicht übernommen: In einem geteilten Kalender gelten nur die seines Besitzers.
+}
+js-set-skipped = { $n ->
+    [one] %n Eintrag übersprungen: Der Server kann ihn nicht lesen.
+   *[other] %n Einträge übersprungen: Der Server kann sie nicht lesen.
 }
 js-tk-open = Offen
 js-tk-doing = In Arbeit

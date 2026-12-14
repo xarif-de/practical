@@ -30,6 +30,9 @@ pub(super) struct Imported {
     /// objects whose reminders a share dropped (only when there were some)
     #[serde(skip_serializing_if = "is_zero")]
     alarms: usize,
+    /// objects RustiCal could not read back, left out (`transfer::import_calendar`; only when there were some)
+    #[serde(skip_serializing_if = "is_zero")]
+    skipped: usize,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -61,9 +64,9 @@ impl<S: Send + Sync> axum::extract::FromRequest<S> for ImportBody {
 pub(super) async fn import_calendar(State(state): State<SharedState>, user: Principal, Path((owner, id)): Path<(String, String)>, _: csrf::Token, ImportBody(body): ImportBody) -> AppResult<axum::Json<Imported>> {
     let mut g = history::begin(&state, Actor::import(&user, "")).await;
     g.coll(Store::Cal, &owner, &id);
-    let (imported, refused, alarms) = crate::domain::transfer::import_calendar(&state, &user, &owner, &id, &body).await?;
+    let (imported, refused, alarms, skipped) = crate::domain::transfer::import_calendar(&state, &user, &owner, &id, &body).await?;
     g.commit().await;
-    Ok(axum::Json(Imported { imported, refused, alarms }))
+    Ok(axum::Json(Imported { imported, refused, alarms, skipped }))
 }
 
 #[derive(serde::Deserialize)]
@@ -87,6 +90,9 @@ pub(super) struct ImportedNew {
     pub(super) id: String,
     pub(super) owner: String,
     imported: usize,
+    /// as `Imported::skipped`
+    #[serde(skip_serializing_if = "is_zero")]
+    skipped: usize,
 }
 
 /// A new calendar from an .ics file: the metadata in the query (the page prefills it from the file's
@@ -103,10 +109,10 @@ pub(super) async fn import_new_calendar(State(state): State<SharedState>, user: 
         timezone: if q.timezone.trim().is_empty() { state.config.default_timezone.clone() } else { q.timezone },
     };
     let mut g = history::begin(&state, Actor::import(&user, n.name.trim())).await;
-    let (id, imported) = crate::domain::transfer::import_new_calendar(&state, &user, n, &body).await?;
+    let (id, imported, skipped) = crate::domain::transfer::import_new_calendar(&state, &user, n, &body).await?;
     g.coll(Store::Cal, &owner, &id);
     g.commit().await;
-    Ok(axum::Json(ImportedNew { id, owner, imported }))
+    Ok(axum::Json(ImportedNew { id, owner, imported, skipped }))
 }
 
 #[derive(serde::Deserialize)]
@@ -125,7 +131,7 @@ pub(super) async fn import_new_addressbook(State(state): State<SharedState>, use
     let (id, imported) = crate::domain::transfer::import_new_addressbook(&state, &user, &q.owner, &q.name, q.color.trim(), &q.description, &body).await?;
     g.coll(Store::Ab, &q.owner, &id);
     g.commit().await;
-    Ok(axum::Json(ImportedNew { id, owner: q.owner, imported }))
+    Ok(axum::Json(ImportedNew { id, owner: q.owner, imported, skipped: 0 }))
 }
 
 pub(super) async fn import_addressbook(State(state): State<SharedState>, user: Principal, Path((owner, id)): Path<(String, String)>, _: csrf::Token, ImportBody(body): ImportBody) -> AppResult<axum::Json<Imported>> {
@@ -133,5 +139,5 @@ pub(super) async fn import_addressbook(State(state): State<SharedState>, user: P
     g.coll(Store::Ab, &owner, &id);
     let imported = crate::domain::transfer::import_addressbook(&state, &user, &owner, &id, &body).await?;
     g.commit().await;
-    Ok(axum::Json(Imported { imported, refused: 0, alarms: 0 }))
+    Ok(axum::Json(Imported { imported, refused: 0, alarms: 0, skipped: 0 }))
 }

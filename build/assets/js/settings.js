@@ -5,7 +5,7 @@
   const { esc } = practical;
   // an import into a share may skip what the share refuses (`refused`, transfer::import_calendar) and drops the file's
   // reminders (`alarms`): both said after the count
-  const T = { ...trs('js-set-', ['err', 'active', 'denied', 'unsupported']), done: (n, refused, alarms) => tr('js-set-imported', { n }) + (refused ? ' ' + tr('js-set-refused', { n: refused }) : '') + (alarms ? ' ' + tr('js-set-alarms-dropped', { n: alarms }) : '') };
+  const T = { ...trs('js-set-', ['err', 'active', 'denied', 'unsupported']), done: (n, refused, alarms, skipped) => tr('js-set-imported', { n }) + (refused ? ' ' + tr('js-set-refused', { n: refused }) : '') + (alarms ? ' ' + tr('js-set-alarms-dropped', { n: alarms }) : '') + (skipped ? ' ' + tr('js-set-skipped', { n: skipped }) : '') };
   /* A suggested name ("Mein Kalender") is there to be replaced: while it is still untouched,
      focusing the field selects all of it, so the first keystroke overwrites the whole word. The
      mousedown is stopped because a click would otherwise collapse the selection to a caret. Once
@@ -21,7 +21,7 @@
   settings.querySelectorAll('input[type=file][data-import]').forEach(inp => { const w = practical.writer(inp.closest('form') || inp); inp.addEventListener('change', async () => {
     const file = inp.files[0]; if (!file) return;
     const body = await file.arrayBuffer();
-    await w.run(async () => { const r = await practical.req(inp.dataset.import, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body }); if (r.ok) { sessionStorage.toast = T.done(r.data.imported, r.data.refused, r.data.alarms); practical.leaving = true; location.reload(); } return r; });
+    await w.run(async () => { const r = await practical.req(inp.dataset.import, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body }); if (r.ok) { sessionStorage.toast = T.done(r.data.imported, r.data.refused, r.data.alarms, r.data.skipped); practical.leaving = true; location.reload(); } return r; });
     inp.value = '';
   }); });
   // import into a NEW calendar or address book (.imp-form, data-kind = the route's collection kind): the page
@@ -81,7 +81,7 @@
       if (kind === 'calendars') { p.set('timezone', el.timezone.value.trim()); p.set('components', [...form.querySelectorAll('input[name=comp]')].filter(c => c.checked).map(c => c.value).join(',')); }
       w.run(async () => {
         const r = await practical.req(`/settings/import/${kind}?${p}`, { method: 'POST', headers: { 'Content-Type': kind === 'calendars' ? 'text/calendar' : 'text/vcard' }, body: buf });
-        if (r.ok) { const d = r.data; sessionStorage.toast = tr('js-imp-done', { title: el.name.value.trim(), count: d.imported }); location.hash = `#${kind === 'calendars' ? 'cal' : 'ab'}-${d.owner}-${d.id}`; practical.leaving = true; location.reload(); return r; }
+        if (r.ok) { const d = r.data; sessionStorage.toast = tr('js-imp-done', { title: el.name.value.trim(), count: d.imported }) + (d.skipped ? ' · ' + tr('js-set-skipped', { n: d.skipped }) : ''); location.hash = `#${kind === 'calendars' ? 'cal' : 'ab'}-${d.owner}-${d.id}`; practical.leaving = true; location.reload(); return r; }
         go.textContent = goText; return r;
       });
     });

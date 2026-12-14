@@ -1,4 +1,4 @@
-//! Writing: `ContactInput` → vCard 3.0 text (`build_vcf`), create / update / delete through the store.
+//! Writing: `ContactInput` → vCard 3.0 text, 4.0 for a stored 4.0 card (`build_vcf`), create / update / delete through the store.
 
 use super::*;
 
@@ -65,6 +65,14 @@ pub(super) fn type_pref(kind: &str, pref: bool) -> String {
     }
 }
 
+/// [`type_pref`] in the card's dialect: vCard 4 marks the preferred value `PREF=1` (RFC 6350 §5.3; TYPE=pref is vCard 3's).
+fn type_pref_in(kind: &str, pref: bool, v4: bool) -> String {
+    match (v4, pref) {
+        (true, true) => format!("{};PREF=1", type_param(kind)),
+        _ => type_pref(kind, pref),
+    }
+}
+
 /// A single-word parameter value; anything else is dropped rather than written unquoted.
 pub(super) fn word(v: &str) -> Option<&str> {
     let v = v.trim();
@@ -124,6 +132,11 @@ pub struct Kept {
     /// ORG units 3… as written (escaped): `ORG:ACME;Einkauf;Team Nord` keeps `Team Nord`
     pub org_rest: Vec<String>,
     pub omit_year: bool,
+    /// a vCard 4.0 card stays one: its lines the editor does not model (a `data:` PHOTO, KIND, …) are vCard 4 (a 3.0
+    /// card read such a PHOTO as BASE64 binary; test `it::interop::a_vcard4_stays_a_vcard4`)
+    pub v4: bool,
+    /// every stored line (`card_lines`): what the save left as it was is written as stored, in the stored order
+    pub stored: Vec<String>,
 }
 
 impl Kept {
@@ -132,7 +145,8 @@ impl Kept {
         let org_rest = raw.iter().find(|l| l.name == "ORG").map(|l| split_escaped(&l.value).into_iter().skip(2).map(str::to_string).collect()).unwrap_or_default();
         let omit_year = raw.iter().any(|l| l.param("X-APPLE-OMIT-YEAR").is_some());
         // a bare parameter among the kept lines as TYPE, or caldata rejects the saved card
-        Kept { lines: preserved_lines(&bare_params_as_type(vcf)), org_rest, omit_year }
+        let v4 = raw.iter().any(|l| l.name == "VERSION" && l.value.trim() == "4.0");
+        Kept { lines: preserved_lines(&bare_params_as_type(vcf)), org_rest, omit_year, v4, stored: card_lines(vcf) }
     }
     /// Only these lines (a card without ORG units or Apple dates).
     #[cfg(test)]
@@ -153,7 +167,7 @@ pub fn build_vcf(uid: &str, i: &ContactInput, kept: &Kept) -> AppResult<String> 
     }
     let mut l = vec![
         "BEGIN:VCARD".to_string(),
-        "VERSION:3.0".to_string(),
+        if kept.v4 { "VERSION:4.0" } else { "VERSION:3.0" }.to_string(),
         "PRODID:-//xarif.de//PractiCal//DE".to_string(),
         format!("UID:{uid}"),
         format!("FN:{}", ical::escape(&full)),
@@ -172,17 +186,17 @@ pub fn build_vcf(uid: &str, i: &ContactInput, kept: &Kept) -> AppResult<String> 
     }
     for e in &i.emails {
         if !e.value.trim().is_empty() {
-            l.push(format!("{}EMAIL{}:{}", grouped(&e.group), type_pref(&e.kind, e.pref), ical::escape(e.value.trim())));
+            l.push(format!("{}EMAIL{}:{}", grouped(&e.group), type_pref_in(&e.kind, e.pref, kept.v4), ical::escape(e.value.trim())));
         }
     }
     for p in &i.phones {
         if !p.value.trim().is_empty() {
-            l.push(format!("{}TEL{}:{}", grouped(&p.group), type_pref(&p.kind, p.pref), ical::escape(p.value.trim())));
+            l.push(format!("{}TEL{}:{}", grouped(&p.group), type_pref_in(&p.kind, p.pref, kept.v4), ical::escape(p.value.trim())));
         }
     }
     for a in &i.addresses {
         if !a.one_line().is_empty() {
-            l.push(format!("{}ADR{}:;;{};{};{};{};{}", grouped(&a.group), type_pref(&a.kind, a.pref), ical::escape(a.street.trim()), ical::escape(a.city.trim()), ical::escape(a.region.trim()), ical::escape(a.code.trim()), ical::escape(a.country.trim())));
+            l.push(format!("{}ADR{}:{};{};{};{};{};{};{}", grouped(&a.group), type_pref_in(&a.kind, a.pref, kept.v4), ical::escape(a.pobox.trim()), ical::escape(a.ext.trim()), ical::escape(a.street.trim()), ical::escape(a.city.trim()), ical::escape(a.region.trim()), ical::escape(a.code.trim()), ical::escape(a.country.trim())));
         }
     }
     for u in &i.urls {
@@ -241,6 +255,15 @@ pub fn build_vcf(uid: &str, i: &ContactInput, kept: &Kept) -> AppResult<String> 
         let g = r.group.to_ascii_lowercase();
         !labelled.contains(&g) && (written.contains(&g) || others.contains(&g))
     }).map(|(x, _)| x));
+    if !kept.stored.is_empty() {
+        // what the editor left as it was stays as written, in the stored order (`ical::stabilize`); VERSION first (RFC 6350 §6.7.9)
+        let mut body = ical::stabilize(l.split_off(1), &kept.stored, canon_vcard, vcard_name);
+        if let Some(v) = body.iter().position(|x| vcard_name(x) == "VERSION") {
+            let v = body.remove(v);
+            body.insert(0, v);
+        }
+        l.extend(body);
+    }
     l.push("END:VCARD".into());
     Ok(l.iter().map(|x| ical::fold(x)).collect::<Vec<_>>().join("\r\n") + "\r\n")
 }

@@ -23,6 +23,35 @@ pub(super) fn is_managed(line: &str) -> bool {
     MANAGED.contains(&name.as_str())
 }
 
+/// A SUMMARY or LOCATION line of the text `value` (trimmed). The stored line as it is while its text is unchanged — its
+/// parameters (Outlook's LANGUAGE, Exchange's ALTREP, X-…) stay; a changed text keeps the stored parameters but ALTREP
+/// (RFC 5545 §3.2.1: an alternate representation of the old text, a link to the old room); LANGUAGE stays, the user
+/// writes in the language they wrote in. Tests `it::interop::summary_and_location_keep_their_parameters`.
+pub(crate) fn text_line(name: &str, value: &str, stored: Option<&[String]>) -> String {
+    let value = value.trim();
+    let Some(old) = stored.and_then(|p| p.iter().find(|l| prop_name(l) == name)) else { return format!("{name}:{}", ical::escape(value)) };
+    let (_, params, v) = ical::split_line(old);
+    if ical::unescape(&v).trim() == value {
+        return old.clone();
+    }
+    let kept: String = params.iter().filter(|(k, _)| k != "ALTREP").map(|(k, v)| ical::param(k, v)).collect();
+    format!("{name}{kept}:{}", ical::escape(value))
+}
+
+/// The CATEGORIES line of `categories`; the stored lines as they are while they name the same categories in the same
+/// order (Thunderbird and Apple may write several CATEGORIES lines, one per group; `ical::list` reads them as one list).
+pub(crate) fn category_lines(categories: &[String], stored: Option<&[String]>) -> Vec<String> {
+    let cats: Vec<&str> = categories.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).collect();
+    let old: Vec<&String> = stored.unwrap_or_default().iter().filter(|l| prop_name(l) == "CATEGORIES").collect();
+    if !old.is_empty() && old.iter().flat_map(|l| ical::split_list(&ical::split_line(l).2)).eq(cats.iter().map(|c| c.to_string())) {
+        return old.into_iter().cloned().collect();
+    }
+    if cats.is_empty() {
+        return vec![];
+    }
+    vec![format!("CATEGORIES:{}", cats.iter().map(|c| ical::escape(c)).collect::<Vec<_>>().join(","))]
+}
+
 pub(super) const ALARM_MANAGED: &[&str] = &["ACTION", "TRIGGER", "DESCRIPTION", "SUMMARY", "DURATION", "REPEAT", "PROXIMITY", "ACKNOWLEDGED"];
 
 pub fn prop_name(line: &str) -> String {
@@ -195,7 +224,7 @@ pub(super) fn build_vevent(uid: &str, sequence: i64, input: &EventInput, tz: chr
         format!("UID:{uid}"),
         format!("DTSTAMP:{}", ical::fmt_utc_now()),
         format!("SEQUENCE:{sequence}"),
-        format!("SUMMARY:{}", ical::escape(input.summary.trim())),
+        text_line("SUMMARY", &input.summary, raw.map(|r| r.props.as_slice())),
     ];
     if input.all_day {
         let s = input.start.date();
@@ -213,15 +242,12 @@ pub(super) fn build_vevent(uid: &str, sequence: i64, input: &EventInput, tz: chr
         }
     }
     if !input.location.trim().is_empty() {
-        l.push(format!("LOCATION:{}", ical::escape(input.location.trim())));
+        l.push(text_line("LOCATION", &input.location, raw.map(|r| r.props.as_slice())));
     }
     // the note: plain DESCRIPTION, with its formatted copies (richtext); `keep_rich`: untouched, they stay as stored
     let (note, keep_rich) = crate::domain::richtext::save(raw.map(|r| r.props.as_slice()), uid, &input.description, input.description_html.as_deref());
     l.extend(note);
-    let cats: Vec<String> = input.categories.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).map(ical::escape).collect();
-    if !cats.is_empty() {
-        l.push(format!("CATEGORIES:{}", cats.join(",")));
-    }
+    l.extend(category_lines(&input.categories, raw.map(|r| r.props.as_slice())));
     // a series of RDATEs alone has no RRULE (RFC 5545 §3.8.5.2); EXDATEs only where there is a set beyond DTSTART
     let rrule = input.rrule.as_deref().filter(|r| !r.trim().is_empty());
     if let Some(r) = rrule {
@@ -280,10 +306,10 @@ pub(super) fn build_vevent(uid: &str, sequence: i64, input: &EventInput, tz: chr
             }
             l.push(x.clone());
         }
+        // what the editor left as it was stays as written, in the stored order (`ical::stabilize`)
+        l = ical::stabilize(l, &r.props, ical::canon_line, prop_name);
     }
-    for a in &input.alarms {
-        l.extend(build_valarm(a, input.summary.trim(), raw, tz));
-    }
+    l.extend(valarm_lines(&input.alarms, input.summary.trim(), raw, tz));
     Ok(l)
 }
 

@@ -10,20 +10,23 @@ async fn new_calendar_from_a_file() {
     let alice = app.user("alice", "Alice").await;
     let file = format!("{}{}", ics("X-WR-CALNAME:Datei\nX-WR-TIMEZONE:Europe/Berlin\nBEGIN:VEVENT\nUID:a\nDTSTAMP:20260101T000000Z\nSUMMARY:A\nDTSTART:20261001T100000Z\nEND:VEVENT\nBEGIN:VTODO\nUID:t\nDTSTAMP:20260101T000000Z\nSUMMARY:T\nEND:VTODO\nBEGIN:VEVENT\nUID:with/slash\nDTSTAMP:20260101T000000Z\nSUMMARY:S\nDTSTART:20261001T100000Z\nEND:VEVENT"), vevent("b", "B", "DTSTART:20261002T100000Z"));
     let n = collections::NewCalendar { owner: "alice".into(), name: " Import ".into(), color: "#010203".into(), description: String::new(), components: vec![CalendarObjectType::Journal], timezone: "Nowhere/Land".into() };
-    let (id, count) = import_new_calendar(&app.state, &alice, n, file.as_bytes()).await.unwrap();
-    assert_eq!(count, 3, "the UID with a slash is skipped");
+    let (id, count, skipped) = import_new_calendar(&app.state, &alice, n, file.as_bytes()).await.unwrap();
+    assert_eq!((count, skipped), (4, 0), "the UID with a slash is imported too");
     let cal = app.state.raw().calendars.get_calendar("alice", &id, false).await.unwrap();
     assert_eq!((cal.meta.displayname.as_deref(), cal.timezone_id.as_deref(), cal.components.iter().map(|c| c.as_str()).collect::<Vec<_>>()), (Some("Import"), None, vec!["VEVENT", "VTODO", "VJOURNAL"]), "the store keeps its own order");
     let a = app.state.raw().calendars.get_object("alice", &id, "a", false).await.unwrap().get_ics().to_string();
     assert!(!a.contains("X-WR-CALNAME"), "calendar-level lines stay out of the objects: {a}");
     let (name, out) = export_calendar(&app.state, &alice, "alice", &id).await.unwrap();
     assert_eq!(name, "Import");
-    assert_eq!((out.matches("BEGIN:VEVENT").count(), out.matches("BEGIN:VTODO").count()), (2, 1));
+    assert_eq!((out.matches("BEGIN:VEVENT").count(), out.matches("BEGIN:VTODO").count()), (3, 1));
+    // the UID with a slash under a digest id (`import_ids`), its UID as it was
+    let slash = crate::domain::uploader::object_id("with/slash");
+    assert!(slash.starts_with("u-") && app.state.raw().calendars.get_object("alice", &id, &slash, false).await.unwrap().get_uid() == "with/slash");
     let empty = collections::NewCalendar { owner: "alice".into(), name: "x".into(), color: String::new(), description: String::new(), components: vec![], timezone: String::new() };
     assert!(matches!(import_new_calendar(&app.state, &alice, empty, ics("").as_bytes()).await, Err(AppError::BadRequest(m)) if m == "no calendar objects found"));
     // merge into an existing calendar: same UID replaces
     let merged = import_calendar(&app.state, &alice, "alice", &id, vtodo("t", "T neu", "").as_bytes()).await.unwrap();
-    assert_eq!(merged, (1, 0, 0));
+    assert_eq!(merged, (1, 0, 0, 0));
     assert!(app.state.raw().calendars.get_object("alice", &id, "t", false).await.unwrap().get_ics().contains("SUMMARY:T neu"));
     assert!(matches!(import_calendar(&app.state, &alice, "alice", "missing", vtodo("t", "T", "").as_bytes()).await, Err(AppError::Store(_))));
     let bob = app.user("bob", "Bob").await;
@@ -57,7 +60,7 @@ async fn a_sloppy_ics_gets_its_required_properties() {
     // no PRODID: caldata 0.19 refuses the file (0.18 parsed it, and RustiCal could not read the stored objects back)
     let no_prodid = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:np\r\nDTSTAMP:20261001T080000Z\r\nDTSTART:20261102T080000Z\r\nSUMMARY:Ohne PRODID\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     assert!(IcalParser::from_slice(no_prodid.as_bytes()).next().unwrap().is_err(), "caldata alone refuses it");
-    assert_eq!(import_calendar(&app.state, &alice, "alice", &cal, no_prodid.as_bytes()).await.unwrap(), (1, 0, 0));
+    assert_eq!(import_calendar(&app.state, &alice, "alice", &cal, no_prodid.as_bytes()).await.unwrap(), (1, 0, 0, 0));
     let stored = app.state.raw().calendars.get_objects("alice", &cal).await.unwrap();
     assert_eq!(stored.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["np"], "stored and readable");
     assert!(stored[0].1.get_ics().contains(&format!("PRODID:{PRODID}")));
@@ -65,7 +68,7 @@ async fn a_sloppy_ics_gets_its_required_properties() {
     let sloppy = "begin:vcalendar\nbegin:vevent\ndtstart:20261103T080000Z\nsummary:Ohne alles\nBEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT5M\nEND:VALARM\nend:vevent\nBEGIN:VTODO\nUID:td\nSUMMARY:Aufgabe\nEND:VTODO\nend:vcalendar\n";
     let done = complete_ics(sloppy);
     assert!(done.starts_with(&format!("BEGIN:VCALENDAR\r\nPRODID:{PRODID}\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:")) && done.matches("DTSTAMP:").count() == 2 && done.matches("UID:").count() == 2, "{done}");
-    let (id, n) = import_new_calendar(&app.state, &alice, collections::NewCalendar { owner: "alice".into(), name: "Lose".into(), color: String::new(), description: String::new(), components: vec![], timezone: String::new() }, sloppy.as_bytes()).await.unwrap();
+    let (id, n, _) = import_new_calendar(&app.state, &alice, collections::NewCalendar { owner: "alice".into(), name: "Lose".into(), color: String::new(), description: String::new(), components: vec![], timezone: String::new() }, sloppy.as_bytes()).await.unwrap();
     assert_eq!(n, 2);
     assert_eq!(app.state.raw().calendars.get_objects("alice", &id).await.unwrap().len(), 2, "the count is what got stored");
     // a complete file is handed on untouched

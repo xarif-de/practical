@@ -53,12 +53,12 @@
     /* `why` is the server's own message for a refused collection. It goes in the ROW, not only in
        the toast `tell` raises: the toast times out while the dialog stays, and "work" with a red
        cross and no reason is the one thing the user cannot act on. */
-    add(name, count, why) {
+    add(name, count, why, skipped) {
       if (!dlgEl) return;
       const li = document.createElement('li');
       if (count == null) li.className = 'bad';
       li.innerHTML = practical.ico(count == null ? 'x' : 'check');
-      li.append(` ${name}`, count == null ? (why ? ` · ${why}` : '') : ` · ${tr('js-rm-entry-count', { n: count })}`);
+      li.append(` ${name}`, count == null ? (why ? ` · ${why}` : '') : ` · ${tr('js-rm-entry-count', { n: count })}` + (skipped ? ` · ${tr('js-set-skipped', { n: skipped })}` : ''));
       this.list.appendChild(li);
     },
     /* A clean batch is followed by a reload of the collections list, which takes the dialog with
@@ -264,7 +264,7 @@
           last = await req(sync ? '/settings/remote/link' : '/settings/remote/import', { method: 'POST', json: body });
           if (last.ok) {
             done += 1;
-            dlg.add(c.name, (last.data || {}).count);
+            dlg.add(c.name, (last.data || {}).count, null, (last.data || {}).skipped);
           } else {
             // one collection the server will not take must not lose the others
             failed += 1;

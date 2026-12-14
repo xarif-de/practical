@@ -297,7 +297,7 @@ async fn an_import_with_a_trashed_uid_in_a_later_chunk_is_whole() {
     // a member imports into the group's calendar
     let alice = app.principal("alice").await;
     let r = crate::domain::transfer::import_calendar(&app.state, &alice, "group.familie", &s.familie, ics(&body).as_bytes()).await.unwrap();
-    assert_eq!(r, (crate::domain::transfer::IMPORT_CHUNK + 1, 0, 0));
+    assert_eq!(r, (crate::domain::transfer::IMPORT_CHUNK + 1, 0, 0, 0));
     assert_eq!(rows(app, "group.familie", &s.familie, &["U"]).await, [row("X", "U", false)]);
 }
 

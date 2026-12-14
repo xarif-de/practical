@@ -168,25 +168,33 @@ pub(super) fn build_vtodo(uid: &str, sequence: i64, i: &TaskInput, tz: chrono_tz
         format!("UID:{uid}"),
         format!("DTSTAMP:{}", ical::fmt_utc_now()),
         format!("SEQUENCE:{sequence}"),
-        format!("SUMMARY:{}", ical::escape(i.summary.trim())),
+        events::text_line("SUMMARY", &i.summary, raw.map(|r| r.props.as_slice())),
     ];
     let (start_form, due_form) = stamp_forms(raw, tz);
     if let Some(s) = i.start {
         l.push(stamp_line("DTSTART", s, i.start_all_day, tz, start_form));
     }
-    if let Some(d) = i.due {
-        l.push(stamp_line("DUE", d, i.due_all_day, tz, due_form));
+    // a stored end as DTSTART + DURATION (`due_of`) stays so while start and end are as read; a changed one is written
+    // as DUE alone (RFC 5545 §3.6.2: never both)
+    let kept_duration = raw.and_then(|r| {
+        let p = &r.props;
+        let dur = p.iter().find(|x| events::prop_name(x) == "DURATION")?;
+        let (start, start_all_day) = stamp_of(p, "DTSTART", tz);
+        let unchanged = p.iter().all(|x| events::prop_name(x) != "DUE") && due_of(p, tz) == (i.due, i.due_all_day) && i.due.is_some() && (start, start_all_day) == (i.start, i.start_all_day);
+        unchanged.then(|| dur.clone())
+    });
+    match (kept_duration, i.due) {
+        (Some(dur), _) => l.push(dur),
+        (None, Some(d)) => l.push(stamp_line("DUE", d, i.due_all_day, tz, due_form)),
+        (None, None) => {}
     }
     // the note: plain DESCRIPTION, with its formatted copies (richtext); `keep_rich`: untouched, they stay as stored
     let (note, keep_rich) = crate::domain::richtext::save(raw.map(|r| r.props.as_slice()), uid, &i.description, i.description_html.as_deref());
     l.extend(note);
     if !i.location.trim().is_empty() {
-        l.push(format!("LOCATION:{}", ical::escape(i.location.trim())));
+        l.push(events::text_line("LOCATION", &i.location, raw.map(|r| r.props.as_slice())));
     }
-    let cats: Vec<String> = i.categories.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).map(ical::escape).collect();
-    if !cats.is_empty() {
-        l.push(format!("CATEGORIES:{}", cats.join(",")));
-    }
+    l.extend(events::category_lines(&i.categories, raw.map(|r| r.props.as_slice())));
     if let Some(v) = events::one_of(&i.status, STATUSES) {
         l.push(format!("STATUS:{v}"));
     }
@@ -201,6 +209,8 @@ pub(super) fn build_vtodo(uid: &str, sequence: i64, i: &TaskInput, tz: chrono_tz
     }
     if let Some(p) = i.priority.filter(|p| (1..=9).contains(p)) {
         l.push(format!("PRIORITY:{p}"));
+    } else if let Some(zero) = raw.and_then(|r| r.props.iter().find(|x| events::prop_name(x) == "PRIORITY" && ical::split_line(x).2.trim() == "0")) {
+        l.push(zero.clone()); // "undefined" (RFC 5545 §3.8.1.9) as Apple Reminders writes it: the editor's none, kept as stored
     }
     let color = i.color.trim();
     if events::valid_color(color) {
@@ -231,10 +241,10 @@ pub(super) fn build_vtodo(uid: &str, sequence: i64, i: &TaskInput, tz: chrono_tz
             }
             l.push(x.clone());
         }
+        // what the editor left as it was stays as written, in the stored order (`ical::stabilize`)
+        l = ical::stabilize(l, &r.props, ical::canon_line, events::prop_name);
     }
-    for a in &i.alarms {
-        l.extend(events::build_valarm(a, i.summary.trim(), raw, tz));
-    }
+    l.extend(events::valarm_lines(&i.alarms, i.summary.trim(), raw, tz));
     Ok(l)
 }
 

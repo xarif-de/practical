@@ -141,9 +141,22 @@ fn rewritten(cal: &crate::state::Authorized, object_id: &str, existing: &Calenda
     let uid = main.get_uid().to_string();
     let sequence: i64 = ical::prop(main, "SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0).saturating_add(1);
     let (raw, extra) = split_ics(&existing.get_ics());
-    let lines = build_vevent(&uid, sequence, input, tz, Some(&raw))?;
-    // the occurrences changed on their own follow the series where they still share its values (`merge_overrides`)
+    let mut lines = build_vevent(&uid, sequence, input, tz, Some(&raw))?;
     let old = detail_of(existing, cal, object_id, tz, false)?;
+    // times as read, dates as read: the stored lines of all of them as written — a zone no Olson name matches (Outlook's
+    // `W. Europe Standard Time`) or a DURATION would otherwise be rewritten in the writer's zone and as DTEND
+    // (test `it::interop::a_save_changes_only_what_was_changed`); all or none, so DTSTART and its EXDATEs keep one form
+    // (a zero-length event is left to `build_vevent`: it writes no DTEND, it/api_events.rs `zero_length_event_stays_zero_length`)
+    if old.end != old.start && (input.start, input.end, input.all_day, &input.exdates, &input.rdates) == (old.start, old.end, old.all_day, &old.exdates, &old.rdates) {
+        const TIMES: [&str; 5] = ["DTSTART", "DTEND", "DURATION", "EXDATE", "RDATE"];
+        // the master's own lines: the VALARM blocks after them have a DURATION of their own
+        let alarms = lines.split_off(lines.iter().position(|l| l == "BEGIN:VALARM").unwrap_or(lines.len()));
+        lines.retain(|l| !TIMES.contains(&prop_name(l).as_str()));
+        lines.extend(raw.props.iter().filter(|l| TIMES.contains(&prop_name(l).as_str())).cloned());
+        lines = ical::stabilize(lines, &raw.props, ical::canon_line, prop_name);
+        lines.extend(alarms);
+    }
+    // the occurrences changed on their own follow the series where they still share its values (`merge_overrides`)
     let (extra, lost) = merge_overrides(existing, cal, &old, input, &lines, tz, extra)?;
     if lost > 0 && !input.confirm_series {
         return Err(AppError::ConfirmSeries(lost));

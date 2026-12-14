@@ -334,7 +334,7 @@ fn links_and_embedded_limits() {
     assert!(embedded_lines(&[Link { embedded: true, data: Some(two_mb.clone()), ..Default::default() }]).is_ok());
     let three: Vec<Link> = (0..4).map(|_| Link { embedded: true, data: Some(two_mb.clone()), ..Default::default() }).collect();
     assert!(matches!(embedded_lines(&three), Err(AppError::BadRequest(m)) if m.to_string().starts_with("attachment too large")));
-    assert_eq!(related_lines(&[Related { uid: " p ".into(), reltype: "parent".into(), ..Default::default() }, Related { uid: "a;b".into(), ..Default::default() }, Related { uid: "c".into(), reltype: "COUSIN".into(), ..Default::default() }]), ["RELATED-TO;RELTYPE=PARENT:p", "RELATED-TO:c"]);
+    assert_eq!(related_lines(&[Related { uid: " p ".into(), reltype: "parent".into(), ..Default::default() }, Related { uid: "a;b".into(), ..Default::default() }, Related { uid: "c".into(), reltype: "COUSIN".into(), ..Default::default() }, Related { uid: "d".into(), reltype: "depends-on".into(), ..Default::default() }, Related { uid: "e".into(), reltype: "X_NO".into(), ..Default::default() }]), ["RELATED-TO;RELTYPE=PARENT:p", "RELATED-TO;RELTYPE=COUSIN:c", "RELATED-TO;RELTYPE=DEPENDS-ON:d", "RELATED-TO:e"]);
 }
 
 #[test]

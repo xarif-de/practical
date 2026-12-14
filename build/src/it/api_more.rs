@@ -389,14 +389,15 @@ async fn a_card_with_bare_parameters_shows_everywhere() {
     let d = c.get_json(&path).await.ok().json();
     assert_eq!((d["phones"].clone(), d["emails"][0]["value"].clone()), (json!([{ "kind": "cell", "value": "0151 222", "pref": false }]), json!("otto@example.org")));
     assert_eq!(c.get_json(&format!("{path}/vcf")).await.ok().body, v21, "the stored card, as stored");
-    // reading never rewrites it; a save from here does (as vCard 3.0, which caldata reads)
+    // reading never rewrites it; a save from here does (as vCard 3.0, which caldata reads; the unchanged phone as read,
+    // its bare parameters as TYPE: `ical::stabilize` on `bare_params_as_type`)
     let stored = || async { sqlx::Row::get::<String, _>(&sqlx::query("SELECT vcf FROM addressobjects WHERE id = 'otto'").fetch_one(&s.app.state.db).await.unwrap(), "vcf") };
     assert_eq!(stored().await, v21);
     let mut upd = d.clone();
     upd["nickname"] = json!("Ottilein");
     c.json(Method::PUT, &path, upd).await.ok();
     let saved = stored().await;
-    assert!(saved.contains("NICKNAME:Ottilein") && saved.contains("TEL;TYPE=CELL:0151 222") && rustical_ical::AddressObject::from_vcf(saved.clone()).is_ok(), "{saved}");
+    assert!(saved.contains("NICKNAME:Ottilein") && saved.contains("TEL;TYPE=CELL;TYPE=VOICE:0151 222") && rustical_ical::AddressObject::from_vcf(saved.clone()).is_ok(), "{saved}");
 }
 
 /// A contact saved unchanged from its JSON (the editor, a table cell) keeps what another client wrote that the form
@@ -414,7 +415,8 @@ async fn a_save_keeps_org_units_apple_groups_and_year_less_birthdays() {
     assert!(table.ok().body.contains(">15.03.<") && !table.body.contains("1604"));
     c.json(Method::PUT, &path, d).await.ok();
     let vcf = c.get_json(&format!("{path}/vcf")).await.ok().body.clone();
-    for want in ["ORG:ACME;Einkauf;Team Nord", "item1.EMAIL:ada@example.org", "item1.X-ABLabel:Verein", "item2.X-ABDATE:20100612", "item2.X-ABLabel:_$!<Anniversary>!$_", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15"] {
+    // unchanged lines as stored (`ical::stabilize`): Apple's `type=INTERNET` and date form stay
+    for want in ["ORG:ACME;Einkauf;Team Nord", "item1.EMAIL;type=INTERNET:ada@example.org", "item1.X-ABLabel:Verein", "item2.X-ABDATE:2010-06-12", "item2.X-ABLabel:_$!<Anniversary>!$_", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15"] {
         assert!(vcf.split("\r\n").any(|l| l == want), "{want} missing:\n{vcf}");
     }
 }

@@ -110,6 +110,82 @@ pub fn assemble(vtimezone: Option<String>, component: &str, lines: Vec<String>, 
     out
 }
 
+/// A save's lines `new` made byte-stable against the stored lines `stored` (both unfolded: one component's own
+/// properties, one VALARM's, or one vCard's): a written line whose `canon` equals that of a stored line not yet taken
+/// becomes that stored line as written — parameter order, case and quoting stay the other client's — and the result
+/// follows the stored order: a kept line at its place, a changed line of a property at the place of that property's
+/// first stored line not kept, an added one after the property's last line, a property the object did not have at the
+/// end (in written order). `name` is a line's property name. So a save that changes one field rewrites that field's
+/// lines and the stamps (DTSTAMP, SEQUENCE, LAST-MODIFIED, REV) only (tests `it::interop`).
+pub fn stabilize(new: Vec<String>, stored: &[String], canon: impl Fn(&str) -> String, name: impl Fn(&str) -> String) -> Vec<String> {
+    let keys: Vec<String> = stored.iter().map(|s| canon(s)).collect();
+    let mut used = vec![false; stored.len()];
+    // (line, the stored line it is, property name)
+    let items: Vec<(String, Option<usize>, String)> = new
+        .into_iter()
+        .map(|w| {
+            let c = canon(&w);
+            let hit = (0..stored.len()).find(|&i| !used[i] && keys[i] == c);
+            if let Some(i) = hit {
+                used[i] = true;
+            }
+            let n = name(&w);
+            (hit.map_or(w, |i| stored[i].clone()), hit, n)
+        })
+        .collect();
+    let mut done = vec![false; items.len()];
+    let mut out: Vec<(String, String)> = Vec::with_capacity(items.len());
+    for (i, s) in stored.iter().enumerate() {
+        if used[i] {
+            if let Some(j) = items.iter().position(|it| it.1 == Some(i)) {
+                done[j] = true;
+                out.push((items[j].2.clone(), items[j].0.clone()));
+            }
+            continue;
+        }
+        let n = name(s);
+        for (j, it) in items.iter().enumerate() {
+            if !done[j] && it.1.is_none() && it.2 == n {
+                done[j] = true;
+                out.push((it.2.clone(), it.0.clone()));
+            }
+        }
+    }
+    for (j, it) in items.into_iter().enumerate() {
+        if !done[j] {
+            let at = out.iter().rposition(|(n, _)| *n == it.2).map_or(out.len(), |p| p + 1);
+            out.insert(at, (it.2, it.0));
+        }
+    }
+    out.into_iter().map(|(_, l)| l).collect()
+}
+
+/// What an iCalendar line means for [`stabilize`]: its name, its parameters sorted (`split_line`: names and enumerated
+/// values upper-case, quotes gone) and its value, with the spellings PractiCal writes differently from other clients
+/// read as one: the `mailto:` scheme of a CAL-ADDRESS in any case, an RRULE in `rrule_canon` form, GEO at the six
+/// decimals `build_vevent` writes, a VALUE naming the default type.
+pub fn canon_line(l: &str) -> String {
+    let (name, mut params, value) = split_line(l);
+    // a VALUE parameter that names the property's default type (RFC 5545 §3.8: URL and ATTACH are URIs, the dates
+    // DATE-TIME, a TRIGGER a DURATION; Apple writes `URL;VALUE=URI:`, Thunderbird `TRIGGER;VALUE=DURATION:`) says nothing
+    let default = match name.as_str() {
+        "URL" | "ATTACH" => "URI",
+        "DTSTART" | "DTEND" | "DUE" | "EXDATE" | "RDATE" | "RECURRENCE-ID" => "DATE-TIME",
+        "TRIGGER" => "DURATION",
+        _ => "",
+    };
+    params.retain(|(k, v)| !(k == "VALUE" && v == default));
+    params.sort();
+    let value = match name.as_str() {
+        "ORGANIZER" | "ATTENDEE" if value.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("mailto:")) => format!("mailto:{}", &value[7..]),
+        "RRULE" => rrule_canon(&value),
+        "GEO" => value.split_once(';').and_then(|(a, b)| Some(format!("{:.6};{:.6}", a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?))).unwrap_or(value),
+        _ => value,
+    };
+    let params: Vec<String> = params.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+    format!("{name}\u{1}{}\u{1}{value}", params.join("\u{2}"))
+}
+
 /// Fold a content line at 75 octets (RFC 5545 §3.1). Every line PractiCal writes (events, tasks, vCards, history
 /// restores) passes here, so this is also where control characters end: a content line cannot carry any but
 /// HTAB (RFC 5545 §3.1 VALUE-CHAR, RFC 6350 §3.3), and a CR/LF that came in through a parameter or URI field

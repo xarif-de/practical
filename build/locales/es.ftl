@@ -770,6 +770,8 @@ ct-more-names = Más campos de nombre
 ct-org = Organización
 ct-dept = Departamento
 ct-title = Cargo
+ct-pobox = Apartado postal
+ct-ext = Complemento de dirección (edificio, c/o)
 ct-street = Calle y número
 ct-code = Código postal
 ct-city = Ciudad
@@ -1203,6 +1205,10 @@ js-set-refused = { $n ->
 js-set-alarms-dropped = { $n ->
     [one] Los recordatorios de %n entrada no se adoptaron: en un calendario compartido solo valen los de su propietario.
    *[other] Los recordatorios de %n entradas no se adoptaron: en un calendario compartido solo valen los de su propietario.
+}
+js-set-skipped = { $n ->
+    [one] %n entrada omitida: el servidor no puede leerla.
+   *[other] %n entradas omitidas: el servidor no puede leerlas.
 }
 js-tk-open = Pendiente
 js-tk-doing = En curso
