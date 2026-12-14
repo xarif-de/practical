@@ -126,6 +126,8 @@ enum By {
     /// a Basic header whose token could not be read when the stream opened (a database error): looked up again at the
     /// next check, so a revoked token is not missed and a passing error logs nobody out
     Pending { auth: String, session: Option<tower_sessions::session::Id> },
+    /// nothing that signed the request in holds any more by the time the handler looked (a token deleted, or its owner
+    /// out of the group, between AuthenticationLayer and here; no session of this user): ends at the first check
     Neither,
 }
 
@@ -184,6 +186,7 @@ async fn still_allowed(state: &SharedState, store: &crate::sessions::DbStore, by
                 return Some(None);
             }
         }
+        By::Neither => return Some(None),
         _ => {}
     }
     Some(state.principals().get_principal(user).await.ok()?.map(|p| p.memberships().into_iter().map(str::to_string).collect()))
@@ -334,5 +337,14 @@ mod stream_tests {
         crate::domain::tokens::delete(&state, &bob, &id).await.unwrap();
         let mut by = pending();
         assert_eq!(still_allowed(&state, &store, &mut by, "bob").await, Some(None));
+    }
+
+    /// Fails on the code before (`Neither` went on for ever): a stream whose Basic token no longer signed the user in when
+    /// the handler looked (deleted between AuthenticationLayer and the handler), with no session, ends at the first check.
+    #[tokio::test]
+    async fn a_stream_nothing_signs_in_any_more_ends_at_the_first_check() {
+        let s = crate::it::seed::seed().await;
+        let store = crate::sessions::DbStore::new(s.app.state.db.clone());
+        assert_eq!(still_allowed(&s.app.state, &store, &mut By::Neither, "bob").await, Some(None));
     }
 }
