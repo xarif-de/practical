@@ -160,7 +160,7 @@ fn rewritten(cal: &crate::state::Authorized, object_id: &str, existing: &Calenda
         lines.extend(alarms);
     }
     // the occurrences changed on their own follow the series where they still share its values (`merge_overrides`)
-    let (extra, lost) = merge_overrides(existing, cal, &old, input, &lines, tz, extra)?;
+    let (extra, lost) = merge_overrides(existing, cal, (&old, old.start), input, &lines, tz, extra)?;
     if lost > 0 && !input.confirm_series {
         return Err(AppError::ConfirmSeries(lost));
     }
@@ -182,6 +182,13 @@ pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_
     collections::ensure_writable(state, &source).await?;
     let target = collections::ensure_calendar(state, user, &input.principal, &input.cal_id, Need::Read).await?;
     collections::ensure_writable(state, &target).await?;
+    // the same calendar under another path (a share's copy and the owner's own): nothing moves, the event is saved where
+    // it is, through the path the editor read it from (test `it::sharing::a_move_within_one_book_or_calendar_saves_in_place`)
+    if (source.owner(), source.id()) == (target.owner(), target.id()) {
+        let input = EventInput { principal: p.to_string(), cal_id: c.to_string(), ..input };
+        update_event(state, user, object_id, input, Some(etag), default_tz).await?;
+        return Ok(object_id.to_string());
+    }
     let existing = state.collections().object(&source, object_id).await?;
     // a sharee moves only what it sees in full (the delete below would refuse the rest after the copy)
     source.ensure_seen_whole(&existing)?;
@@ -329,9 +336,15 @@ pub async fn update_following(state: &AppState, user: &Principal, object_id: &st
     }
     let (cut, moved) = truncate_ics(&existing.get_ics(), split, tz)?;
     let uid = uuid::Uuid::new_v4().to_string();
-    let lines = build_vevent(&uid, 0, &input, tz, Some(&split_ics(&existing.get_ics()).0))?;
-    let from = EventDetail { start: split, end: split + (old.end - old.start), ..old.clone() };
-    let (extra, lost) = merge_overrides(&existing, &cal, &from, &input, &lines, tz, moved)?;
+    // the series from the split on continues what the views show there: a THISANDFUTURE override's values and lines
+    // where one makes that occurrence, as the editor read them (`following_detail`), else the master's
+    let template = following_template_detail(&existing, &cal, object_id, split, tz, false)?;
+    let (from, raw) = match template {
+        Some((t, ics)) => (t, split_ics(&ics).0),
+        None => (EventDetail { start: split, end: split + (old.end - old.start), ..old.clone() }, split_ics(&existing.get_ics()).0),
+    };
+    let lines = build_vevent(&uid, 0, &input, tz, Some(&raw))?;
+    let (extra, lost) = merge_overrides(&existing, &cal, (&from, split), &input, &lines, tz, moved)?;
     if lost > 0 && !input.confirm_series {
         return Err(AppError::ConfirmSeries(lost));
     }

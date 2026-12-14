@@ -42,6 +42,14 @@ pub(super) async fn update_contact(State(state): State<SharedState>, user: Princ
         // would delete and restore the source, and a sync round between the two would delete it remotely
         let target = crate::domain::collections::ensure_addressbook(&state, &user, &tp, &ta, crate::state::Need::Read).await?;
         crate::domain::collections::ensure_ab_writable(&target)?;
+        // the same address book under another path (a share's copy and the owner's own): nothing moves, the card is saved
+        // where it is, through the path the editor read it from (test `it::sharing::a_move_within_one_book_or_calendar_saves_in_place`)
+        if (source.owner(), source.id()) == (target.owner(), target.id()) {
+            let input = ContactInput { principal: p.clone(), ab_id: a.clone(), ..u.input };
+            contacts::update_contact(&state, &user, &id, input, Some(&etag)).await?;
+            g.commit().await;
+            return Ok(Json(Created { id }));
+        }
         let name = contacts::move_name(&state, &target, &uid).await?;
         // the source goes first, in the version the editor showed (checked in the deletion's transaction): changed
         // meanwhile, the move is refused with nothing written (as `events::move_to_calendar`; test

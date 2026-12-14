@@ -16,7 +16,7 @@ function track(page) {
 const prefetchDone = (page, part) => page.waitForResponse(r => r.url().includes('fragment=1') && r.url().includes(part) && r.request().headers().purpose === 'prefetch');
 // the page once its live stream is open (prefetching waits for it)
 async function open(page, path) {
-  const stream = page.waitForResponse(r => r.url().endsWith('/api/changes'));
+  const stream = page.waitForResponse(r => new URL(r.url()).pathname === '/api/changes');
   await page.goto(path);
   await stream;
   await settle(page);

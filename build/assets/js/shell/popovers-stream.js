@@ -47,16 +47,28 @@
     const HIDE_GRACE = 15000, RETRY = 5000, RETRY_MAX = 300000;
     let es = null, fails = 0, retryT = 0, graceT = 0, away = false, missed = false, broke = false;
     const fire = detail => document.dispatchEvent(new CustomEvent('rustical:change', { detail }));
+    let probed = 0;
+    const retry = () => { broke = true; const ms = Math.min(RETRY_MAX, RETRY * 2 ** fails++); retryT = setTimeout(connect, ms + Math.random() * ms); };
     const connect = () => {
-      retryT = 0; es = new EventSource('/api/changes');
+      retryT = 0; es = new EventSource('/api/changes?user=' + encodeURIComponent(document.body.dataset.user));
       es.onopen = () => { fails = 0; practical.stream(true); if (broke) { broke = false; if (document.hidden) missed = true; else fire({ resync: true }); } };
       // the session ended (the server says so in the stream: EventSource hides a 401 and would ask again forever): to the login, the
-      // editors' unsaved work kept (practical.authLost) — before, only the next request noticed
-      es.addEventListener('auth', () => { es.close(); es = null; practical.stream(false); practical.authLost(); });
+      // editors' unsaved work kept (practical.authLost) — before, only the next request noticed. A login in another tab
+      // replaces the session (new id, auth.rs cycle_on_login): one request asks first — a 401 is the end (practical.req →
+      // authLost), an answer reconnects with the session the browser holds now. Another user's ('user'), or the same
+      // answer again within 10 s: to the login, which brings that user to this address
+      es.addEventListener('auth', async ev => {
+        es.close(); es = null; practical.stream(false);
+        if (ev.data !== 'login' || Date.now() - probed < 10000) { practical.authLost(); return; }
+        probed = Date.now();
+        const r = await practical.req('/api/alarm-presets', { as: 'json' });
+        if (away || es) return; // hidden meanwhile (the return reconnects) or reconnected ('online')
+        if (r.ok) { broke = true; fails = 0; connect(); } else if (r.kind !== 'auth') retry();
+      });
       es.addEventListener('change', ev => { let d; try { d = JSON.parse(ev.data); } catch (_) { return; } if (document.hidden) missed = true; else fire(d); });
       // the server's stream fell behind and dropped changes (routes/api.rs `changes`): reload as after a reconnect
       es.addEventListener('resync', () => { if (document.hidden) missed = true; else fire({ resync: true }); });
-      es.onerror = () => { practical.stream(false); es.close(); es = null; broke = true; const ms = Math.min(RETRY_MAX, RETRY * 2 ** fails++); retryT = setTimeout(connect, ms + Math.random() * ms); };
+      es.onerror = () => { practical.stream(false); es.close(); es = null; retry(); };
     };
     addEventListener('online', () => { if (es || away) return; clearTimeout(retryT); fails = 0; connect(); });
     const sleep = () => { away = true; missed = true; broke = false; /* the return resyncs once, through `missed` */ clearTimeout(retryT); retryT = 0; practical.stream(false); if (es) { es.close(); es = null; } };

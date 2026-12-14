@@ -65,7 +65,7 @@ test('calendar: next / previous / today / view switch / pick a day', async ({ pa
 // the same navigations after the pointer rested on the control (≥ 200 ms: measure() settles), as a hand does
 // before it clicks — the time app.js prefetches in (practical.intent)
 test('calendar: navigation after the pointer rested on the control', async ({ page }) => {
-  const live = async date => { const s = page.waitForResponse(r => r.url().endsWith('/api/changes')); await month(page, date); await s; };
+  const live = async date => { const s = page.waitForResponse(r => new URL(r.url()).pathname === '/api/changes'); await month(page, date); await s; };
   const at = (sel, date) => async () => { await live(date); await rest(page, page.locator(sel)); };
   await measure(page, 'rest-cal-today', { prep: at('[data-nav=today]', '2026-06-10'), act: () => rawClick(page, page.locator('[data-nav=today]')), done: () => !!document.querySelector('#viewroot .month .day[data-date="2026-10-14"]') && document.querySelector('#viewroot').dataset.date.startsWith('2026-10') });
   await measure(page, 'rest-cal-view-week', { prep: at('.toolbar [data-view=week]'), act: () => rawClick(page, page.locator('.toolbar [data-view=week]')), done: () => !!document.querySelector('#viewroot .stream .week.focus') });

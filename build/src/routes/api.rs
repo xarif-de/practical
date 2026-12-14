@@ -53,13 +53,16 @@ use geo_api::*;
 /// Live updates: one SSE stream per browser tab; events are filtered to the collections the user can see (own
 /// principal + groups). What the stream took when it opened is checked again before an event goes out, once
 /// `Guards::access` says so (a logout, a membership change, or `recheck` passed: [`crate::state::StreamAccess`]): a session
-/// that ended ends the stream with `auth` (what `auth::require_user` answers a new one, popovers-stream.js goes to the
-/// login and does not reconnect), a membership that ended filters its group out (it/http.rs
+/// that ended ends the stream with `auth` `login` (what `auth::require_user` answers a new one; popovers-stream.js asks
+/// whether the browser holds a valid session still — a login in another tab replaces it — and reconnects, else goes to
+/// the login), a membership that ended filters its group out (it/http.rs
 /// `the_change_stream_follows_logout_and_membership`, `..._trash_restore_and_token_revocation`). A read that fails keeps
 /// what was checked last: a database hiccup must not log anybody out. The first event is always checked: the memberships
 /// came from `AuthenticationLayer` before this handler read the epoch, a change in between would otherwise go unseen.
-async fn changes(State(state): State<SharedState>, user: Principal, session: Session, headers: HeaderMap, axum::Extension(store): axum::Extension<crate::sessions::DbStore>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+async fn changes(State(state): State<SharedState>, user: Principal, session: Session, headers: HeaderMap, Query(q): Query<ChangesQ>, axum::Extension(store): axum::Extension<crate::sessions::DbStore>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = state.changes.subscribe();
+    // signed in as another user than the page is: says so at once (`auth` `user`) and ends
+    let other_user = q.user.as_deref().is_some_and(|u| u != user.id);
     // what signed the request in, checked again later: an app token (Basic wins over a session in AuthenticationLayer, if
     // it passes there), else the session (a browser)
     let sid = match session.id() {
@@ -83,6 +86,9 @@ async fn changes(State(state): State<SharedState>, user: Principal, session: Ses
         async move {
             if over {
                 return None;
+            }
+            if other_user {
+                return Some((Ok(Event::default().event("auth").data("user")), (events, seen, by, true)));
             }
             loop {
                 let ev = match events.next().await? {
@@ -109,6 +115,15 @@ async fn changes(State(state): State<SharedState>, user: Principal, session: Ses
     });
     // ends when the server stops: an open stream would hold the graceful shutdown until SIGKILL
     Sse::new(stream.take_until(state.guards.stopping())).keep_alive(KeepAlive::default())
+}
+
+/// `/api/changes?user=`: the user the page was made for (popovers-stream.js). A login in another tab of the browser
+/// replaces the session (a new id: `auth::cycle_on_login`), and the page then reconnects with the new one; one of another
+/// user is answered `auth` `user` (it/http.rs `a_change_stream_of_another_user_than_the_page_says_so`).
+#[derive(Deserialize)]
+struct ChangesQ {
+    #[serde(default)]
+    user: Option<String>,
 }
 
 /// What an open change stream last checked ([`changes`]); `epoch` `None`: not yet.

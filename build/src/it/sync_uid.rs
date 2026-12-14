@@ -540,6 +540,96 @@ async fn a_sharees_move_and_split_keep_the_owners_reminders_of_overrides() {
     }
 }
 
+/// Fails on the code before: a sharee's move of an Outlook series with an override (its master kept in Outlook's zone,
+/// `ical::stabilize`) was refused (400, the merge read the master without its VTIMEZONE), and a series with a
+/// THISANDFUTURE override arrived with a one-off override (RANGE dropped). Now both move, unchanged and an hour later,
+/// with the owner's reminders on every component (`carry_owner_alarms`) and the override's RANGE.
+#[tokio::test]
+async fn a_sharees_move_of_an_outlook_or_this_and_future_series_keeps_it_whole() {
+    let w = seed_shared().await;
+    let app = &w.s.app;
+    let team2 = app.calendar("bob", "Team2", "#ff9500", &["VEVENT", "VTODO"]).await;
+    let mut bob = app.login("bob").await;
+    assert_eq!(bob.post_form(&format!("/settings/calendars/bob/{team2}/share"), &[("sharee", "group.team"), ("access", "write")]).await.status, StatusCode::SEE_OTHER);
+    let o = app.principal("bob").await;
+    let a = crate::domain::collections::ensure_calendar(&app.state, &o, "bob", &team2, crate::state::Need::Own).await.unwrap();
+    let copy2 = app.state.collections().calendar_shares(&a).await.unwrap().into_iter().find(|x| x.sharee == "group.team").unwrap().name;
+    let mut erin = app.login("erin").await;
+    let tf = |uid: &str| ics(&format!("BEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs\nDTSTART;TZID=Europe/Berlin:20261005T090000\nDTEND;TZID=Europe/Berlin:20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=5\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:Masteralarm\nTRIGGER:-PT15M\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs neu\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261012T090000\nDTSTART;TZID=Europe/Berlin:20261012T110000\nDTEND;TZID=Europe/Berlin:20261012T123000\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:Ab-jetzt-Alarm\nTRIGGER:-PT1H\nEND:VALARM\nEND:VEVENT"));
+    // (uid, object, start an hour later, the series' first start)
+    for (uid, text, later) in [("o1", super::interop::outlook_series("o1", true), None), ("o2", super::interop::outlook_series("o2", true), Some("2026-10-22T11:00:00")), ("t1", tf("t1"), None), ("t2", tf("t2"), Some("2026-10-05T10:00:00"))] {
+        app.put_ics("bob", &w.team, uid, &text).await;
+        let want = alarms_by_component(&stored(app, "bob", &w.team, uid).await.unwrap());
+        let path = format!("/api/events/group.team/{}/{uid}", w.team_copy);
+        let mut d = erin.get_json(&path).await.ok().json();
+        (d["principal"], d["cal_id"], d["timezone"], d["confirm_alarms"]) = (json!("group.team"), json!(copy2), json!(null), json!(true));
+        if let Some(s) = later {
+            (d["start"], d["end"]) = (json!(s), json!(s.replace("T11:", "T12:").replace("T10:", "T11:")));
+        }
+        let r = erin.json(Method::PUT, &path, d).await;
+        assert_eq!(r.status, StatusCode::OK, "{uid}: {}", r.body);
+        let id = r.json()["id"].as_str().unwrap().to_string();
+        let got = stored(app, "bob", &team2, &id).await.unwrap();
+        assert_eq!(alarms_by_component(&got), want, "{uid}:\n{got}");
+        if uid.starts_with('t') {
+            assert!(got.contains("RANGE=THISANDFUTURE"), "{uid}: {got}");
+        }
+    }
+    // what the views show of the moved ones: the override in place, the THISANDFUTURE part shifted and titled by it
+    let w2 = bob.get_json("/api/events?start=2026-10-01&end=2026-11-14").await.ok().json();
+    let mut shown: Vec<String> = w2.as_array().unwrap().iter().filter(|i| i["cal_id"] == team2.as_str()).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect();
+    shown.sort();
+    assert_eq!(shown, [
+        "2026-10-05T09:00:00 Kurs", "2026-10-05T10:00:00 Kurs", "2026-10-12T11:00:00 Kurs neu", "2026-10-12T11:00:00 Kurs neu", "2026-10-19T11:00:00 Kurs neu", "2026-10-19T11:00:00 Kurs neu",
+        "2026-10-22T10:00:00 Jour", "2026-10-22T11:00:00 Jour", "2026-10-26T11:00:00 Kurs neu", "2026-10-26T11:00:00 Kurs neu", "2026-10-29T14:00:00 Sonder", "2026-10-29T14:00:00 Sonder",
+        "2026-11-02T11:00:00 Kurs neu", "2026-11-02T11:00:00 Kurs neu", "2026-11-05T10:00:00 Jour", "2026-11-05T11:00:00 Jour", "2026-11-12T10:00:00 Jour", "2026-11-12T11:00:00 Jour",
+    ]);
+}
+
+/// Fails on the code before: a contact import took only the live cards' names as taken, so a card whose UID was the
+/// name of a trashed card of another UID overwrote that one. Now the trash bin's names are taken (as the calendar
+/// import and the contact move do); a trashed card of the same UID comes back as the imported one in an own book;
+/// through a share the owner's trash stays untouched.
+#[tokio::test]
+async fn a_contact_import_spares_a_trashed_card() {
+    let w = seed_shared().await;
+    let app = &w.s.app;
+    let vcf = |uid: &str, fn_: &str| format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:{fn_}\r\nN:;{fn_};;;\r\nEND:VCARD\r\n");
+    let row = |owner: &'static str, ab: String, id: &'static str| async move { sqlx::query_as::<_, (String, Option<String>)>("SELECT vcf, deleted_at FROM addressobjects WHERE principal = ? AND addressbook_id = ? AND id = ?").bind(owner).bind(ab).bind(id).fetch_optional(&app.state.db).await.unwrap() };
+    let by_uid = |owner: &'static str, ab: String, uid: &'static str| async move {
+        let v: Vec<(String, String, bool)> = sqlx::query_as("SELECT id, vcf, deleted_at IS NOT NULL FROM addressobjects WHERE principal = ? AND addressbook_id = ? ORDER BY id").bind(owner).bind(ab).fetch_all(&app.state.db).await.unwrap();
+        v.into_iter().filter(|(_, v, _)| v.contains(&format!("UID:{uid}\r\n"))).map(|(id, _, t)| (id, t)).collect::<Vec<_>>()
+    };
+    // alice's own book: "k1" trashed holds another UID, "k2" trashed holds the same UID
+    for (id, uid) in [("k1", "fremd"), ("k2", "k2")] {
+        app.put_vcf("alice", &w.s.freunde, id, &vcf(uid, "Alt")).await;
+        let own = app.state.collections().own_addressbook("alice", &w.s.freunde, false).await.unwrap().0;
+        app.state.collections().delete_address_object(&own, id, None).await.unwrap();
+    }
+    let held = row("alice", w.s.freunde.clone(), "k1").await;
+    let mut alice = app.login("alice").await;
+    let r = alice.post_raw(&format!("/settings/import/addressbooks/alice/{}", w.s.freunde), &format!("{}{}", vcf("k1", "Neu eins"), vcf("k2", "Neu zwei"))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(row("alice", w.s.freunde.clone(), "k1").await, held, "the trashed card of another UID as it was");
+    let k1 = by_uid("alice", w.s.freunde.clone(), "k1").await;
+    assert!(k1.len() == 1 && k1[0].0 != "k1" && !k1[0].1, "k1 under a free name: {k1:?}");
+    assert_eq!(by_uid("alice", w.s.freunde.clone(), "k2").await, [("k2".to_string(), false)], "the trashed card of the same UID back as the imported one");
+    // through a share: bob's trash holds "s1" (another UID) and "s2" (the same UID); both stay as they were
+    let own = app.state.collections().own_addressbook("bob", &w.team_ab, false).await.unwrap().0;
+    for (id, uid) in [("s1", "fremd"), ("s2", "s2")] {
+        app.put_vcf("bob", &w.team_ab, id, &vcf(uid, "Alt")).await;
+        app.state.collections().delete_address_object(&own, id, None).await.unwrap();
+    }
+    let held = (row("bob", w.team_ab.clone(), "s1").await, row("bob", w.team_ab.clone(), "s2").await);
+    let mut erin = app.login("erin").await;
+    let r = erin.post_raw(&format!("/settings/import/addressbooks/group.team/{}", w.team_ab_copy), &format!("{}{}", vcf("s1", "Neu eins"), vcf("s2", "Neu zwei"))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!((row("bob", w.team_ab.clone(), "s1").await, row("bob", w.team_ab.clone(), "s2").await), held, "the owner's trash untouched");
+    for uid in ["s1", "s2"] {
+        assert!(by_uid("bob", w.team_ab.clone(), uid).await.iter().any(|(id, t)| id != uid && !t), "{uid}: imported under a free name");
+    }
+}
+
 /// A sharee moved an owner's event out of the shared calendar (into the owner's trash) and moves it back: refused —
 /// a share never revives the owner's trash — with the reason, whether the object's name is its UID or not.
 #[tokio::test]

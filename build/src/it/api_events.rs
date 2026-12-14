@@ -860,3 +860,89 @@ async fn a_contact_changed_after_the_version_check_is_not_deleted() {
         assert!(c.get_json(&format!("/api/contacts/{path_p}/{path_ab}/rennt")).await.ok().body.contains("Nachher"), "{who}: the newer version stays");
     }
 }
+
+/// A weekly series (5 Oct 09:00–10:00 "Kurs", ×5) whose occurrences from `day` Oct on a THISANDFUTURE override
+/// changes: 11:00–12:30 "Kurs neu" (RFC 5545 §3.8.4.4).
+fn this_and_future_series(uid: &str, day: u32) -> String {
+    crate::testkit::ics(&format!("BEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs\nDTSTART;TZID=Europe/Berlin:20261005T090000\nDTEND;TZID=Europe/Berlin:20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=5\nEND:VEVENT\nBEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs neu\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:202610{day}T090000\nDTSTART;TZID=Europe/Berlin:202610{day}T110000\nDTEND;TZID=Europe/Berlin:202610{day}T123000\nEND:VEVENT"))
+}
+
+/// Start, end and title of every "Kurs…" occurrence the views show in October/early November 2026, any object.
+async fn kurs(c: &mut crate::testkit::Client) -> Vec<String> {
+    let w = c.get_json("/api/events?start=2026-10-01&end=2026-11-10").await.ok().json();
+    w.as_array().unwrap().iter().filter(|i| i["summary"].as_str().unwrap().starts_with("Kurs")).map(|i| format!("{} {} {}", i["start"].as_str().unwrap(), &i["end"].as_str().unwrap()[11..16], i["summary"].as_str().unwrap())).collect()
+}
+
+/// Fails on the code before: a series save rebuilt a THISANDFUTURE override's RECURRENCE-ID without its RANGE (and
+/// compared it with one without), so any save of the series turned it into a one-off — the occurrences after it went
+/// back to the series' time and title (also for CalDAV clients). Now RANGE stays: unchanged it is kept as stored, and
+/// a change it follows (the location) is written with RANGE.
+#[tokio::test]
+async fn a_series_save_keeps_a_this_and_future_override() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "tf", &this_and_future_series("tf", 12)).await;
+    let path = format!("/api/events/alice/{}/tf", s.privat);
+    assert_eq!(kurs(&mut c).await, ["2026-10-05T09:00:00 10:00 Kurs", "2026-10-12T11:00:00 12:30 Kurs neu", "2026-10-19T11:00:00 12:30 Kurs neu", "2026-10-26T11:00:00 12:30 Kurs neu", "2026-11-02T11:00:00 12:30 Kurs neu"]);
+    let ov = |t: &str| t[t.find("RECURRENCE-ID").unwrap()..].split("END:VEVENT").next().unwrap().to_string();
+    let stored0 = stored(&s.app, "alice", &s.privat, "tf").await;
+    // a title the override does not share: kept as stored
+    let mut d = c.get_json(&path).await.ok().json();
+    d["summary"] = json!("Kurs alt");
+    c.json(Method::PUT, &path, d).await.ok();
+    assert_eq!(ov(&stored(&s.app, "alice", &s.privat, "tf").await), ov(&stored0), "unchanged: as stored");
+    // a location it shares: written anew, with RANGE
+    let mut d = c.get_json(&path).await.ok().json();
+    d["location"] = json!("Raum 2");
+    c.json(Method::PUT, &path, d).await.ok();
+    let after = stored(&s.app, "alice", &s.privat, "tf").await;
+    assert!(after.contains("RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261012T090000") && ov(&after).contains("LOCATION:Raum 2"), "{after}");
+    assert_eq!(kurs(&mut c).await, ["2026-10-05T09:00:00 10:00 Kurs alt", "2026-10-12T11:00:00 12:30 Kurs neu", "2026-10-19T11:00:00 12:30 Kurs neu", "2026-10-26T11:00:00 12:30 Kurs neu", "2026-11-02T11:00:00 12:30 Kurs neu"]);
+    // the series an hour later: the override's RECURRENCE-ID moves along with RANGE, its own time stays
+    let mut d = c.get_json(&path).await.ok().json();
+    (d["start"], d["end"]) = (json!("2026-10-05T10:00:00"), json!("2026-10-05T11:00:00"));
+    c.json(Method::PUT, &path, d).await.ok();
+    assert!(stored(&s.app, "alice", &s.privat, "tf").await.contains("RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261012T100000"));
+    assert_eq!(kurs(&mut c).await, ["2026-10-05T10:00:00 11:00 Kurs alt", "2026-10-12T11:00:00 12:30 Kurs neu", "2026-10-19T11:00:00 12:30 Kurs neu", "2026-10-26T11:00:00 12:30 Kurs neu", "2026-11-02T11:00:00 12:30 Kurs neu"]);
+}
+
+/// Fails on the code before: "this and all following" read from an occurrence a THISANDFUTURE override makes showed
+/// the master's values (09:00 "Kurs"), so saving it unchanged rewrote the occurrences from there as the master; and a
+/// split before such an override handed it to the new series without its RANGE. Now the editor reads what the views
+/// show there (the override's title, shift and length; at the override's own occurrence that one), and the override
+/// keeps its RANGE in the new series (`truncate_ics` → `merge_overrides`).
+#[tokio::test]
+async fn a_split_follows_a_this_and_future_override() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.privat, "tf", &this_and_future_series("tf", 12)).await;
+    let path = format!("/api/events/alice/{}/tf", s.privat);
+    let before = kurs(&mut c).await;
+    // from 26 Oct (made by the override): its values in the editor; saved unchanged, nothing moves
+    let f = c.get_json(&format!("{path}?at=2026-10-26T11:00:00&following=true")).await.ok().json();
+    assert_eq!((f["summary"].as_str(), f["start"].as_str(), f["end"].as_str(), f["rrule"].as_str(), f["following"].as_str()), (Some("Kurs neu"), Some("2026-10-26T11:00:00"), Some("2026-10-26T12:30:00"), Some("FREQ=WEEKLY;COUNT=2"), Some("2026-10-26T09:00:00")));
+    let r = c.json(Method::PUT, &path, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(kurs(&mut c).await, before);
+    // from 19 Oct with another title: those from there change, the earlier ones stay
+    let mut f = c.get_json(&format!("{path}?at=2026-10-19T11:00:00&following=true")).await.ok().json();
+    assert_eq!((f["summary"].as_str(), f["start"].as_str()), (Some("Kurs neu"), Some("2026-10-19T11:00:00")));
+    f["summary"] = json!("Kurs B");
+    c.json(Method::PUT, &path, f).await.ok();
+    assert_eq!(kurs(&mut c).await, ["2026-10-05T09:00:00 10:00 Kurs", "2026-10-12T11:00:00 12:30 Kurs neu", "2026-10-19T11:00:00 12:30 Kurs B", "2026-10-26T11:00:00 12:30 Kurs neu", "2026-11-02T11:00:00 12:30 Kurs neu"], "26 Oct on: the part split off before");
+    // the override's own occurrence: its values
+    let f = c.get_json(&format!("{path}?at=2026-10-12T11:00:00&following=true")).await.ok().json();
+    assert_eq!((f["summary"].as_str(), f["start"].as_str(), f["end"].as_str()), (Some("Kurs neu"), Some("2026-10-12T11:00:00"), Some("2026-10-12T12:30:00")));
+    // a split before the override (12 Oct of a series whose override is on 19 Oct): it moves into the new series with
+    // RANGE and keeps making the later occurrences
+    s.app.put_ics("alice", &s.arbeit, "tf2", &this_and_future_series("tf2", 19)).await;
+    let p2 = format!("/api/events/alice/{}/tf2", s.arbeit);
+    let mut f = c.get_json(&format!("{p2}?at=2026-10-12T09:00:00&following=true")).await.ok().json();
+    assert_eq!((f["summary"].as_str(), f["start"].as_str()), (Some("Kurs"), Some("2026-10-12T09:00:00")), "the master makes 12 Oct");
+    f["summary"] = json!("Kurs C");
+    let r = c.json(Method::PUT, &p2, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let w = c.get_json("/api/events?start=2026-10-01&end=2026-11-10").await.ok().json();
+    let arbeit: Vec<String> = w.as_array().unwrap().iter().filter(|i| i["cal_id"] == s.arbeit.as_str() && i["summary"].as_str().unwrap().starts_with("Kurs")).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect();
+    assert_eq!(arbeit, ["2026-10-05T09:00:00 Kurs", "2026-10-12T09:00:00 Kurs C", "2026-10-19T11:00:00 Kurs neu", "2026-10-26T11:00:00 Kurs neu", "2026-11-02T11:00:00 Kurs neu"]);
+}

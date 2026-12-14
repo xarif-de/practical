@@ -144,7 +144,7 @@ export async function runClient(sides, samples, log) {
       const ctx = await browser.newContext({ baseURL: side.base, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'de-DE', timezoneId: 'Europe/Berlin', reducedMotion: 'reduce', serviceWorkers: 'block' });
       const page = await ctx.newPage();
       page.__inflight = new Set(); page.__started = 0;
-      page.on('request', r => { if (!r.url().endsWith('/api/changes')) { page.__inflight.add(r); page.__started++; } });
+      page.on('request', r => { if (new URL(r.url()).pathname !== '/api/changes') { page.__inflight.add(r); page.__started++; } });
       for (const ev of ['requestfinished', 'requestfailed']) page.on(ev, r => page.__inflight.delete(r));
       page.on('framenavigated', f => { if (f === page.mainFrame()) page.__inflight.clear(); }); // the old document's requests end without an event
       await page.goto('/login');

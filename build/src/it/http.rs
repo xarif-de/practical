@@ -150,6 +150,26 @@ async fn the_change_stream_follows_logout_and_membership() {
     assert!(next(&mut script).await.unwrap().contains("\"synctoken\":7"), "the app token's stream goes on");
 }
 
+/// `/api/changes?user=` names the user the page was made for: a stream signed in as another user (a login of another
+/// user in another tab of the browser) says `auth` `user` at once and ends (popovers-stream.js: to the login); the
+/// page's own user streams as without it.
+#[tokio::test]
+async fn a_change_stream_of_another_user_than_the_page_says_so() {
+    use tower::ServiceExt;
+    let s = seed().await;
+    let alice = s.app.login("alice").await;
+    let open = |q: &'static str| {
+        let req = axum::http::Request::builder().uri(format!("/api/changes{q}")).header("accept", "text/event-stream").header("cookie", alice.cookie_header()).body(Body::empty()).unwrap();
+        s.app.router.clone().oneshot(req)
+    };
+    let mut other = open("?user=bob").await.unwrap().into_body().into_data_stream();
+    assert_eq!(sse_next(&mut other).await.as_deref(), Some("event: auth\ndata: user\n\n"));
+    assert_eq!(sse_next(&mut other).await, None, "the stream ended");
+    let mut own = open("?user=alice").await.unwrap().into_body().into_data_stream();
+    sse_send(&s.app, "alice", &s.privat, 1);
+    assert!(sse_next(&mut own).await.unwrap().contains("\"synctoken\":1"));
+}
+
 type SseBody = axum::body::BodyDataStream;
 
 /// `/api/changes` opened with one header (`cookie` or `authorization`).

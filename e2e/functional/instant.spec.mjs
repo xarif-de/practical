@@ -14,7 +14,7 @@ function trackStreams() {
   window.__es = [];
   window.EventSource = class extends ES { constructor(...a) { super(...a); window.__es.push(this); } };
 }
-const streams = page => page.evaluate(() => window.__es.filter(e => e.url.endsWith('/api/changes')).map(e => e.readyState));
+const streams = page => page.evaluate(() => window.__es.filter(e => new URL(e.url).pathname === '/api/changes').map(e => e.readyState));
 // a hidden or visible tab, as the browser would report it
 const visibility = (page, hidden) => page.evaluate(h => {
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
@@ -65,6 +65,29 @@ test('a hidden tab closes the live stream after the grace period; the return rec
   await page.clock.runFor(2000); // the views' debounce
   await expect(page.locator('#viewroot .ev', { hasText: 'F5 Weg' })).toBeVisible();
   expect(fetched).toHaveLength(1); // one refresh on return
+});
+
+test('a login in another tab keeps this tab: its live stream reconnects with the new session instead of going to the login', async ({ page }) => {
+  await page.addInitScript(trackStreams);
+  await page.goto('/calendar?view=month&date=2026-11-10');
+  await expect.poll(() => streams(page)).toEqual([1]);
+  await page.evaluate(() => { window.__kept = true; }); // gone with a navigation
+  // the second tab signs in again: a new session id (auth.rs post_login), the old one ends
+  const tab = await page.context().newPage();
+  await tab.goto('/calendar');
+  const csrf = await tab.locator('meta[name=csrf]').getAttribute('content');
+  const r = await tab.request.post('/login', { form: { username: 'alice', password: 'devpass', csrf, redirect_uri: '/calendar' }, headers: { Origin: BASE }, maxRedirects: 0 });
+  expect(r.status()).toBe(303);
+  await tab.goto('/calendar');
+  // a change: the old stream checks its session at its first event and says `auth`
+  const key = (await api(tab, 'POST', '/api/events', { principal: 'alice', cal_id: PRIVAT.split('/')[1], summary: 'F5 Zweiter Tab', start: '2026-11-16T09:00:00', end: '2026-11-16T10:00:00' })).id;
+  await expect.poll(() => streams(page), { timeout: 15000 }).toEqual([2, 1]); // closed, and a new one open
+  expect(await page.evaluate(() => window.__kept)).toBe(true);
+  expect(new URL(page.url()).pathname).toBe('/calendar');
+  // the resync after the reconnect shows the change
+  await expect(page.locator('#viewroot .ev', { hasText: 'F5 Zweiter Tab' })).toBeVisible({ timeout: 15000 });
+  await api(tab, 'DELETE', `/api/events/${PRIVAT}/${encodeURIComponent(key)}`);
+  await tab.close();
 });
 
 test('the own save redraws once; the echo of the change does not redraw again, a foreign change does', async ({ page, browser }) => {

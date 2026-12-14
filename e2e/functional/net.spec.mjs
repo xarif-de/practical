@@ -16,7 +16,7 @@ async function gate(page, pattern, method) {
 const errors = page => { const out = []; page.on('pageerror', e => out.push(String(e))); return out; };
 // every EventSource of the page in window.__es (an init script); streamOpen: the live stream's is open
 const trackStreams = () => { const E = window.EventSource; window.__es = []; window.EventSource = class extends E { constructor(...a) { super(...a); window.__es.push(this); } }; };
-const streamOpen = page => page.waitForFunction(() => window.__es.filter(e => e.url.endsWith('/api/changes')).at(-1)?.readyState === 1);
+const streamOpen = page => page.waitForFunction(() => window.__es.filter(e => new URL(e.url).pathname === '/api/changes').at(-1)?.readyState === 1);
 
 test.afterEach(async ({ page }) => {
   expect(page.__dialogs.filter(d => d), 'no alert() from the app').toEqual([]);
@@ -211,7 +211,7 @@ test('navigation: a 500 and offline are told, the view stays; a slow fragment sh
 test('the live stream: after a break it reconnects as soon as the browser is online and shows what changed meanwhile', async ({ page }) => {
   await page.addInitScript(() => { const E = window.EventSource; window.__es = []; window.EventSource = class extends E { constructor(...a) { super(...a); window.__es.push(this); } }; });
   await page.goto('/calendar?view=day&date=2026-11-18');
-  const live = () => window.__es.filter(e => e.url.endsWith('/api/changes')).at(-1);
+  const live = () => window.__es.filter(e => new URL(e.url).pathname === '/api/changes').at(-1);
   await page.waitForFunction(`(${live})()?.readyState === 1`);
   await page.evaluate(`(${live})().dispatchEvent(new Event('error'))`); // the app closes it; its retry would wait 5–10 s
   await createApi(page, { summary: 'F9 Lücke', start: '2026-11-18T09:00:00', end: '2026-11-18T10:00:00', cal: CAL.privat });
@@ -334,7 +334,7 @@ test('the live stream tells an ended session (EventSource hides the 401): to the
   await page.locator('#edh').fill('F9 Strom');
   await settle(page); // what the typing asks of the server (suggestions) is answered: only the stream may notice the end
   await context.clearCookies(); // the session is gone
-  await page.evaluate(() => window.__es.filter(e => e.url.endsWith('/api/changes')).at(-1).dispatchEvent(new Event('error'))); // the stream breaks …
+  await page.evaluate(() => window.__es.filter(e => new URL(e.url).pathname === '/api/changes').at(-1).dispatchEvent(new Event('error'))); // the stream breaks …
   await page.evaluate(() => dispatchEvent(new Event('online'))); // … and is asked for again at once
   await page.waitForURL(/\/login\?redirect_uri=%2Fcalendar%3Fview%3Dmonth%26date%3D2026-11-19$/);
   await login();
