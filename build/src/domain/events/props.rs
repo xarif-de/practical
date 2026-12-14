@@ -325,14 +325,20 @@ pub(super) fn person_line(name: &str, p: &Person) -> Option<String> {
             l.push_str(&ical::param(k, &v.trim().to_ascii_uppercase()));
         }
     }
+    let uri = p.uri.trim();
+    let keep_uri = other_scheme(uri) && !uri.contains(['\r', '\n']) && address_of(uri, &p.extra) == email;
     for (k, v) in &p.extra {
+        // written as a mailto, a person's EMAIL (RFC 7986 §6.2, the address beside another URI) that names another address
+        // would contradict it (an address changed through the API)
+        if !keep_uri && k == "EMAIL" && !v.trim().eq_ignore_ascii_case(email) {
+            continue;
+        }
         l.push_str(&ical::param(k, v));
     }
     // the stored URI while the address read from it is unchanged (an Apple `invalid:nomail` or iCloud `urn:uuid:` attendee
     // was written as `mailto:invalid:nomail`, test `it::interop::non_mailto_people_keep_their_uri`); else, and for a
     // person the editor added, a mailto
-    let uri = p.uri.trim();
-    if other_scheme(uri) && !uri.contains(['\r', '\n']) && address_of(uri, &p.extra) == email {
+    if keep_uri {
         return Some(format!("{l}:{uri}"));
     }
     Some(format!("{l}:mailto:{email}"))

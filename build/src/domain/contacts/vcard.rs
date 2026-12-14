@@ -142,6 +142,8 @@ pub(super) fn canon_vcard(l: &str) -> String {
                 "TYPE" if matches!(low.as_str(), "voice" | "internet" | "text" | "x-mobile" | "") || (!pref && low == "pref") => None,
                 "TYPE" => Some((k.clone(), low)),
                 "VALUE" if low == "text" => None,
+                // `TEL;VALUE=uri:tel:…` (vCard 4): the editor holds the value as written and writes no VALUE
+                "VALUE" if low == "uri" && matches!(r.name.as_str(), "TEL" | "URL" | "IMPP") => None,
                 "VALUE" => Some((k.clone(), low)),
                 "PREF" if low == "1" && pref => Some(("TYPE".into(), "pref".into())),
                 "PREF" => None,

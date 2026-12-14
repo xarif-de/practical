@@ -176,7 +176,7 @@ async fn non_mailto_people_keep_their_uri() {
     println!("{people:#?}");
     assert!(people.iter().any(|l| l.as_str() == "ORGANIZER;CN=Bob Muster;EMAIL=bob@example.org:urn:uuid:0b3c1a2e-1111-4222-8333-944445555666"), "{people:#?}");
     assert!(people.iter().any(|l| l.as_str() == "ATTENDEE;CN=Kein Postfach;CUTYPE=INDIVIDUAL;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:invalid:nomail"), "{people:#?}");
-    assert!(people.iter().any(|l| l.starts_with("ATTENDEE;CN=Bob Muster;") && l.ends_with(":mailto:bob@neu.example.org")), "a changed address is a mailto: {people:#?}");
+    assert!(people.iter().any(|l| l.starts_with("ATTENDEE;CN=Bob Muster;") && l.ends_with(":mailto:bob@neu.example.org") && !l.contains("EMAIL=bob@example.org")), "a changed address is a mailto, without the old EMAIL: {people:#?}");
     assert!(people.iter().any(|l| l.as_str() == "ATTENDEE;CN=Neu;ROLE=REQ-PARTICIPANT:mailto:neu@example.org"), "{people:#?}");
     assert!(!people.iter().any(|l| l.contains("mailto:urn") || l.contains("mailto:invalid")), "{people:#?}");
 }
@@ -330,6 +330,10 @@ async fn a_vcard4_stays_a_vcard4() {
     let mut c = s.app.login("alice").await;
     s.app.put_vcf("alice", &s.freunde, "tb", "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:tb\r\nFN:Theo Bird\r\nN:Bird;Theo;;;\r\nEMAIL;PREF=1:theo@example.org\r\nTEL;VALUE=TEXT;TYPE=cell:+49 151 1111\r\nPHOTO:data:image/png;base64,iVBORw0KGgo=\r\nKIND:individual\r\nEND:VCARD\r\n").await;
     let path = format!("/api/contacts/alice/{}/tb", s.freunde);
+    // a vCard 4 phone as a tel: URI stays as written through a note-only save
+    s.app.put_vcf("alice", &s.freunde, "uri", "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:uri\r\nFN:Uri Tel\r\nTEL;VALUE=uri;TYPE=cell:tel:+49-151-1\r\nEND:VCARD\r\n").await;
+    edit(&mut c, &format!("/api/contacts/alice/{}/uri", s.freunde), |d| d["note"] = json!("n")).await;
+    assert!(lines(&stored_vcf(&s.app, &s.freunde, "uri").await).contains(&"TEL;VALUE=uri;TYPE=cell:tel:+49-151-1".to_string()));
     edit(&mut c, &path, |d| {
         d["nickname"] = json!("T");
         d["phones"] = json!([{ "kind": "work", "value": "+49 351 9", "pref": true }]);
@@ -381,4 +385,33 @@ async fn summary_and_location_keep_their_parameters() {
     assert_eq!(texts(&stored(&s.app, "alice", &s.aufgaben, "tl").await), ["SUMMARY;LANGUAGE=de-DE:Aufgabe", "LOCATION;LANGUAGE=de-DE;ALTREP=\"https://maps.example.org/r1\":Raum 1"]);
     edit(&mut c, &tpath, |d| d["location"] = json!("Raum 2")).await;
     assert_eq!(texts(&stored(&s.app, "alice", &s.aufgaben, "tl").await), ["SUMMARY;LANGUAGE=de-DE:Aufgabe", "LOCATION;LANGUAGE=de-DE:Raum 2"]);
+}
+
+/// The repeat switched off in the editor (strip.js keeps the struck dates and sends them with `rrule: null`): the event
+/// is a single one again — no RRULE and no EXDATE, also not one on its own start, which hid it; a move does the same.
+#[tokio::test]
+async fn repeat_off_drops_the_exceptions() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let series = |uid: &str, ex: &str| vevent(uid, "Kurs", &format!("DTSTART;TZID=Europe/Berlin:20261021T100000\nDTEND;TZID=Europe/Berlin:20261021T110000\nRRULE:FREQ=WEEKLY;COUNT=4\n{ex}"));
+    s.app.put_ics("alice", &s.privat, "own", &series("own", "EXDATE;TZID=Europe/Berlin:20261021T100000\nEXDATE;TZID=Europe/Berlin:20261028T100000")).await;
+    s.app.put_ics("alice", &s.privat, "plain", &series("plain", "")).await;
+    s.app.put_ics("alice", &s.privat, "moved", &series("moved", "EXDATE;TZID=Europe/Berlin:20261021T100000")).await;
+    let rule = |t: &str| component(t, "VEVENT").into_iter().filter(|l| ["RRULE", "EXDATE", "RDATE"].contains(&name(l).as_str())).collect::<Vec<_>>();
+    for id in ["own", "plain"] {
+        edit(&mut c, &format!("/api/events/alice/{}/{id}", s.privat), |d| d["rrule"] = Value::Null).await;
+        let left = rule(&stored(&s.app, "alice", &s.privat, id).await);
+        assert!(left.is_empty(), "{id}: {left:?}");
+    }
+    edit(&mut c, &format!("/api/events/alice/{}/moved", s.privat), |d| (d["rrule"], d["cal_id"]) = (Value::Null, json!(s.arbeit))).await;
+    let moved = s.app.state.raw().calendars.get_objects("alice", &s.arbeit).await.unwrap().into_iter().find(|(_, o)| o.get_uid() == "moved").unwrap().1;
+    assert!(rule(moved.get_ics()).is_empty());
+    // each shows as the single event it is, also the one whose start had been struck
+    let w = c.get_json("/api/events?start=2026-10-21&end=2026-10-22").await.ok().json();
+    let ids: Vec<&str> = w.as_array().unwrap().iter().filter(|i| i["summary"] == "Kurs").map(|i| i["object_id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"own") && ids.contains(&"plain") && ids.contains(&"moved"), "{ids:?}");
+    // a rule left as it was keeps its stored exceptions
+    s.app.put_ics("alice", &s.privat, "kept", &series("kept", "EXDATE;TZID=Europe/Berlin:20261028T100000")).await;
+    edit(&mut c, &format!("/api/events/alice/{}/kept", s.privat), |d| d["summary"] = json!("Kurs 2")).await;
+    assert_eq!(rule(&stored(&s.app, "alice", &s.privat, "kept").await), ["RRULE:FREQ=WEEKLY;COUNT=4", "EXDATE;TZID=Europe/Berlin:20261028T100000"]);
 }
