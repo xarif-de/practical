@@ -655,3 +655,75 @@ pub fn lang(l: &str) -> crate::render::L {
     crate::render::L::new(l, crate::i18n::I18n::load())
 }
 
+
+// ---- interleaving a reader with a write ----
+
+unsafe extern "C" {
+    // SQLite's statement trace (libsqlite3-sys, linked through sqlx): https://sqlite.org/c3ref/trace_v2.html
+    fn sqlite3_trace_v2(db: *mut std::ffi::c_void, mask: std::ffi::c_uint, cb: Option<unsafe extern "C" fn(std::ffi::c_uint, *mut std::ffi::c_void, *mut std::ffi::c_void, *mut std::ffi::c_void) -> std::ffi::c_int>, ctx: *mut std::ffi::c_void) -> std::ffi::c_int;
+}
+
+struct Armed {
+    paused: tokio::sync::oneshot::Sender<()>,
+    resume: std::sync::mpsc::Receiver<()>,
+}
+
+/// Holds a calendar `sync_changes` between its two reads: RustiCal's store reads the change log, then the calendar
+/// row with the synctoken it returns, as two statements on one connection outside a transaction
+/// (store_sqlite `calendar_store/mod.rs` `sync_changes_impl`). A test writes while it is held, deterministically.
+#[derive(Clone, Default)]
+pub struct SyncGate(Arc<std::sync::Mutex<Option<Armed>>>);
+
+struct TraceCtx {
+    after_changelog: std::sync::atomic::AtomicBool,
+    gate: SyncGate,
+}
+
+unsafe extern "C" fn on_statement(_t: std::ffi::c_uint, ctx: *mut std::ffi::c_void, _p: *mut std::ffi::c_void, x: *mut std::ffi::c_void) -> std::ffi::c_int {
+    // SAFETY: `ctx` is the leaked `TraceCtx` of this connection; `x` its statement's UTF-8 text (SQLITE_TRACE_STMT)
+    let ctx = unsafe { &*(ctx as *const TraceCtx) };
+    let sql = unsafe { std::ffi::CStr::from_ptr(x as *const std::ffi::c_char) }.to_string_lossy();
+    if sql.contains("calendarobjectchangelog") && sql.contains("ROW_NUMBER") {
+        ctx.after_changelog.store(true, Ordering::SeqCst);
+        return 0;
+    }
+    if ctx.after_changelog.swap(false, Ordering::SeqCst) && sql.contains("FROM calendars") {
+        let armed = ctx.gate.0.lock().unwrap().take();
+        if let Some(a) = armed {
+            let _ = a.paused.send(());
+            let _ = a.resume.recv_timeout(std::time::Duration::from_secs(30));
+        }
+    }
+    0
+}
+
+impl SyncGate {
+    /// Traces every connection of `pool` (all opened now, held at once while the hook is set).
+    pub async fn on(pool: &sqlx::SqlitePool) -> Self {
+        let gate = Self::default();
+        let mut conns = vec![];
+        for _ in 0..pool.options().get_max_connections() {
+            conns.push(tokio::time::timeout(std::time::Duration::from_secs(10), pool.acquire()).await.expect("a pool connection").unwrap());
+        }
+        for c in &mut conns {
+            let mut h = c.lock_handle().await.unwrap();
+            let ctx = Box::into_raw(Box::new(TraceCtx { after_changelog: false.into(), gate: gate.clone() }));
+            // SAFETY: a live connection handle; `ctx` outlives it (leaked, a few bytes per test connection)
+            assert_eq!(unsafe { sqlite3_trace_v2(h.as_raw_handle().as_ptr() as *mut std::ffi::c_void, 1, Some(on_statement), ctx as *mut std::ffi::c_void) }, 0);
+        }
+        gate
+    }
+
+    /// Runs `reader`; its next calendar `sync_changes` is held between its two reads while `write` runs.
+    pub async fn write_during<T>(&self, reader: impl std::future::Future<Output = T>, write: impl std::future::Future<Output = ()>) -> T {
+        let (ptx, prx) = tokio::sync::oneshot::channel();
+        let (rtx, rrx) = std::sync::mpsc::channel();
+        *self.0.lock().unwrap() = Some(Armed { paused: ptx, resume: rrx });
+        let (out, ()) = tokio::join!(reader, async {
+            tokio::time::timeout(std::time::Duration::from_secs(20), prx).await.expect("the reader never reached sync_changes' token read (the store's statement order changed?)").unwrap();
+            write.await;
+            rtx.send(()).unwrap();
+        });
+        out
+    }
+}

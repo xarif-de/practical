@@ -3,7 +3,7 @@
 //! that leaves the synctoken where it is, and a change of the user's zone. Each test reads, writes,
 //! and reads back.
 
-use crate::testkit::{TestApp, vevent};
+use crate::testkit::{TestApp, vevent, vtodo};
 use axum::http::Method;
 use rustical_store::{AddressbookWriteStore, CalendarWriteStore};
 use serde_json::json;
@@ -399,4 +399,46 @@ async fn search_corpus_follows_writes_per_object() {
     c.post_form_json("/settings/prefs", &[("timezone", "America/New_York")]).await.ok();
     both(app, &mut c, &queries, "zone").await;
     assert_eq!(app.state.search_index.users(), 1);
+}
+
+/// The task cache's catch-up keeps the synctoken read BEFORE the change list: RustiCal's `sync_changes` reads its
+/// token after the list, so a task written between the two was counted as seen and stayed missing from the list,
+/// the /tasks page, the mentions and the push loop's task reminders until a restart (`testkit::SyncGate` holds the
+/// read there). Own calendar, then the same through a group's share copy.
+#[tokio::test]
+async fn a_task_written_during_the_catch_up_is_listed() {
+    let w = crate::it::seed::seed_shared().await;
+    let app = &w.s.app;
+    let gate = crate::testkit::SyncGate::on(&app.state.db).await;
+    let due = "DUE;TZID=Europe/Berlin:20261220T090000\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:x\nTRIGGER:-PT10M\nEND:VALARM";
+    for (who, owner, cal) in [("alice", "alice", w.s.aufgaben.clone()), ("erin", "bob", w.team.clone())] {
+        let user = app.principal(who).await;
+        let tz = chrono_tz::Europe::Berlin;
+        let read = || async {
+            let cals = crate::domain::events::visible_calendars(&app.state, &user, None).await.unwrap();
+            let mut v: Vec<String> = crate::domain::tasks::tasks_for(&app.state, &cals, tz).await.unwrap().into_iter().map(|t| t.summary).collect();
+            v.sort();
+            v
+        };
+        let before = read().await;
+        // the token moves: the next read catches up, and a write lands between its two reads
+        app.put_ics(owner, &cal, "eins", &vtodo("eins", "Eins", due)).await;
+        let cals = crate::domain::events::visible_calendars(&app.state, &user, None).await.unwrap();
+        gate.write_during(crate::domain::tasks::tasks_for(&app.state, &cals, tz), app.put_ics(owner, &cal, "zwei", &vtodo("zwei", "Zwei", due))).await.unwrap();
+        let after = read().await;
+        assert!(after.contains(&"Eins".to_string()) && after.contains(&"Zwei".to_string()), "{who}: {after:?} (before {before:?})");
+        // a later write of another task does not hide it either
+        app.put_ics(owner, &cal, "drei", &vtodo("drei", "Drei", "")).await;
+        assert!(read().await.contains(&"Zwei".to_string()), "{who}");
+        // the push loop's task reminders read the same cache (a sharee is not reminded by the owner's alarms)
+        let cals = crate::domain::events::visible_calendars(&app.state, &user, None).await.unwrap();
+        let rem: Vec<String> = crate::domain::tasks::reminders(&app.state, &cals, tz, crate::testkit::date("2026-12-19"), crate::testkit::date("2026-12-21")).await.unwrap().into_iter().map(|r| r.object_id).collect();
+        assert_eq!(rem.contains(&"zwei".to_string()), who == "alice", "{who}: {rem:?}");
+        let mut c = app.login(who).await;
+        c.get("/tasks").await.ok().has("Zwei");
+        // the cached answer equals a fresh read
+        let cached = read().await;
+        app.state.task_cache.clear();
+        assert_eq!(cached, read().await, "{who}");
+    }
 }

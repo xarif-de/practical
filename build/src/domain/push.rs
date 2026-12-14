@@ -339,7 +339,10 @@ pub async fn reach(state: &AppState, cal: &collections::CalInfo, tz: chrono_tz::
     let of = |id: &str, obj: &rustical_ical::CalendarObject| events::per_object(&format!("{}/{}/{id}", cal.principal, cal.id), || reach_of(obj, tz)).unwrap_or_default();
     let fresh = match cached {
         Some(c) => {
-            let (changed, deleted, token) = state.collections().sync_changes(&cal.auth, c.token).await?;
+            // the token before the change list, as `tasks::TaskCache` (a write between the store's two reads is
+            // caught up next time instead of lost: test `a_reminder_written_during_the_reach_catch_up_fires`)
+            let token = state.collections().calendar_token(&cal.auth).await?;
+            let (changed, deleted, _) = state.collections().sync_changes(&cal.auth, c.token).await?;
             let mut objects = c.objects.clone();
             for id in deleted {
                 objects.remove(&id);

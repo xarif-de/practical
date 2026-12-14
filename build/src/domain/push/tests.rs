@@ -275,3 +275,38 @@ async fn a_reminder_that_cannot_be_recorded_is_not_sent() {
     }
     assert_eq!(*sent.lock().unwrap(), 1);
 }
+
+/// `ReachCache`'s catch-up keeps the synctoken read BEFORE the change list (as `tasks::TaskCache`): RustiCal's
+/// `sync_changes` reads its token after the list, so an event written between the two lost its reach, and its
+/// reminder a week ahead was never planned (`testkit::SyncGate` holds the read there).
+#[tokio::test]
+async fn a_reminder_written_during_the_reach_catch_up_fires() {
+    let app = app_with(&[("plain", vevent("plain", "Ohne", "DTSTART:20261023T160000Z\nDTEND:20261023T170000Z"))]).await;
+    let gate = crate::testkit::SyncGate::on(&app.state.db).await;
+    let tz = chrono_tz::Europe::Berlin;
+    let alice = app.principal("alice").await;
+    let cal = || async { collections::calendars_for(&app.state, &alice, false).await.unwrap().into_iter().find(|c| c.displayname == "Plan").unwrap() };
+    assert_eq!(reach(&app.state, &cal().await, tz).await.unwrap().days, Vec::<i64>::new());
+    // the token moves, and a week-ahead reminder lands between the catch-up's two reads
+    let id = cal().await.id;
+    app.put_ics("alice", &id, "plain2", &vevent("plain2", "Ohne 2", "DTSTART:20261024T160000Z\nDTEND:20261024T170000Z")).await;
+    let lead = vevent("lead", "Woche", &format!("DTSTART;TZID=Europe/Berlin:20261021T100000\nDTEND;TZID=Europe/Berlin:20261021T110000\n{}", alarm(":-P7D")));
+    let c = cal().await;
+    gate.write_during(reach(&app.state, &c, tz), app.put_ics("alice", &id, "lead", &lead)).await.unwrap();
+    assert_eq!(reach(&app.state, &cal().await, tz).await.unwrap().days, [7]);
+    // and the round sends it
+    let mut plan = Plan::default();
+    let mut watch = crate::db::Watch::new(app.state.db.clone());
+    let sent = Arc::new(Mutex::new(vec![]));
+    let (fired, n) = tick_with(&app.state, &mut plan, watch.stamp().await, at("2026-10-14T08:00:17Z"), |_, p| {
+        let sent = sent.clone();
+        async move {
+            sent.lock().unwrap().push(p);
+            Ok(())
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!((fired.iter().map(|f| f.tag.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>(), n), (vec!["lead".to_string()], 1));
+    assert!(sent.lock().unwrap()[0].contains("Woche"));
+}
