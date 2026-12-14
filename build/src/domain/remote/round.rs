@@ -139,7 +139,7 @@ async fn del_local(state: &AppState, link: &Link, object_id: &str) -> AppResult<
     let a = local(state, link).await?;
     match link.kind {
         Kind::Cal => state.collections().delete_object(&a, object_id, None).await?,
-        Kind::Ab => state.collections().delete_address_object(&a, object_id).await?,
+        Kind::Ab => state.collections().delete_address_object(&a, object_id, None).await?,
     }
     g.commit().await;
     Ok(())
@@ -322,6 +322,12 @@ pub async fn run(state: &AppState, link: &Link, dav: &Dav, force_full: bool) -> 
             continue;
         }
         let Some(m) = by_id.get(id.as_str()) else { continue };
+        // gone when step 1 read it, back since (a refused move restores its source from the trash, an undo): no
+        // DELETE, which would drop the mapping and make the object a new one there; its return is the next round's
+        // change (it::sync_uid::a_local_object_back_before_the_push_is_not_deleted_remotely)
+        if stored(state, link, id).await.is_some() {
+            continue;
+        }
         match dav.delete(&m.href, &m.etag).await? {
             Wrote::Ok { .. } => {
                 super::map_del(state, &link.id, id).await?;

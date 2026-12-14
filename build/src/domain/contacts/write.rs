@@ -269,33 +269,55 @@ pub fn build_vcf(uid: &str, i: &ContactInput, kept: &Kept) -> AppResult<String> 
 }
 
 pub async fn create_contact(state: &AppState, user: &Principal, i: ContactInput) -> AppResult<String> {
-    create_contact_as(state, user, i, None).await
+    create_contact_as(state, user, i).await
 }
 
-/// `keep_uid`: a move to another address book keeps the UID (see `events::move_to_calendar`); `old`: the card a move takes
-/// along, whose lines the form does not model (PHOTO, X- properties, …) stay as in `update_contact`.
-pub async fn create_contact_as(state: &AppState, user: &Principal, i: ContactInput, keep_uid: Option<&str>) -> AppResult<String> {
-    create_contact_from(state, user, i, keep_uid, None).await
+pub async fn create_contact_as(state: &AppState, user: &Principal, i: ContactInput) -> AppResult<String> {
+    create_contact_from(state, user, i, None, None).await
 }
 
-pub async fn create_contact_from(state: &AppState, user: &Principal, i: ContactInput, keep_uid: Option<&str>, old: Option<&str>) -> AppResult<String> {
-    let ab = collections::ensure_addressbook(state, user, &i.principal, &i.ab_id, Need::Read).await?;
-    collections::ensure_ab_writable(&ab)?;
-    let keep = match keep_uid {
-        Some(u) if matches!(stored_card(state, &ab, u).await, Err(AppError::NotFound | AppError::Store(rustical_store::Error::NotFound))) => Some(u.to_string()),
-        _ => None,
-    };
-    // a live card with the UID under another name: the overwrite below would replace it (RustiCal: REPLACE on the UID)
-    if let Some(u) = &keep
-        && state.collections().address_objects(&ab).await?.iter().any(|(_, o)| parse_vcf(o.get_vcf()).ok().is_some_and(|c| c.get_uid() == Some(u.as_str())))
-    {
+/// Where a contact move writes its card: the moved UID under `id` (`overwrite`: a trashed card of that UID held it).
+pub struct MoveName {
+    pub uid: String,
+    pub id: String,
+    pub overwrite: bool,
+}
+
+/// The name a contact moved into `ab` takes (its UID kept, as `events::move_to_calendar` keeps an event's), decided before
+/// the source is deleted. A live card with the UID there, under any name: `err-move-uid-contact`. Else the first of
+/// `uploader::id_candidates` no card of `ab` has, live or trashed, parseable or not — the store's REPLACE on the id would
+/// destroy that card — except a trashed card of this very UID in an own address book, which the move brings back (a card
+/// moved out and back). Through a share a trashed name is never written (`CopyRule::TrashHref`).
+pub async fn move_name(state: &AppState, ab: &Authorized, uid: &str) -> AppResult<MoveName> {
+    if state.collections().address_objects(ab).await?.iter().any(|(_, o)| parse_vcf(o.get_vcf()).ok().is_some_and(|c| c.get_uid() == Some(uid))) {
         return Err(AppError::conflict("err-move-uid-contact"));
     }
-    let uid = keep.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    for id in crate::domain::uploader::id_candidates(uid).take(100) {
+        match state.collections().address_name(ab, &id).await? {
+            None => return Ok(MoveName { uid: uid.to_string(), id, overwrite: false }),
+            Some(Some(held)) if held == uid && ab.is_own() => return Ok(MoveName { uid: uid.to_string(), id, overwrite: true }),
+            Some(_) => {}
+        }
+    }
+    Err(AppError::conflict("err-move-uid-contact"))
+}
+
+/// `name`: a move's (`move_name`; else a new UID, its own name); `old`: the card a move takes along, whose lines the form
+/// does not model (PHOTO, X- properties, …) stay as in `update_contact`.
+pub async fn create_contact_from(state: &AppState, user: &Principal, i: ContactInput, name: Option<&MoveName>, old: Option<&str>) -> AppResult<String> {
+    let ab = collections::ensure_addressbook(state, user, &i.principal, &i.ab_id, Need::Read).await?;
+    collections::ensure_ab_writable(&ab)?;
+    let (uid, id, overwrite) = match name {
+        Some(n) => (n.uid.clone(), n.id.clone(), n.overwrite),
+        None => {
+            let u = uuid::Uuid::new_v4().to_string();
+            (u.clone(), u, false)
+        }
+    };
     let kept = old.map(Kept::of).unwrap_or_default();
     let obj = AddressObject::from_vcf(build_vcf(&uid, &i, &kept)?)?;
-    state.collections().put_address_object(&ab, &uid, obj, keep.is_some(), None).await?;
-    Ok(uid)
+    state.collections().put_address_object(&ab, &id, obj, overwrite, None).await?;
+    Ok(id)
 }
 
 pub async fn update_contact(state: &AppState, user: &Principal, object_id: &str, i: ContactInput, expected_etag: Option<&str>) -> AppResult<()> {

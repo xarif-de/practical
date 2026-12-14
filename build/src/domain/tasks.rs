@@ -310,7 +310,11 @@ async fn cal_tasks(state: &AppState, cal: &CalInfo, tz: chrono_tz::Tz) -> AppRes
     }
     let fresh = match cached {
         Some(c) => {
-            let (changed, deleted, token) = state.collections().sync_changes(&cal.auth, c.token).await?;
+            // the token before the change list, never the one `sync_changes` returns: the store reads that one in a
+            // statement of its own after the list, so a write committed between the two would count as seen
+            // without being in the list (test `it::caches::a_task_written_during_the_catch_up_is_listed`)
+            let token = state.collections().calendar_token(&cal.auth).await?;
+            let (changed, deleted, _) = state.collections().sync_changes(&cal.auth, c.token).await?;
             let (mut tasks, mut seeds) = (c.tasks.clone(), c.seeds.clone());
             for id in deleted {
                 tasks.remove(&id);

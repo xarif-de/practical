@@ -168,7 +168,7 @@ pub fn no_occurrence_left(obj: &CalendarObject) -> bool {
 }
 
 /// The local start (user's zone) of the instance a RECURRENCE-ID instant names.
-fn rid_local(rid: When, tz: chrono_tz::Tz) -> NaiveDateTime {
+pub(super) fn rid_local(rid: When, tz: chrono_tz::Tz) -> NaiveDateTime {
     match rid {
         When::Date(d) => d.and_time(chrono::NaiveTime::MIN),
         When::Local(t) => t,
@@ -363,11 +363,30 @@ pub(super) fn merge_overrides(obj: &CalendarObject, auth: &crate::state::Authori
     let delta = input.start - old.start;
     let (old_len, new_len) = (old.end - old.start, input.end - input.start);
     let plain = |a: &[Alarm]| a.iter().map(|x| js(&Alarm { idx: None, ..x.clone() })).collect::<Vec<_>>();
+    // a block kept as stored, under the new master's UID: a split's new series has a UID of its own (`update_following`),
+    // and RustiCal refuses an object whose components differ in it ("Differing UIDs inside a calendar object")
+    let kept = |text: String, b: &Block| -> String {
+        if top(b, "UID").is_none_or(|l| head_value(l).1 == uid) {
+            return text;
+        }
+        let mut depth = 0;
+        let mut lines = vec![];
+        for l in b {
+            if l.starts_with("BEGIN:") {
+                depth += 1;
+            }
+            lines.push(if depth == 1 && prop_name(l) == "UID" { ical::fold(&format!("UID:{uid}")) } else { ical::fold(l) });
+            if l.starts_with("END:") {
+                depth -= 1;
+            }
+        }
+        lines.join("\r\n")
+    };
     let (mut out, mut lost) = (vec![], 0usize);
     for text in overrides {
         let b: Block = unfold(&text.replace("\r\n", "\n")).into_iter().filter(|l| !l.is_empty()).collect();
         let Some(rid) = block_rid(&b) else {
-            out.push(text);
+            out.push(kept(text, &b));
             continue;
         };
         // a whole-day series turned timed or back: no instance keeps its RECURRENCE-ID form
@@ -424,7 +443,7 @@ pub(super) fn merge_overrides(obj: &CalendarObject, auth: &crate::state::Authori
         let (tail, r) = rid_form(&master_block, rid_new)?;
         let rid_line = format!("RECURRENCE-ID{tail}:{}", r.fmt());
         if !changed && top(&b, "RECURRENCE-ID") == Some(&rid_line) {
-            out.push(text);
+            out.push(kept(text, &b));
             continue;
         }
         let seq = top(&b, "SEQUENCE").and_then(|l| head_value(l).1.trim().parse::<i64>().ok()).unwrap_or(0).saturating_add(1);

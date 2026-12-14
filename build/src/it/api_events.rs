@@ -773,3 +773,90 @@ async fn day(c: &mut crate::testkit::Client, id: &str, d: &str) -> Vec<String> {
     let w = c.get_json(&format!("/api/events?start={d}&end={next}")).await.ok().json();
     w.as_array().unwrap().iter().filter(|i| i["object_id"] == id).map(|i| i["start"].as_str().unwrap().to_string()).collect()
 }
+
+/// "This and all following" with an occurrence after the split changed on its own: every kind of change of that
+/// occurrence (title, location, time, drag, saved unchanged) × every kind of save from the split on (title, location,
+/// rule, start, nothing), by the owner and by a sharee through a group's share. An override the save leaves as it is
+/// moves into the new series under the new series' UID (it kept the old one, and the store refused the object:
+/// "Differing UIDs inside a calendar object"); a changed title stays the occurrence's own.
+#[tokio::test]
+async fn series_split_after_an_override_of_any_kind() {
+    let w = crate::it::seed::seed_shared().await;
+    let app = &w.s.app;
+    let mut n = 0;
+    let mut bad = vec![];
+    for (who, principal, cal, owner, store_cal) in [("alice", "alice", w.s.privat.clone(), "alice", w.s.privat.clone()), ("erin", "group.team", w.team_copy.clone(), "bob", w.team.clone())] {
+        let mut c = app.login(who).await;
+        for ov in ["title", "location", "time", "drag", "unchanged"] {
+            for ed in ["title", "location", "rule", "start", "nothing"] {
+                n += 1;
+                let name = format!("Kurs{n}");
+                let series = json!({ "principal": principal, "cal_id": cal, "summary": name, "start": "2026-11-02T10:00:00", "end": "2026-11-02T11:00:00", "rrule": "FREQ=WEEKLY;COUNT=8" });
+                let id = c.json(Method::POST, "/api/events", series).await.ok().json()["id"].as_str().unwrap().to_string();
+                let path = format!("/api/events/{principal}/{cal}/{id}");
+                // the 4th occurrence (23 Nov) on its own
+                if ov == "drag" {
+                    let etag = c.get_json(&path).await.ok().json()["etag"].clone();
+                    c.json(Method::POST, &format!("{path}/move"), json!({ "days": 1, "at": "2026-11-23T10:00:00", "etag": etag })).await.ok();
+                } else {
+                    let mut o = c.get_json(&format!("{path}?at=2026-11-23T10:00:00")).await.ok().json();
+                    o["timezone"] = json!(null);
+                    match ov {
+                        "title" => o["summary"] = json!(format!("{name} Sonder")),
+                        "location" => o["location"] = json!("Raum 9"),
+                        "time" => (o["start"], o["end"]) = (json!("2026-11-23T11:00:00"), json!("2026-11-23T12:00:00")),
+                        _ => {}
+                    }
+                    c.json(Method::PUT, &path, o).await.ok();
+                }
+                // from the 3rd (16 Nov) on
+                let mut f = c.get_json(&format!("{path}?at=2026-11-16T10:00:00&following=true")).await.ok().json();
+                f["timezone"] = json!(null);
+                match ed {
+                    "title" => f["summary"] = json!(format!("{name} neu")),
+                    "location" => f["location"] = json!("Raum 1"),
+                    "rule" => f["rrule"] = json!("FREQ=WEEKLY;COUNT=10"),
+                    "start" => (f["start"], f["end"]) = (json!("2026-11-16T09:00:00"), json!("2026-11-16T10:00:00")),
+                    _ => {}
+                }
+                let r = c.json(Method::PUT, &path, f).await;
+                if r.status != StatusCode::OK {
+                    bad.push(format!("{who} override={ov} edit={ed}: {} {}", r.status, r.body));
+                    continue;
+                }
+                // every stored object of the calendar has one UID; the renamed occurrence keeps its title
+                for (oid, o) in rustical_store::CalendarReadStore::get_objects(app.state.raw().calendars, owner, &store_cal).await.unwrap() {
+                    let uids: std::collections::BTreeSet<&str> = o.get_ics().lines().filter_map(|l| l.trim_end().strip_prefix("UID:")).collect();
+                    assert!(uids.len() <= 1, "{who} {ov}/{ed}: {oid} has the UIDs {uids:?}");
+                }
+                if ov == "title" {
+                    let v = c.get_json("/api/events?start=2026-11-23&end=2026-11-24").await.ok().json();
+                    assert!(v.as_array().unwrap().iter().any(|i| i["summary"] == json!(format!("{name} Sonder"))), "{who} {ov}/{ed}: {v}");
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "failed saves:\n{}", bad.join("\n"));
+}
+
+/// A contact delete with the version the editor showed checks it in the store's delete transaction, as calendars do:
+/// a change landing between PractiCal's own check and the delete is not deleted (409 with the contact's text). Own
+/// address book and a group's write share (`testkit::SyncGate` holds the delete there).
+#[tokio::test]
+async fn a_contact_changed_after_the_version_check_is_not_deleted() {
+    let w = super::seed::seed_shared().await;
+    let app = &w.s.app;
+    let gate = crate::testkit::SyncGate::on(&app.state.db).await;
+    let vcf = |fn_: &str| format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:rennt\r\nFN:{fn_}\r\nN:;{fn_};;;\r\nEND:VCARD\r\n");
+    for (who, owner, ab, path_p, path_ab) in [("alice", "alice", w.s.freunde.clone(), "alice", w.s.freunde.clone()), ("erin", "bob", w.team_ab.clone(), "group.team", w.team_ab_copy.clone())] {
+        app.put_vcf(owner, &ab, "rennt", &vcf("Vorher")).await;
+        let user = app.principal(who).await;
+        let etag = crate::domain::contacts::stored_card(&app.state, &crate::domain::collections::ensure_addressbook(&app.state, &user, path_p, &path_ab, crate::state::Need::Read).await.unwrap(), "rennt").await.unwrap().1;
+        let del = crate::domain::collections::delete_object(&app.state, &user, crate::domain::history_text::Store::Ab, path_p, &path_ab, "rennt", Some(&etag));
+        // held after its own check's read, before the delete's transaction begins
+        let r = gate.write_between(|s| s.contains("FROM addressobjects"), |s| s.starts_with("BEGIN"), del, app.put_vcf(owner, &ab, "rennt", &vcf("Nachher"))).await;
+        assert!(matches!(&r, Err(crate::error::AppError::Conflict(m)) if m.key == "err-changed-contact"), "{who}: {r:?}");
+        let mut c = app.login(who).await;
+        assert!(c.get_json(&format!("/api/contacts/{path_p}/{path_ab}/rennt")).await.ok().body.contains("Nachher"), "{who}: the newer version stays");
+    }
+}

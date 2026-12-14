@@ -170,9 +170,12 @@ fn rewritten(cal: &crate::state::Authorized, object_id: &str, existing: &Calenda
 
 /// Moves event `(p, c, object_id)` into the calendar `input` names (as a CalDAV MOVE: same UID, object id = UID or a trashed holder's), saved
 /// from `input` like `update_event` — overrides, attachments and every line the editor does not model go along. Read
-/// in the version the editor showed (`etag`), and deleted at the source only in that version (a change by someone else
-/// in between: refused, nothing deleted). A sharee moves only what it sees in full; between two calendars of one owner the
-/// owner's reminders go along. A live event with the UID in the target: `err-move-uid`. Returns the new object id.
+/// in the version the editor showed (`etag`); the source is deleted first, in that version (checked in the deletion's
+/// transaction): a change by someone else in between, or the source gone, refuses the move with nothing written, and a
+/// retry after a reload succeeds. A copy the target refuses puts the source back from the trash. A sharee moves only what it sees in full; between two
+/// calendars of one owner the owner's reminders go along, an override's with it. A live event with the UID in the
+/// target: `err-move-uid`; through a share a UID the owner keeps in the target's trash: `err-move-owner-trash`. Returns
+/// the new object id.
 pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_id): (&str, &str, &str), input: EventInput, etag: &str, default_tz: chrono_tz::Tz) -> AppResult<String> {
     let source = collections::ensure_calendar(state, user, p, c, Need::Read).await?;
     // before the copy: out of a read-only calendar the delete would fail after it, one more copy per retry
@@ -194,19 +197,66 @@ pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_
     if state.collections().objects(&target).await?.iter().any(|(_, o)| o.get_uid() == uid) {
         return Err(AppError::conflict("err-move-uid"));
     }
-    // a trashed one holds the UID too (`Collections::id_of_uid`): overwritten under its id, so it comes back as this event
-    let id = state.collections().id_of_uid(&target, &uid).await?.map_or_else(|| uid.clone(), |(id, _)| id);
-    match state.collections().put_object(&target, &id, obj, true, None).await {
-        Err(AppError::Store(rustical_store::Error::AlreadyExists | rustical_store::Error::UidConflict(_))) => return Err(AppError::conflict("err-move-uid")),
-        r => r?,
+    // through a share, what the share would refuse the copy for (`CopyRule`), before the source is touched: a refusal
+    // after its deletion would delete and restore it, and a sync round between the two would delete it remotely
+    if !target.is_own() {
+        match state.collections().uid_holder(&target, &uid).await? {
+            // the owner keeps the UID in the trash, which a sharee never revives
+            Some((_, true)) => return Err(AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-move-owner-trash", args: vec![] })),
+            // live, but hidden from the sharee (the scan above saw every object it shows)
+            Some((_, false)) => return Err(AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-share-foreign-uid", args: vec![] })),
+            None => {}
+        }
+    }
+    // a trashed one holds the UID too (`Collections::id_of_uid`, own calendars): overwritten under its id, so it comes back
+    // as this event; else a name no object of the target has, live or trashed, parseable or not (as the uploader names
+    // one: `uploader::free_id`): a write under the name of another UID's object would replace it
+    let id = match state.collections().id_of_uid(&target, &uid).await? {
+        Some((id, _)) => id,
+        None => {
+            let mut free = None;
+            for c in crate::domain::uploader::id_candidates(&uid).take(100) {
+                if !state.collections().id_taken(&target, &c).await? {
+                    free = Some(c);
+                    break;
+                }
+            }
+            free.ok_or_else(|| AppError::conflict("err-move-uid"))?
+        }
     };
+    // the owner's reminders as stored before anything is written (the sharee's view has none)
+    let (owner_text, shift) = (state.collections().owner_text(&source, object_id).await?, input.start - detail_of(&existing, &source, object_id, tz, false)?.start);
+    // the source goes first, in the version the editor showed (checked in the deletion's transaction): changed or gone
+    // meanwhile, the move is refused with nothing written
+    state.collections().delete_object(&source, object_id, Some(&existing.get_etag())).await?;
+    // the copy refused (only a race is left after the checks above): the source back from the trash as it was
+    if let Err(e) = state.collections().put_object(&target, &id, obj, true, None).await {
+        let e = match e {
+            AppError::Store(rustical_store::Error::AlreadyExists | rustical_store::Error::UidConflict(_)) => AppError::conflict("err-move-uid"),
+            e => e,
+        };
+        return Err(restore_or_say(state, &source, object_id, (&target, e), false).await);
+    }
     // through a share the moved event keeps none of the owner's reminders (`carry_owner_alarms`); the copy is stored,
     // so a failure is logged and the move completes
-    if let Err(e) = state.collections().carry_owner_alarms((&source, object_id), (&target, &id)).await {
+    if let Err(e) = state.collections().carry_owner_alarms((&source, owner_text.as_deref()), (&target, &id), shift, tz).await {
         tracing::warn!("move of {}/{}/{object_id}: the owner's reminders not carried onto {id}: {e}", source.owner(), source.id());
     }
-    state.collections().delete_object(&source, object_id, Some(&existing.get_etag())).await?;
     Ok(id)
+}
+
+/// A move refused after its source was deleted (`move_to_calendar`, the contact move): the source back from the trash
+/// (`Collections::restore`), and `refused` answered. Not restored, it stays in the trash bin — through a share the
+/// owner's, where the sharee cannot restore it: then the answer says so (`err-move-restore-failed`), logged as an error.
+pub(crate) async fn restore_or_say(state: &AppState, source: &crate::state::Authorized, object_id: &str, (target, refused): (&crate::state::Authorized, AppError), card: bool) -> AppError {
+    let r = if card { state.collections().restore_address(source, object_id).await } else { state.collections().restore(source, object_id).await };
+    match r {
+        Ok(()) => refused,
+        Err(u) => {
+            tracing::error!("move of {}/{}/{object_id} into {}/{} refused ({refused}); the source stays in the trash bin, not restored: {u}", source.owner(), source.id(), target.owner(), target.id());
+            AppError::Rejected(axum::http::StatusCode::INTERNAL_SERVER_ERROR, crate::error::Msg { key: "err-move-restore-failed", args: vec![] })
+        }
+    }
 }
 
 /// One occurrence of a series saved on its own (`input.occurrence`, its local start): its override is written from the
@@ -293,74 +343,81 @@ pub async fn update_following(state: &AppState, user: &Principal, object_id: &st
         update_event(state, user, object_id, input, expected_etag, default_tz).await?;
         return Ok(None);
     }
+    // the owner's reminders as stored before anything is written (the sharee's view has none)
+    let owner_text = state.collections().owner_text(&cal, object_id).await?;
     state.collections().put_object(&cal, object_id, cut_obj, true, Some(&existing.get_etag())).await?;
     if let Err(e) = state.collections().put_object(&cal, &uid, new_obj, false, None).await {
         let back = CalendarObject::import(&existing.get_ics(), None)?;
         let _ = state.collections().put_object(&cal, object_id, back, true, None).await;
         return Err(e.into());
     }
-    // through a share the new part carries none of the owner's reminders: the series' go along (owner's store). Both
-    // parts are stored by now, so a failure here is logged: an error would tell the editor the split did not happen
-    if let Err(e) = state.collections().carry_owner_alarms((&cal, object_id), (&cal, &uid)).await {
+    // through a share the new part carries none of the owner's reminders: the series' and its moved overrides' go along
+    // (owner's store). Both parts are stored by now, so a failure here is logged: an error would tell the editor the
+    // split did not happen
+    if let Err(e) = state.collections().carry_owner_alarms((&cal, owner_text.as_deref()), (&cal, &uid), input.start - split, tz).await {
         tracing::warn!("split of {}/{}/{object_id}: the owner's reminders not carried onto {uid}: {e}", cal.owner(), cal.id());
     }
     Ok(Some(uid))
 }
 
-/// The VALARM blocks of the master component (the VEVENT/VTODO without RECURRENCE-ID), as physical lines.
-pub fn master_alarms(ics: &str) -> Vec<String> {
-    let (mut depth, mut out, mut cur, mut block, mut rid, mut in_alarm) = (0usize, vec![], vec![], vec![], false, false);
-    for l in ics.split('\n').map(|l| l.trim_end_matches('\r')) {
-        let up = l.to_ascii_uppercase();
-        if up.starts_with("BEGIN:") {
-            depth += 1;
-            if depth == 2 {
-                (cur, rid) = (vec![], false);
+/// The VALARM blocks (unfolded lines) of each VEVENT/VTODO of `ics` that has any: the master's under None, an
+/// override's under the local start in `tz` its RECURRENCE-ID names.
+pub fn component_alarms(ics: &str, tz: chrono_tz::Tz) -> Vec<(Option<NaiveDateTime>, Vec<String>)> {
+    let mut out = vec![];
+    for b in blocks(ics).into_iter().filter_map(Result::ok).filter(|b| b.first().is_some_and(|l| l == "BEGIN:VEVENT" || l == "BEGIN:VTODO")) {
+        let (mut depth, mut alarm, mut lines) = (0usize, false, vec![]);
+        for l in &b {
+            if l.starts_with("BEGIN:") {
+                depth += 1;
+                alarm |= depth == 2 && l == "BEGIN:VALARM";
             }
-            if depth == 3 && up == "BEGIN:VALARM" {
-                in_alarm = true;
+            if alarm {
+                lines.push(l.clone());
+            }
+            if l.starts_with("END:") {
+                alarm &= depth != 2;
+                depth = depth.saturating_sub(1);
             }
         }
-        if in_alarm {
-            block.push(l.to_string());
-        } else if depth == 2 && up.starts_with("RECURRENCE-ID") {
-            rid = true;
-        }
-        if up.starts_with("END:") {
-            if depth == 3 && up == "END:VALARM" {
-                in_alarm = false;
-                cur.append(&mut block);
-            }
-            if depth == 2 && !rid {
-                out.append(&mut cur);
-            }
-            depth = depth.saturating_sub(1);
+        if !lines.is_empty() {
+            out.push((block_rid(&b).map(|r| rid_local(r, tz)), lines));
         }
     }
     out
 }
 
-/// `ics` with `alarms` (whole VALARM blocks) added to its master component, before its END.
-pub fn with_master_alarms(ics: &str, alarms: &[String]) -> String {
-    let (mut depth, mut rid, mut done, mut out) = (0usize, false, false, Vec::new());
+/// `ics` with `alarms` (`component_alarms` of the object it was written from) added, each before the END of its
+/// component here: the master's to the master, an override's to the override whose RECURRENCE-ID names its local start
+/// `shift` later (a series save moves its overrides' RECURRENCE-IDs with its start: `merge_overrides`). An override
+/// this object no longer has takes none. Lines outside the components it adds to stay as they are.
+pub fn with_component_alarms(ics: &str, alarms: &[(Option<NaiveDateTime>, Vec<String>)], shift: Duration, tz: chrono_tz::Tz) -> String {
+    let (mut depth, mut out, mut cur) = (0usize, Vec::new(), Vec::<String>::new());
     for l in ics.split('\n').map(|l| l.trim_end_matches('\r')) {
         let up = l.to_ascii_uppercase();
-        if up.starts_with("BEGIN:") {
+        if up.starts_with("BEGIN:") && !l.starts_with([' ', '\t']) {
             depth += 1;
-            if depth == 2 {
-                rid = false;
+        }
+        let closes = depth == 2 && up.starts_with("END:") && !l.starts_with([' ', '\t']);
+        if depth >= 2 {
+            if closes && (up == "END:VEVENT" || up == "END:VTODO") {
+                let b: Block = unfold(&format!("{}\n{l}", cur.join("\n"))).into_iter().filter(|x| !x.is_empty()).collect();
+                let key = block_rid(&b).map(|r| rid_local(r, tz));
+                if let Some((_, a)) = alarms.iter().find(|(k, _)| k.map(|t| t + shift) == key) {
+                    cur.extend(a.iter().map(|x| ical::fold(x)));
+                }
             }
-        } else if depth == 2 && up.starts_with("RECURRENCE-ID") {
-            rid = true;
-        } else if up.starts_with("END:") {
-            if depth == 2 && !rid && !done && (up == "END:VEVENT" || up == "END:VTODO") {
-                out.extend(alarms.iter().cloned());
-                done = true;
+            cur.push(l.to_string());
+            if closes {
+                out.append(&mut cur);
             }
+        } else {
+            out.push(l.to_string());
+        }
+        if up.starts_with("END:") && !l.starts_with([' ', '\t']) {
             depth = depth.saturating_sub(1);
         }
-        out.push(l.to_string());
     }
+    out.append(&mut cur);
     out.join("\r\n")
 }
 

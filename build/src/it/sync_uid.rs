@@ -6,7 +6,7 @@
 use super::seed::{seed, seed_shared};
 use crate::testkit::*;
 use axum::http::{Method, StatusCode};
-use rustical_store::CalendarReadStore;
+use rustical_store::{CalendarReadStore, CalendarWriteStore};
 use serde_json::json;
 
 /// (id, uid, trashed) of every object of `owner/cal` whose UID is one of `uids`, by id.
@@ -382,4 +382,267 @@ async fn a_split_through_a_share_succeeds_when_carrying_the_reminders_fails() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let objs = app.state.raw().calendars.get_objects("bob", &w.team).await.unwrap();
     assert!(objs.iter().any(|(id, o)| id != "jour" && o.get_ics().contains("Jour fixe neu")), "the new part is stored");
+}
+
+/// The editor's move of `path` into `(principal, cal_id)` as last read; `confirm_alarms` for a share target.
+async fn move_to(c: &mut Client, path: &str, principal: &str, cal_id: &str) -> Resp {
+    let mut d = c.get_json(path).await.ok().json();
+    (d["principal"], d["cal_id"], d["timezone"], d["confirm_alarms"]) = (json!(principal), json!(cal_id), json!(null), json!(true));
+    c.json(Method::PUT, path, d).await
+}
+
+/// (deleted_at of every row of `owner/cal` with one of `uids`, the calendar's synctoken): what a refused move must leave
+/// exactly as it was.
+async fn state_of(app: &TestApp, owner: &str, cal: &str, uids: &[&str]) -> (Vec<(String, String, Option<String>)>, i64) {
+    let v: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT id, uid, deleted_at FROM calendarobjects WHERE principal = ? AND cal_id = ? ORDER BY id").bind(owner).bind(cal).fetch_all(&app.state.db).await.unwrap();
+    (v.into_iter().filter(|r| uids.contains(&r.1.as_str())).collect(), app.state.raw().calendars.get_calendar(owner, cal, true).await.unwrap().synctoken)
+}
+
+/// A move whose source changed after its version check, before its delete (another client's write, held there by
+/// `testkit::SyncGate`): refused (409) with nothing written to the target — no copy, no trash entry holding the UID
+/// (through a share that would refuse the retry), a trashed holder of the UID untouched (its deletion time too), the
+/// target's synctoken where it was — and a retry after a reload moves it. Own calendars, a group calendar, a share to
+/// a calendar of the same owner, a share to the sharee's own calendar, an own target whose trash holds the UID.
+#[tokio::test]
+async fn a_move_refused_after_its_check_writes_nothing() {
+    let w = seed_shared().await;
+    let app = &w.s.app;
+    let team2 = app.calendar("bob", "Team2", "#ff9500", &["VEVENT", "VTODO"]).await;
+    let mut bob = app.login("bob").await;
+    assert_eq!(bob.post_form(&format!("/settings/calendars/bob/{team2}/share"), &[("sharee", "group.team"), ("access", "write")]).await.status, StatusCode::SEE_OTHER);
+    let o = app.principal("bob").await;
+    let a = crate::domain::collections::ensure_calendar(&app.state, &o, "bob", &team2, crate::state::Need::Own).await.unwrap();
+    let team2_copy = app.state.collections().calendar_shares(&a).await.unwrap().into_iter().find(|x| x.sharee == "group.team").unwrap().name;
+    let erins = app.calendar("erin", "Eigen", "#000000", &["VEVENT"]).await;
+    // alice's Arbeit holds the UID u-held in its trash under another name
+    app.put_ics("alice", &w.s.arbeit, "client-h", &ev("u-held", "Alt")).await;
+    trash(app, "alice", &w.s.arbeit, "client-h").await;
+    let gate = crate::testkit::SyncGate::on(&app.state.db).await;
+    let cases: [(&str, &str, (&str, &str), (&str, &str, &str), (&str, &str, &str)); 5] = [
+        // (who, uid, source (owner, cal), (path principal, path cal, target principal), (target owner, target cal, target path cal))
+        ("alice", "u-own", ("alice", &w.s.privat), ("alice", &w.s.privat, "alice"), ("alice", &w.s.arbeit, &w.s.arbeit)),
+        ("alice", "u-grp", ("alice", &w.s.privat), ("alice", &w.s.privat, "group.familie"), ("group.familie", &w.s.familie, &w.s.familie)),
+        ("erin", "u-sh2", ("bob", &w.team), ("group.team", &w.team_copy, "group.team"), ("bob", &team2, &team2_copy)),
+        ("erin", "u-mine", ("bob", &w.team), ("group.team", &w.team_copy, "erin"), ("erin", &erins, &erins)),
+        ("alice", "u-held", ("alice", &w.s.privat), ("alice", &w.s.privat, "alice"), ("alice", &w.s.arbeit, &w.s.arbeit)),
+    ];
+    for (who, uid, (so, sc), (pp, pc, tp), (to, tc, tpc)) in cases {
+        app.put_ics(so, sc, uid, &ev(uid, "Original")).await;
+        let before = state_of(app, to, tc, &[uid]).await;
+        let mut c = app.login(who).await;
+        let path = format!("/api/events/{pp}/{pc}/{uid}");
+        let mut d = c.get_json(&path).await.ok().json();
+        (d["principal"], d["cal_id"], d["timezone"], d["confirm_alarms"]) = (json!(tp), json!(tpc), json!(null), json!(true));
+        // the other client writes once the move has read the source, before the move's first write transaction
+        let r = gate.write_between(|s| s.contains("FROM calendarobjects"), |s| s.starts_with("BEGIN"), c.json(Method::PUT, &path, d), app.put_ics(so, sc, uid, &ev(uid, "Anderswo"))).await;
+        assert_eq!((r.status, r.body.as_str()), (StatusCode::CONFLICT, "Der Termin wurde anderswo geändert – bitte neu laden."), "{uid}");
+        assert!(stored(app, so, sc, uid).await.expect("source live").contains("SUMMARY:Anderswo"), "{uid}");
+        assert_eq!(state_of(app, to, tc, &[uid]).await, before, "{uid}: the target exactly as before");
+        // reloaded and moved again
+        let r = move_to(&mut c, &path, tp, tpc).await;
+        assert_eq!(r.status, StatusCode::OK, "{uid} retry: {}", r.body);
+        let id = r.json()["id"].as_str().unwrap().to_string();
+        assert!(stored(app, so, sc, uid).await.is_none(), "{uid}: the source went");
+        assert!(stored(app, to, tc, &id).await.unwrap().contains("SUMMARY:Anderswo"), "{uid}");
+    }
+}
+
+/// A move never writes over another UID's object that happens to carry the moved UID as its name — live, trashed, or one
+/// the store cannot parse: the copy takes a free name, the other object stays.
+#[tokio::test]
+async fn a_move_never_writes_over_an_object_of_another_uid() {
+    let s = seed().await;
+    let app = &s.app;
+    let mut c = app.login("alice").await;
+    for (name, how) in [("u-live", "live"), ("u-trash", "trashed"), ("u-broken", "broken")] {
+        app.put_ics("alice", &s.arbeit, name, &ev("fremd", "Fremd")).await;
+        let fremd_uid = format!("fremd-{name}");
+        sqlx::query("UPDATE calendarobjects SET uid = ?, ics = replace(ics, 'UID:fremd', ?) WHERE principal = 'alice' AND cal_id = ? AND id = ?").bind(&fremd_uid).bind(format!("UID:{fremd_uid}")).bind(&s.arbeit).bind(name).execute(&app.state.db).await.unwrap();
+        match how {
+            "trashed" => trash(app, "alice", &s.arbeit, name).await,
+            "broken" => {
+                sqlx::query("UPDATE calendarobjects SET ics = 'BEGIN:VCALENDAR' WHERE principal = 'alice' AND cal_id = ? AND id = ?").bind(&s.arbeit).bind(name).execute(&app.state.db).await.unwrap();
+            }
+            _ => {}
+        }
+        let other: Option<(String, Option<String>)> = sqlx::query_as("SELECT ics, deleted_at FROM calendarobjects WHERE principal = 'alice' AND cal_id = ? AND id = ?").bind(&s.arbeit).bind(name).fetch_optional(&app.state.db).await.unwrap();
+        app.put_ics("alice", &s.privat, name, &ev(name, "Wandert")).await;
+        let r = move_to(&mut c, &format!("/api/events/alice/{}/{name}", s.privat), "alice", &s.arbeit).await;
+        assert_eq!(r.status, StatusCode::OK, "{how}: {}", r.body);
+        let id = r.json()["id"].as_str().unwrap().to_string();
+        assert_ne!(id, name, "{how}: a free name");
+        assert!(stored(app, "alice", &s.arbeit, &id).await.unwrap().contains("SUMMARY:Wandert"), "{how}");
+        let after: Option<(String, Option<String>)> = sqlx::query_as("SELECT ics, deleted_at FROM calendarobjects WHERE principal = 'alice' AND cal_id = ? AND id = ?").bind(&s.arbeit).bind(name).fetch_optional(&app.state.db).await.unwrap();
+        assert_eq!(after, other, "{how}: the other object as it was");
+    }
+}
+
+/// A series of bob's: master with his reminder, an override (19 Oct) with a reminder of its own, one (26 Oct) without.
+fn series_with_override_alarms(uid: &str) -> String {
+    ics(&format!("BEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20261001T000000Z\nSUMMARY:Kurs\nDTSTART;TZID=Europe/Berlin:20261005T100000\nDTEND;TZID=Europe/Berlin:20261005T110000\nRRULE:FREQ=WEEKLY;COUNT=6\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:Masteralarm\nTRIGGER:-PT15M\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20261001T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:20261019T100000\nSUMMARY:Kurs Sonder\nDTSTART;TZID=Europe/Berlin:20261019T100000\nDTEND;TZID=Europe/Berlin:20261019T110000\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:Sonderalarm\nTRIGGER:-PT1H\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20261001T000000Z\nRECURRENCE-ID:20261026T090000Z\nSUMMARY:Kurs ohne\nDTSTART;TZID=Europe/Berlin:20261026T100000\nDTEND;TZID=Europe/Berlin:20261026T110000\nEND:VEVENT"))
+}
+
+/// The reminders (DESCRIPTION) of each component of `ics`: "master" or the override's SUMMARY → its alarms.
+fn alarms_by_component(ics: &str) -> Vec<String> {
+    let obj = rustical_ical::CalendarObject::import(ics, None).unwrap();
+    let caldata::CalendarInnerData::Event(main, ov) = obj.get_inner().get_inner() else { panic!("an event") };
+    let of = |e: &caldata::IcalEvent| e.alarms.iter().map(|a| crate::domain::ical::prop(a, "DESCRIPTION").map(|p| p.value.clone()).unwrap_or_default()).collect::<Vec<_>>().join(",");
+    std::iter::once(format!("master: {}", of(main))).chain(ov.iter().map(|o| format!("{}: {}", crate::domain::ical::text(o, "SUMMARY").unwrap_or_default(), of(o)))).collect()
+}
+
+/// A sharee's move between two calendars of one owner, and its split of a series ("this and following", also with
+/// the time changed: the overrides' RECURRENCE-IDs move along), keep the owner's reminders of every component — the
+/// master's and each override's (an override without one stays without).
+#[tokio::test]
+async fn a_sharees_move_and_split_keep_the_owners_reminders_of_overrides() {
+    let w = seed_shared().await;
+    let app = &w.s.app;
+    let team2 = app.calendar("bob", "Team2", "#ff9500", &["VEVENT", "VTODO"]).await;
+    let mut bob = app.login("bob").await;
+    assert_eq!(bob.post_form(&format!("/settings/calendars/bob/{team2}/share"), &[("sharee", "group.team"), ("access", "write")]).await.status, StatusCode::SEE_OTHER);
+    let o = app.principal("bob").await;
+    let a = crate::domain::collections::ensure_calendar(&app.state, &o, "bob", &team2, crate::state::Need::Own).await.unwrap();
+    let copy2 = app.state.collections().calendar_shares(&a).await.unwrap().into_iter().find(|x| x.sharee == "group.team").unwrap().name;
+    let all = ["master: Masteralarm", "Kurs Sonder: Sonderalarm", "Kurs ohne: "];
+    let mut erin = app.login("erin").await;
+    // the move
+    app.put_ics("bob", &w.team, "mv", &series_with_override_alarms("mv")).await;
+    let r = move_to(&mut erin, &format!("/api/events/group.team/{}/mv", w.team_copy), "group.team", &copy2).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    assert_eq!(alarms_by_component(&stored(app, "bob", &team2, &id).await.unwrap()), all);
+    // the move with the series an hour later: the overrides' RECURRENCE-IDs follow
+    app.put_ics("bob", &w.team, "mv2", &series_with_override_alarms("mv2")).await;
+    let path = format!("/api/events/group.team/{}/mv2", w.team_copy);
+    let mut d = erin.get_json(&path).await.ok().json();
+    (d["principal"], d["cal_id"], d["timezone"], d["confirm_alarms"], d["start"], d["end"]) = (json!("group.team"), json!(copy2), json!(null), json!(true), json!("2026-10-05T11:00:00"), json!("2026-10-05T12:00:00"));
+    let r = erin.json(Method::PUT, &path, d).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    assert_eq!(alarms_by_component(&stored(app, "bob", &team2, &id).await.unwrap()), all);
+    // the split from 12 Oct: title only, and with the time an hour later
+    for (uid, start) in [("sp", None), ("sp2", Some("2026-10-12T11:00:00"))] {
+        app.put_ics("bob", &w.team, uid, &series_with_override_alarms(uid)).await;
+        let path = format!("/api/events/group.team/{}/{uid}", w.team_copy);
+        let mut f = erin.get_json(&format!("{path}?at=2026-10-12T10:00:00&following=true")).await.ok().json();
+        (f["summary"], f["timezone"], f["confirm_alarms"]) = (json!("Kurs neu"), json!(null), json!(true));
+        if let Some(s) = start {
+            (f["start"], f["end"]) = (json!(s), json!(s.replace("T11", "T12")));
+        }
+        let r = erin.json(Method::PUT, &path, f).await;
+        assert_eq!(r.status, StatusCode::OK, "{uid}: {}", r.body);
+        let objs = app.state.raw().calendars.get_objects("bob", &w.team).await.unwrap();
+        let (_, new) = objs.iter().find(|(id, o)| !["mv", "mv2", "sp", "sp2", "plan", "busy", "gone", "todo", "erledigt", "geheim"].contains(&id.as_str()) && o.get_ics().contains("Kurs neu")).expect("the new part");
+        assert_eq!(alarms_by_component(&new.get_ics()), all, "{uid}:\n{}", new.get_ics());
+        // the old part keeps its master's reminder and no override
+        assert_eq!(alarms_by_component(&stored(app, "bob", &w.team, uid).await.unwrap()), ["master: Masteralarm"], "{uid}");
+        app.state.raw().calendars.delete_object("bob", &w.team, objs.iter().find(|(_, o)| o.get_ics().contains("Kurs neu")).unwrap().0.as_str(), false).await.unwrap();
+    }
+}
+
+/// A sharee moved an owner's event out of the shared calendar (into the owner's trash) and moves it back: refused —
+/// a share never revives the owner's trash — with the reason, whether the object's name is its UID or not.
+#[tokio::test]
+async fn a_sharees_move_back_onto_the_owners_trash_says_why() {
+    let w = seed_shared().await;
+    let app = &w.s.app;
+    app.put_ics("bob", &w.team, "named.ics", &ev("other-uid", "Anders benannt")).await;
+    let mine = app.calendar("erin", "Eigen", "#000000", &["VEVENT"]).await;
+    let mut erin = app.login("erin").await;
+    for src in ["plan", "named.ics"] {
+        let r = move_to(&mut erin, &format!("/api/events/group.team/{}/{src}", w.team_copy), "erin", &mine).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let id = r.json()["id"].as_str().unwrap().to_string();
+        let before = app.state.raw().calendars.get_calendar("erin", &mine, true).await.unwrap().synctoken;
+        let r = move_to(&mut erin, &format!("/api/events/erin/{mine}/{id}"), "group.team", &w.team_copy).await;
+        assert_eq!((r.status, r.body.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "Der Besitzer dieses Kalenders hat den Termin noch im Papierkorb, und über eine Freigabe lässt er sich von dort nicht zurückholen. Der Besitzer kann ihn unter „Änderungen“ wiederherstellen; deine Kopie kannst du danach löschen."), "{src}");
+        // refused before the source was touched (a delete and restore would move its synctoken, and a sync round between
+        // the two would delete it remotely)
+        assert_eq!(rows(app, "erin", &mine, &[if src == "plan" { "plan" } else { "other-uid" }]).await, [row(&id, if src == "plan" { "plan" } else { "other-uid" }, false)], "{src}: stays in erin's calendar");
+        assert_eq!(app.state.raw().calendars.get_calendar("erin", &mine, true).await.unwrap().synctoken, before, "{src}: the source untouched");
+    }
+    // what the message says: bob restores it under "Changes" (the undo of erin's move out)
+    let mut bob = app.login("bob").await;
+    let h = bob.get_json("/api/history").await.ok().json();
+    let out = h["changes"].as_array().unwrap().iter().find(|c| c["who"] == "erin" && c["items"][0]["act"] == "delete").expect("erin's move out in bob's changes")["id"].as_i64().unwrap();
+    bob.json(Method::POST, &format!("/api/history/{out}/undo"), json!({})).await.ok();
+    assert!(stored(app, "bob", &w.team, "plan").await.is_some(), "restored");
+}
+
+/// A copy the target refuses after the source was deleted (only a race is left: here a trigger makes the write fail)
+/// puts the source back; if even that fails, the answer says where the event is (the trash) and who can restore it.
+#[tokio::test]
+async fn a_move_whose_copy_fails_puts_the_source_back_or_says_where_it_is() {
+    let s = seed().await;
+    let app = &s.app;
+    let mut c = app.login("alice").await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE TRIGGER no_copy BEFORE INSERT ON calendarobjects WHEN NEW.cal_id = '{}' BEGIN SELECT RAISE(ABORT, 'injected'); END", s.arbeit))).execute(&app.state.db).await.unwrap();
+    app.put_ics("alice", &s.privat, "zurueck", &ev("zurueck", "Zurück")).await;
+    let r = move_to(&mut c, &format!("/api/events/alice/{}/zurueck", s.privat), "alice", &s.arbeit).await;
+    assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", r.body);
+    assert_eq!(rows(app, "alice", &s.privat, &["zurueck"]).await, [row("zurueck", "zurueck", false)], "back, live");
+    // the restore fails too
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE TRIGGER no_restore BEFORE UPDATE ON calendarobjects WHEN NEW.cal_id = '{}' AND OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL BEGIN SELECT RAISE(ABORT, 'injected'); END", s.privat))).execute(&app.state.db).await.unwrap();
+    let r = move_to(&mut c, &format!("/api/events/alice/{}/zurueck", s.privat), "alice", &s.arbeit).await;
+    assert_eq!((r.status, r.body.as_str()), (StatusCode::INTERNAL_SERVER_ERROR, "Das Verschieben ist fehlgeschlagen, und der Eintrag ließ sich nicht an seinen Platz zurücklegen: Er liegt jetzt im Papierkorb seines Kalenders oder Adressbuchs. Der Besitzer kann ihn unter „Änderungen“ wiederherstellen."));
+    assert_eq!(rows(app, "alice", &s.privat, &["zurueck"]).await, [row("zurueck", "zurueck", true)], "in the trash");
+}
+
+/// A UID that is no plain name (spaces, a slash) gives the copy the uploader's name for it (`uploader::object_id`), not
+/// the raw UID.
+#[tokio::test]
+async fn a_moved_event_with_an_unusual_uid_takes_the_uploaders_name() {
+    let s = seed().await;
+    let app = &s.app;
+    let mut c = app.login("alice").await;
+    app.put_ics("alice", &s.privat, "odd", &ev("a b/c", "Seltsam")).await;
+    let r = move_to(&mut c, &format!("/api/events/alice/{}/odd", s.privat), "alice", &s.arbeit).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.json()["id"].as_str().unwrap(), crate::domain::uploader::object_id("a b/c"));
+    assert!(r.json()["id"].as_str().unwrap().starts_with("u-"));
+}
+
+/// A two-way sync round that read an object as gone locally while it came back before the push (a refused move restores
+/// its source from the trash) sends no DELETE: the object stays mapped on the server, and its return is the next
+/// round's change.
+#[tokio::test]
+async fn a_local_object_back_before_the_push_is_not_deleted_remotely() {
+    use axum::response::IntoResponse;
+    let s = seed().await;
+    let app = &s.app;
+    app.put_ics("alice", &s.privat, "da", &ev("da", "Da")).await;
+    let deletes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let d2 = deletes.clone();
+    let h = move |req: axum::extract::Request| {
+        let deletes = d2.clone();
+        async move {
+            let ms = |inner: &str| (StatusCode::MULTI_STATUS, [("content-type", "application/xml")], format!(r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">{inner}</d:multistatus>"#)).into_response();
+            match (req.method().as_str(), req.headers().get("depth").and_then(|v| v.to_str().ok())) {
+                ("DELETE", _) => {
+                    deletes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    StatusCode::NO_CONTENT.into_response()
+                }
+                (_, Some("0")) => ms(r#"<d:response><d:href>/cal/</d:href><d:propstat><d:prop><d:sync-token>tok-1</d:sync-token></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"#),
+                _ => ms(r#"<d:response><d:href>/cal/</d:href><d:propstat><d:prop/><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/da.ics</d:href><d:propstat><d:prop><d:getetag>"e1"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"#),
+            }
+        }
+    };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, axum::Router::new().fallback(h)).await.unwrap() });
+    // a two-way link that has seen everything so far, "da" mapped to /cal/da.ics
+    let token = app.state.raw().calendars.get_calendar("alice", &s.privat, true).await.unwrap().synctoken;
+    let (account, link) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    sqlx::query("INSERT INTO practical_remote_accounts (id, principal, base_url, login, secret) VALUES (?, 'alice', ?, 'alice', X'00')").bind(&account).bind(&base).execute(&app.state.db).await.unwrap();
+    sqlx::query("INSERT INTO practical_remote_links (id, account_id, principal, owner, kind, local_id, href, direction, every_min, local_token) VALUES (?, ?, 'alice', 'alice', 'cal', ?, '/cal/', 'both', 5, ?)").bind(&link).bind(&account).bind(&s.privat).bind(token).execute(&app.state.db).await.unwrap();
+    let mine = crate::domain::remote::fingerprint(crate::domain::remote::dav::Kind::Cal, &stored(app, "alice", &s.privat, "da").await.unwrap()).unwrap();
+    crate::domain::remote::map_put(&app.state, &link, &crate::domain::remote::Mapped { object_id: "da".into(), uid: "da".into(), href: "/cal/da.ics".into(), etag: "\"e1\"".into(), mine }).await.unwrap();
+    // deleted locally; back while the round runs (after it read the local changes, before its push)
+    trash(app, "alice", &s.privat, "da").await;
+    let gate = crate::testkit::SyncGate::on(&app.state.db).await;
+    let own = own(app, "alice", &s.privat).await;
+    let rep = gate.write_between(|q| q.contains("calendarobjectchangelog") && q.contains("ROW_NUMBER"), |q| q.contains("practical_remote_objects"), round(app, &link, &base), async { app.state.collections().restore(&own, "da").await.unwrap() }).await;
+    assert_eq!((deletes.load(std::sync::atomic::Ordering::SeqCst), rep.deleted_there), (0, 0), "{rep:?}");
+    assert!(stored(app, "alice", &s.privat, "da").await.is_some());
+    assert_eq!(crate::domain::remote::mapping(&app.state, &link).await.unwrap().len(), 1, "still mapped");
 }

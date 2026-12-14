@@ -38,10 +38,22 @@ pub(super) async fn update_contact(State(state): State<SharedState>, user: Princ
             return Err(AppError::conflict("err-changed-contact"));
         }
         let uid = contacts::parse_vcf(&old)?.get_uid().unwrap_or(&id).to_string();
-        // the card goes along whole: photo and every line the form does not model (`create_contact_from`)
-        let new_id = contacts::create_contact_from(&state, &user, u.input, Some(&uid), Some(&old)).await?;
-        g.object(Store::Ab, &tp, &ta, &new_id);
+        // every refusal the target can be known for comes before anything is deleted: a refusal after the deletion
+        // would delete and restore the source, and a sync round between the two would delete it remotely
+        let target = crate::domain::collections::ensure_addressbook(&state, &user, &tp, &ta, crate::state::Need::Read).await?;
+        crate::domain::collections::ensure_ab_writable(&target)?;
+        let name = contacts::move_name(&state, &target, &uid).await?;
+        // the source goes first, in the version the editor showed (checked in the deletion's transaction): changed
+        // meanwhile, the move is refused with nothing written (as `events::move_to_calendar`; test
+        // `it::api_more::a_contact_move_refused_after_its_source_changed_writes_nothing`)
         crate::domain::collections::delete_object(&state, &user, Store::Ab, &p, &a, &id, Some(&etag)).await?;
+        // the card goes along whole: photo and every line the form does not model (`create_contact_from`)
+        let new_id = match contacts::create_contact_from(&state, &user, u.input, Some(&name), Some(&old)).await {
+            Ok(n) => n,
+            // the copy refused (only a race is left after the checks above): the source back from the trash as it was
+            Err(e) => return Err(events::restore_or_say(&state, &source, &id, (&target, e), true).await),
+        };
+        g.object(Store::Ab, &tp, &ta, &new_id);
         g.commit().await;
         return Ok(Json(Created { id: new_id }));
     }
