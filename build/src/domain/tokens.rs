@@ -55,6 +55,10 @@ pub async fn sweep(state: &AppState) -> AppResult<usize> {
                 let fresh = state.principals().get_app_tokens(&p.id).await?.into_iter().find(|x| x.id == t.id);
                 if fresh.is_some_and(|x| x.last_used.is_none()) {
                     state.principals().remove_app_token(&p.id, &t.id).await?;
+                    // at once, not after the loop (a later `?` would skip it): "never used" is `last_used` NULL, which
+                    // the store may also leave on a token that signed in (its bookkeeping failed), so a change stream
+                    // opened with it ends before its next event, not only at `recheck`
+                    state.guards.access.changed();
                     n += 1;
                 }
             }
@@ -111,6 +115,7 @@ pub async fn delete(state: &AppState, user: &Principal, id: &str) -> AppResult<(
         return Err(AppError::NotFound);
     }
     state.principals().remove_app_token(&user.id, id).await?;
+    state.guards.access.changed(); // a change stream opened with this token ends before its next event
     Ok(())
 }
 

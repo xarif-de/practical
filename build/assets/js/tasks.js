@@ -220,7 +220,7 @@
     ['summary', 'description', 'location', 'start', 'start_all_day', 'due', 'due_all_day', 'status', 'percent', 'completed_at', 'class', 'categories'].forEach(f => { t[f] = d[f]; });
     t.priority = d.priority || 0; if (!t.status) t.status = d.completed_at ? 'COMPLETED' : 'NEEDS-ACTION'; // the list rows' rule (tasks.rs shown_status); the editor's answer keeps a missing STATUS missing
     t.alarms = (d.alarms || []).length; t.links = (d.links || []).length;
-    $('#task-count').textContent = $('#task-count').textContent.replace(/^\d+/, TASKS.filter(isOpen).length);
+    $('#task-count').textContent = $('#task-count').textContent.replace(/^\d+/, () => TASKS.filter(isOpen).length);
     redrawRow(k);
   }
   async function saveCell(el) {
@@ -433,7 +433,7 @@
   // one click or key press is easily an accident: finishing a task asks first (reopening does not)
   async function toggle(k) {
     const t = TASKS.find(x => key(x) === k); if (!t || t.ro) return;
-    if (!isDone(t) && !await askYesNo(T.askDone.replace('%t', t.summary), T.yes, T.no)) return;
+    if (!isDone(t) && !await askYesNo(T.askDone.replace('%t', () => t.summary), T.yes, T.no)) return;
     if (await put(k, { principal: t.principal, cal_id: t.cal_id, summary: t.summary, completed: !isDone(t) })) { if (view === 'table') refresh(k); else reload(); }
   }
   async function setStatus(k, st) {

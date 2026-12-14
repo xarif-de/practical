@@ -129,7 +129,7 @@
     soloEnd();
     if (k.rule) { // the rule editor builds itself from RULES: the kept rule stands in for the stored one while it does
       const stored = RULES[k.rule]; RULES[k.rule] = k.r; openRuleEditor(k.rule); if (stored) RULES[k.rule] = stored; else delete RULES[k.rule];
-      ruleReturn = k.ret || null; ruleBack = ruleBack || k.back || null;
+      ruleReturn = k.ret || null; ruleBack = ruleBack || sameSite(k.back); /* kept work of an older version: checked again */
     } else { fill(k.d, k.date, k.isNew); mode('edit'); }
     baseline = ''; touched = true; updateButtons(); ed.hidden = false; if (k.rule) $('#ed-delete').disabled = !RULES[k.rule]; else dayline(); toast(tr('js-req-restored'));
     if (window.rusticalHost && rusticalHost.restored) rusticalHost.restored(k.rule || k.isNew ? null : f.key.value);
@@ -138,8 +138,10 @@
   // rule(): a rule over a page that loaded the dialog itself (the settings' categories): no way back but closing, the
   // focus into the dialog and, on closing, back to what had it
   window.rusticalEd = { open: openEditor, rule: name => { if (ed.hidden) opener = document.activeElement; openRuleEditor(name); $('#ed-close').focus(); } };
-  // ?back=: a path of this site only, the link may come from anywhere. As auth.rs `safe_redirect`: a leading "/", no
-  // "//", no backslash, tab or newline (the URL parser drops tab/newline: "/\t/evil.example" is "//evil.example"), not /login;
-  // then resolved, and only its path, query and fragment kept if it stays on this origin
-  const sameSite = b => { if (!b || b[0] !== '/' || b.startsWith('//') || b.startsWith('/login') || /[\\\t\n\r]/.test(b)) return null; try { const u = new URL(b, location.origin); return u.origin === location.origin ? u.pathname + u.search + u.hash : null; } catch (_) { return null; } };
+  // ?back=: a path of this site only, the link may come from anywhere. As auth.rs `local_path`: a leading "/", no
+  // backslash or control character (the URL parser drops tab/newline: "/\t/evil.example" is "//evil.example"); then
+  // resolved, and the RESOLVED path checked: dot segments ("/./", "/a/../", "/%2e/") collapse, so "/.//evil.example"
+  // resolves to the path "//evil.example", which `location.href` reads as another host. Kept: path, query, fragment of
+  // a result on this origin that does not start with "//" and is not /login (e2e editor.spec.mjs "rule mode: a back link off this site")
+  const sameSite = b => { if (!b || b[0] !== '/' || /[\\\u0000-\u001f\u007f]/.test(b)) return null; try { const u = new URL(b, location.origin); return u.origin === location.origin && !u.pathname.startsWith('//') && !u.pathname.startsWith('/login') ? u.pathname + u.search + u.hash : null; } catch (_) { return null; } };
   { const sp = new URLSearchParams(location.search), rp = sp.get('rule'); if (rp) { ruleBack = sameSite(sp.get('back')); openRuleEditor(rp); } }

@@ -147,6 +147,7 @@ pub async fn create(state: &AppState, user: &Principal, name: &str) -> AppResult
         let _ = state.principals().remove_principal(&id).await;
         return Err(e.into());
     }
+    state.guards.access.changed(); // the creator's open streams carry the new group's changes
     Ok(id)
 }
 
@@ -164,6 +165,7 @@ pub async fn add_member(state: &AppState, user: &Principal, gid: &str, member: &
         return Ok(());
     }
     state.principals().add_membership(member, gid).await?;
+    state.guards.access.changed(); // the new member's open streams carry the group's changes
     Ok(())
 }
 
@@ -181,6 +183,7 @@ pub async fn remove_member(state: &AppState, user: &Principal, gid: &str, member
         return Ok(RemoveOutcome::GroupTrashed);
     }
     state.principals().remove_membership(member, gid).await?;
+    state.guards.access.changed(); // the member's open streams stop carrying the group's changes
     Ok(RemoveOutcome::Removed)
 }
 
@@ -352,6 +355,7 @@ async fn trash_steps(state: &AppState, gid: &str, claim: &str, cal_ids: &[String
     // all memberships in one transaction; the row records who they were, so a member removed while this ran
     // has no right to the entry
     let removed = state.principals().clear_memberships(gid).await?;
+    state.guards.access.changed(); // the former members' open streams stop carrying the group's changes
     sqlx::query("UPDATE practical_trashed_groups SET members_json = ? WHERE id = ? AND claim = ?").bind(serde_json::to_string(&removed).unwrap()).bind(gid).bind(claim).execute(&state.db).await?;
     Ok(())
 }

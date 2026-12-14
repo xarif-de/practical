@@ -15,7 +15,7 @@
     const t = SC.dataset, parts = [];
     if (f.status.value) parts.push(stText(f.status));
     if (f.transp.value) parts.push(f.transp.value === 'OPAQUE' ? t.tViewOpaque : t.tViewTransparent);
-    if (f.priority.value) parts.push(t.tViewPrio.replace('{n}', stText(f.priority)));
+    if (f.priority.value) parts.push(t.tViewPrio.replace('{n}', () => stText(f.priority)));
     if (f.class.value) parts.push(stText(f.class)); // view mode hides the tiles, the slider too
     $('#ed-status-text').textContent = parts.join(' · ');
   }

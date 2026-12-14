@@ -19,9 +19,9 @@
     if (pt) {
       const P = $('#ed-progress-card').dataset, parts = [];
       if (stVal(f.status)) parts.push(stText(f.status));
-      if (+f.percent.value > 0 && +f.percent.value < 100) parts.push(P.tViewPct.replace('{n}', f.percent.value));
+      if (+f.percent.value > 0 && +f.percent.value < 100) parts.push(P.tViewPct.replace('{n}', () => f.percent.value));
       const [done] = getStamp('completed');
-      if (done) parts.push(P.tViewDone.replace('{at}', fmtDT(done)));
+      if (done) parts.push(P.tViewDone.replace('{at}', () => fmtDT(done)));
       pt.textContent = parts.join(' · ');
     }
     pctOut();

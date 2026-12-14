@@ -103,6 +103,129 @@ async fn a_change_stream_that_falls_behind_asks_for_a_resync() {
     assert_eq!(std::str::from_utf8(&first).unwrap(), "event: resync\ndata: lagged\n\n");
 }
 
+/// Fails on the code before (the memberships were read once, when the stream opened): a member removed from a group
+/// went on receiving its changes on an open tab, and a stream outlived its session's logout. Each "not sent" is shown
+/// by the next frame being a later change of the user's own (no waiting for silence).
+#[tokio::test]
+async fn the_change_stream_follows_logout_and_membership() {
+    use rustical_store::auth::AuthenticationProvider;
+    let next = sse_next;
+    let s = seed().await;
+    let mut alice = s.app.login("alice").await;
+    let mut bob = s.app.login("bob").await;
+    let token = crate::domain::tokens::create(&s.app.state, &s.app.principal("bob").await, "test").await.unwrap();
+    let basic = { use base64ct::Encoding; format!("Basic {}", base64ct::Base64::encode_string(format!("bob:{token}").as_bytes())) };
+    let open = |auth: (&'static str, String)| sse_open(&s.app, auth);
+    let send = |principal: &str, cal: &str, synctoken: i64| sse_send(&s.app, principal, cal, synctoken);
+    let (bobs, fam) = (s.app.calendar("bob", "Bobs", "#0a84ff", &["VEVENT"]).await, s.familie.clone());
+    let mut tab = open(("cookie", bob.cookie_header())).await;
+    send("group.familie", &fam, 1);
+    assert!(next(&mut tab).await.unwrap().contains("\"principal\":\"group.familie\""), "control: a member gets the group's change");
+    // removed through the settings page (alice): the group's next change is not sent, bob's own still is
+    let r = alice.post_form("/settings/groups/group.familie/members/bob/remove", &[]).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    send("group.familie", &fam, 2);
+    send("bob", &bobs, 3);
+    let f = next(&mut tab).await.unwrap();
+    assert!(f.contains("\"synctoken\":3") && !f.contains("group.familie"), "{f}");
+    // added again (the stream picks it up at once), then removed behind PractiCal's back (RustiCal's frontend): the
+    // epoch does not move, the check every `recheck` (here: every event) finds it
+    crate::domain::groups::add_member(&s.app.state, &s.app.principal("alice").await, "group.familie", "bob").await.unwrap();
+    send("group.familie", &fam, 4);
+    assert!(next(&mut tab).await.unwrap().contains("\"synctoken\":4"), "a member again");
+    s.app.state.principals().remove_membership("bob", "group.familie").await.unwrap();
+    s.app.state.guards.access.set_recheck(std::time::Duration::ZERO);
+    send("group.familie", &fam, 5);
+    send("bob", &bobs, 6);
+    let f = next(&mut tab).await.unwrap();
+    assert!(f.contains("\"synctoken\":6"), "{f}");
+    // logout: the session's stream says `auth` (popovers-stream.js: to the login, no reconnect) and ends; a stream on an
+    // app token (no session) goes on
+    let mut script = open(("authorization", basic)).await;
+    let csrf = bob.csrf.clone();
+    assert_eq!(bob.post_form_raw("/logout", &[("csrf", &csrf)]).await.status, StatusCode::SEE_OTHER);
+    send("bob", &bobs, 7);
+    assert_eq!(next(&mut tab).await.as_deref(), Some("event: auth\ndata: login\n\n"));
+    assert_eq!(next(&mut tab).await, None, "the stream ended");
+    assert!(next(&mut script).await.unwrap().contains("\"synctoken\":7"), "the app token's stream goes on");
+}
+
+type SseBody = axum::body::BodyDataStream;
+
+/// `/api/changes` opened with one header (`cookie` or `authorization`).
+async fn sse_open(app: &TestApp, auth: (&'static str, String)) -> SseBody {
+    use tower::ServiceExt;
+    let req = axum::http::Request::builder().uri("/api/changes").header("accept", "text/event-stream").header(auth.0, auth.1).body(Body::empty()).unwrap();
+    let r = app.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    r.into_body().into_data_stream()
+}
+
+/// The stream's next frame, `None` once it ended.
+async fn sse_next(body: &mut SseBody) -> Option<String> {
+    use futures_util::StreamExt;
+    let f = tokio::time::timeout(std::time::Duration::from_secs(5), body.next()).await.expect("a frame or the end");
+    f.map(|b| String::from_utf8(b.unwrap().to_vec()).unwrap())
+}
+
+fn sse_send(app: &TestApp, principal: &str, cal: &str, synctoken: i64) {
+    let _ = app.state.changes.send(crate::state::ChangeEvent { kind: "calendar", principal: principal.into(), id: cal.into(), synctoken });
+}
+
+/// Fails on the code before: trashing a group (its last member leaving, or "delete") and restoring it did not tell open
+/// streams, a deleted app token left its stream running, and a change between the sign-in and the stream's start went
+/// unseen until `recheck`. `recheck` stays at its 60 s: each case is the epoch's (or the first event's) doing.
+#[tokio::test]
+async fn the_change_stream_follows_trash_restore_and_token_revocation() {
+    use rustical_store::auth::AuthenticationProvider;
+    let s = seed().await;
+    let (alice, bob) = (s.app.principal("alice").await, s.app.login("bob").await);
+    let (bobs, fam) = (s.app.calendar("bob", "Bobs", "#0a84ff", &["VEVENT"]).await, s.familie.clone());
+    let send = |principal: &str, cal: &str, synctoken: i64| sse_send(&s.app, principal, cal, synctoken);
+    let mut tab = sse_open(&s.app, ("cookie", bob.cookie_header())).await;
+    send("group.familie", &fam, 1);
+    assert!(sse_next(&mut tab).await.unwrap().contains("\"synctoken\":1"), "control: a member");
+    // trashed: the memberships go (`clear_memberships`), so do the group's changes
+    crate::domain::groups::trash(&s.app.state, &alice, "group.familie", None).await.unwrap();
+    send("group.familie", &fam, 2);
+    send("bob", &bobs, 3);
+    let f = sse_next(&mut tab).await.unwrap();
+    assert!(f.contains("\"synctoken\":3"), "trashed: {f}");
+    // restored: they come back
+    crate::domain::groups::restore(&s.app.state, &alice, "group.familie").await.unwrap();
+    send("group.familie", &fam, 4);
+    assert!(sse_next(&mut tab).await.unwrap().contains("\"synctoken\":4"), "restored");
+    // a stream opened, then the membership removed behind PractiCal's back (no epoch move): its first event is checked
+    let mut late = sse_open(&s.app, ("cookie", bob.cookie_header())).await;
+    s.app.state.principals().remove_membership("bob", "group.familie").await.unwrap();
+    send("group.familie", &fam, 5);
+    send("bob", &bobs, 6);
+    let f = sse_next(&mut late).await.unwrap();
+    assert!(f.contains("\"synctoken\":6"), "first event: {f}");
+    s.app.state.principals().add_membership("bob", "group.familie").await.unwrap();
+    // app tokens: one for bob himself, one acting for the group (`bob$group.familie`, rustical_store's middleware)
+    let token = crate::domain::tokens::create(&s.app.state, &s.app.principal("bob").await, "test").await.unwrap();
+    let basic = |user: &str| { use base64ct::Encoding; format!("Basic {}", base64ct::Base64::encode_string(format!("{user}:{token}").as_bytes())) };
+    let mut script = sse_open(&s.app, ("authorization", basic("bob"))).await;
+    let mut as_group = sse_open(&s.app, ("authorization", basic("bob$group.familie"))).await;
+    send("group.familie", &fam, 7);
+    assert!(sse_next(&mut script).await.unwrap().contains("\"synctoken\":7"));
+    assert!(sse_next(&mut as_group).await.unwrap().contains("\"synctoken\":7"));
+    // bob leaves the group: the stream acting for it ends, his own goes on
+    crate::domain::groups::remove_member(&s.app.state, &alice, "group.familie", "bob").await.unwrap();
+    send("group.familie", &fam, 8);
+    send("bob", &bobs, 9);
+    assert_eq!(sse_next(&mut as_group).await.as_deref(), Some("event: auth\ndata: login\n\n"));
+    assert_eq!(sse_next(&mut as_group).await, None);
+    assert!(sse_next(&mut script).await.unwrap().contains("\"synctoken\":9"));
+    // the token deleted (settings › devices): its stream ends
+    let id = crate::domain::tokens::list(&s.app.state, &s.app.principal("bob").await).await.unwrap().into_iter().find(|t| t.name == "test").unwrap().id;
+    crate::domain::tokens::delete(&s.app.state, &s.app.principal("bob").await, &id).await.unwrap();
+    send("bob", &bobs, 10);
+    assert_eq!(sse_next(&mut script).await.as_deref(), Some("event: auth\ndata: login\n\n"));
+    assert_eq!(sse_next(&mut script).await, None, "the stream ended");
+}
+
 /// Fails on the code before (no check): a database whose practical_* schema differs from what the
 /// migrations build, or that a newer binary migrated, is refused at start.
 #[tokio::test]
@@ -468,4 +591,36 @@ async fn migration_15_repairs_the_category_rule_key_and_leaves_a_correct_table_a
     sqlx::query("DELETE FROM practical_migrations WHERE version = 15").execute(db).await.unwrap();
     crate::db::migrate(db).await.unwrap();
     assert_eq!(cookie().await, before);
+}
+
+/// Fails on the code before: a Basic header AuthenticationLayer does not accept for the stream's principal (`bob$alice`:
+/// alice is no group of bob's, the layer keeps the session's principal) made the stream a token stream all the same —
+/// alice's own stream said `auth` at its first event, and bob's no longer ended with his logout.
+#[tokio::test]
+async fn the_change_stream_takes_a_basic_header_only_where_the_sign_in_did() {
+    let s = seed().await;
+    let (alice, mut bob) = (s.app.login("alice").await, s.app.login("bob").await);
+    let bobs = s.app.calendar("bob", "Bobs", "#0a84ff", &["VEVENT"]).await;
+    let token = crate::domain::tokens::create(&s.app.state, &s.app.principal("bob").await, "test").await.unwrap();
+    let basic = { use base64ct::Encoding; format!("Basic {}", base64ct::Base64::encode_string(format!("bob$alice:{token}").as_bytes())) };
+    let open = |cookie: String| {
+        let (router, basic) = (s.app.router.clone(), basic.clone());
+        async move {
+            use tower::ServiceExt;
+            let req = axum::http::Request::builder().uri("/api/changes").header("accept", "text/event-stream").header("cookie", cookie).header("authorization", basic).body(Body::empty()).unwrap();
+            let r = router.oneshot(req).await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+            r.into_body().into_data_stream()
+        }
+    };
+    let mut a = open(alice.cookie_header()).await;
+    let mut b = open(bob.cookie_header()).await;
+    sse_send(&s.app, "alice", &s.privat, 1);
+    assert!(sse_next(&mut a).await.unwrap().contains("\"synctoken\":1"), "alice's stream is her session's");
+    sse_send(&s.app, "bob", &bobs, 2);
+    assert!(sse_next(&mut b).await.unwrap().contains("\"synctoken\":2"));
+    let csrf = bob.csrf.clone();
+    assert_eq!(bob.post_form_raw("/logout", &[("csrf", &csrf)]).await.status, StatusCode::SEE_OTHER);
+    sse_send(&s.app, "bob", &bobs, 3);
+    assert_eq!(sse_next(&mut b).await.as_deref(), Some("event: auth\ndata: login\n\n"), "bob's stream is his session's: it ends with it");
 }

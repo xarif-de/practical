@@ -306,6 +306,8 @@ fn build_router(state: &SharedState) -> Result<Router, String> {
 fn build_router_with(state: &SharedState, session_store: sessions::DbStore) -> Result<Router, String> {
     let lifetime = tower_sessions::cookie::time::Duration::hours(state.config.session_hours);
     let activity = sessions::Activity::new(session_store.clone(), lifetime);
+    // the change stream checks its session again while it runs (`routes::api::changes`)
+    let store_ext = axum::Extension(session_store.clone());
     let session_layer = SessionManagerLayer::new(session_store)
         .with_name("practical_session")
         .with_secure(state.config.cookie_secure())
@@ -338,6 +340,7 @@ fn build_router_with(state: &SharedState, session_store: sessions::DbStore) -> R
         .layer(AuthenticationLayer::new(state.principals().clone()))
         .layer(axum::middleware::from_fn_with_state(activity, sessions::activity))
         .layer(session_layer)
+        .layer(store_ext)
         // inside the compression: the tag is taken of the identity body (and br made of it), the 304 has none
         .layer(axum::middleware::from_fn(etag::revalidate))
         // gzip for what etag::revalidate did not already encode as brotli (a client without br, other types)

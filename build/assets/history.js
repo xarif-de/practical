@@ -476,7 +476,7 @@
     function table(c, p) {
       const nowOf = (el, k) => { if (!p) return undefined; const x = p.now.find(n => n[0] === el && (n[1] === k || n[1] === '')); return x ? (x[1] === '' ? null : x[2]) : undefined; };
       const head = `<thead><tr><th></th><th>${esc(S('col-before'))}</th><th>${esc(S('col-after'))}</th><th>${esc(S('col-now'))}</th></tr></thead>`;
-      if (isBulk(c)) return `<table class="hxc-tab">${head.replace('<th></th>', `<th>${esc(S('col-el'))}</th>`)}<tbody>${c.items.map(it => {
+      if (isBulk(c)) return `<table class="hxc-tab">${head.replace('<th></th>', () => `<th>${esc(S('col-el'))}</th>`)}<tbody>${c.items.map(it => {
         const e = els[it.el] || {}, a = it.attrs.find(x => x[0] !== 'SUMMARY' && x[0] !== 'FN') || [];
         const upd = it.act === 'update' || it.act === 'move';
         // taken over: the object was made before, when its own text says

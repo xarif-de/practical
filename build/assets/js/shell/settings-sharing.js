@@ -12,8 +12,8 @@
     const r = await practical.req('/api/sharee?q=' + encodeURIComponent(input.value.trim()), { headers: { Accept: 'application/json' } });
     if (!r.ok) { toast(r.msg || tr('js-req-server')); return; }
     const s = r.data;
-    let text = t.tConfirm.replace('%name', s.id ? `${s.name} (${s.id})` : s.name);
-    if (s.group) text += ' ' + t.tGroup + (s.members ? ' ' + t.tMembers.replace('%list', s.members.join(', ')) : '');
+    let text = t.tConfirm.replace('%name', () => s.id ? `${s.name} (${s.id})` : s.name);
+    if (s.group) text += ' ' + t.tGroup + (s.members ? ' ' + t.tMembers.replace('%list', () => s.members.join(', ')) : '');
     if (!(await ask(text))) return;
     input.value = s.id || input.value.trim();
     form.dataset.confirmed = '1';
