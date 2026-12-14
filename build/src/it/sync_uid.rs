@@ -553,10 +553,13 @@ async fn a_sharees_move_back_onto_the_owners_trash_says_why() {
         let r = move_to(&mut erin, &format!("/api/events/group.team/{}/{src}", w.team_copy), "erin", &mine).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
         let id = r.json()["id"].as_str().unwrap().to_string();
+        let before = app.state.raw().calendars.get_calendar("erin", &mine, true).await.unwrap().synctoken;
         let r = move_to(&mut erin, &format!("/api/events/erin/{mine}/{id}"), "group.team", &w.team_copy).await;
         assert_eq!((r.status, r.body.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "Der Besitzer dieses Kalenders hat den Termin noch im Papierkorb, und über eine Freigabe lässt er sich von dort nicht zurückholen. Der Besitzer kann ihn unter „Änderungen“ wiederherstellen; deine Kopie kannst du danach löschen."), "{src}");
-        // the source was deleted before the copy was refused: back from the trash, live
+        // refused before the source was touched (a delete and restore would move its synctoken, and a sync round between
+        // the two would delete it remotely)
         assert_eq!(rows(app, "erin", &mine, &[if src == "plan" { "plan" } else { "other-uid" }]).await, [row(&id, if src == "plan" { "plan" } else { "other-uid" }, false)], "{src}: stays in erin's calendar");
+        assert_eq!(app.state.raw().calendars.get_calendar("erin", &mine, true).await.unwrap().synctoken, before, "{src}: the source untouched");
     }
     // what the message says: bob restores it under "Changes" (the undo of erin's move out)
     let mut bob = app.login("bob").await;
@@ -564,4 +567,82 @@ async fn a_sharees_move_back_onto_the_owners_trash_says_why() {
     let out = h["changes"].as_array().unwrap().iter().find(|c| c["who"] == "erin" && c["items"][0]["act"] == "delete").expect("erin's move out in bob's changes")["id"].as_i64().unwrap();
     bob.json(Method::POST, &format!("/api/history/{out}/undo"), json!({})).await.ok();
     assert!(stored(app, "bob", &w.team, "plan").await.is_some(), "restored");
+}
+
+/// A copy the target refuses after the source was deleted (only a race is left: here a trigger makes the write fail)
+/// puts the source back; if even that fails, the answer says where the event is (the trash) and who can restore it.
+#[tokio::test]
+async fn a_move_whose_copy_fails_puts_the_source_back_or_says_where_it_is() {
+    let s = seed().await;
+    let app = &s.app;
+    let mut c = app.login("alice").await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE TRIGGER no_copy BEFORE INSERT ON calendarobjects WHEN NEW.cal_id = '{}' BEGIN SELECT RAISE(ABORT, 'injected'); END", s.arbeit))).execute(&app.state.db).await.unwrap();
+    app.put_ics("alice", &s.privat, "zurueck", &ev("zurueck", "Zurück")).await;
+    let r = move_to(&mut c, &format!("/api/events/alice/{}/zurueck", s.privat), "alice", &s.arbeit).await;
+    assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", r.body);
+    assert_eq!(rows(app, "alice", &s.privat, &["zurueck"]).await, [row("zurueck", "zurueck", false)], "back, live");
+    // the restore fails too
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE TRIGGER no_restore BEFORE UPDATE ON calendarobjects WHEN NEW.cal_id = '{}' AND OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL BEGIN SELECT RAISE(ABORT, 'injected'); END", s.privat))).execute(&app.state.db).await.unwrap();
+    let r = move_to(&mut c, &format!("/api/events/alice/{}/zurueck", s.privat), "alice", &s.arbeit).await;
+    assert_eq!((r.status, r.body.as_str()), (StatusCode::INTERNAL_SERVER_ERROR, "Das Verschieben ist fehlgeschlagen, und der Eintrag ließ sich nicht an seinen Platz zurücklegen: Er liegt jetzt im Papierkorb seines Kalenders oder Adressbuchs. Der Besitzer kann ihn unter „Änderungen“ wiederherstellen."));
+    assert_eq!(rows(app, "alice", &s.privat, &["zurueck"]).await, [row("zurueck", "zurueck", true)], "in the trash");
+}
+
+/// A UID that is no plain name (spaces, a slash) gives the copy the uploader's name for it (`uploader::object_id`), not
+/// the raw UID.
+#[tokio::test]
+async fn a_moved_event_with_an_unusual_uid_takes_the_uploaders_name() {
+    let s = seed().await;
+    let app = &s.app;
+    let mut c = app.login("alice").await;
+    app.put_ics("alice", &s.privat, "odd", &ev("a b/c", "Seltsam")).await;
+    let r = move_to(&mut c, &format!("/api/events/alice/{}/odd", s.privat), "alice", &s.arbeit).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.json()["id"].as_str().unwrap(), crate::domain::uploader::object_id("a b/c"));
+    assert!(r.json()["id"].as_str().unwrap().starts_with("u-"));
+}
+
+/// A two-way sync round that read an object as gone locally while it came back before the push (a refused move restores
+/// its source from the trash) sends no DELETE: the object stays mapped on the server, and its return is the next
+/// round's change.
+#[tokio::test]
+async fn a_local_object_back_before_the_push_is_not_deleted_remotely() {
+    use axum::response::IntoResponse;
+    let s = seed().await;
+    let app = &s.app;
+    app.put_ics("alice", &s.privat, "da", &ev("da", "Da")).await;
+    let deletes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let d2 = deletes.clone();
+    let h = move |req: axum::extract::Request| {
+        let deletes = d2.clone();
+        async move {
+            let ms = |inner: &str| (StatusCode::MULTI_STATUS, [("content-type", "application/xml")], format!(r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">{inner}</d:multistatus>"#)).into_response();
+            match (req.method().as_str(), req.headers().get("depth").and_then(|v| v.to_str().ok())) {
+                ("DELETE", _) => {
+                    deletes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    StatusCode::NO_CONTENT.into_response()
+                }
+                (_, Some("0")) => ms(r#"<d:response><d:href>/cal/</d:href><d:propstat><d:prop><d:sync-token>tok-1</d:sync-token></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"#),
+                _ => ms(r#"<d:response><d:href>/cal/</d:href><d:propstat><d:prop/><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/da.ics</d:href><d:propstat><d:prop><d:getetag>"e1"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"#),
+            }
+        }
+    };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, axum::Router::new().fallback(h)).await.unwrap() });
+    // a two-way link that has seen everything so far, "da" mapped to /cal/da.ics
+    let token = app.state.raw().calendars.get_calendar("alice", &s.privat, true).await.unwrap().synctoken;
+    let (account, link) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    sqlx::query("INSERT INTO practical_remote_accounts (id, principal, base_url, login, secret) VALUES (?, 'alice', ?, 'alice', X'00')").bind(&account).bind(&base).execute(&app.state.db).await.unwrap();
+    sqlx::query("INSERT INTO practical_remote_links (id, account_id, principal, owner, kind, local_id, href, direction, every_min, local_token) VALUES (?, ?, 'alice', 'alice', 'cal', ?, '/cal/', 'both', 5, ?)").bind(&link).bind(&account).bind(&s.privat).bind(token).execute(&app.state.db).await.unwrap();
+    let mine = crate::domain::remote::fingerprint(crate::domain::remote::dav::Kind::Cal, &stored(app, "alice", &s.privat, "da").await.unwrap()).unwrap();
+    crate::domain::remote::map_put(&app.state, &link, &crate::domain::remote::Mapped { object_id: "da".into(), uid: "da".into(), href: "/cal/da.ics".into(), etag: "\"e1\"".into(), mine }).await.unwrap();
+    // deleted locally; back while the round runs (after it read the local changes, before its push)
+    trash(app, "alice", &s.privat, "da").await;
+    let gate = crate::testkit::SyncGate::on(&app.state.db).await;
+    let own = own(app, "alice", &s.privat).await;
+    let rep = gate.write_between(|q| q.contains("calendarobjectchangelog") && q.contains("ROW_NUMBER"), |q| q.contains("practical_remote_objects"), round(app, &link, &base), async { app.state.collections().restore(&own, "da").await.unwrap() }).await;
+    assert_eq!((deletes.load(std::sync::atomic::Ordering::SeqCst), rep.deleted_there), (0, 0), "{rep:?}");
+    assert!(stored(app, "alice", &s.privat, "da").await.is_some());
+    assert_eq!(crate::domain::remote::mapping(&app.state, &link).await.unwrap().len(), 1, "still mapped");
 }

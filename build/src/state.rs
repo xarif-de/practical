@@ -740,20 +740,14 @@ impl Collections<'_> {
         if !a.is_own() {
             return Ok(None);
         }
-        self.holder_of_uid(a, uid).await
+        self.uid_holder(a, uid).await
     }
 
-    /// [`Self::id_of_uid`] in the calendar behind `a`, through a share too (the owner's rows).
-    async fn holder_of_uid(&self, a: &Authorized, uid: &str) -> AppResult<Option<(String, bool)>> {
+    /// [`Self::id_of_uid`] in the calendar behind `a`, through a share too (the owner's rows: what a sharee's write of
+    /// `uid` is refused for, `CopyRule::TrashHref` / `ForeignUid`).
+    pub async fn uid_holder(&self, a: &Authorized, uid: &str) -> AppResult<Option<(String, bool)>> {
         let row = sqlx::query("SELECT id, deleted_at IS NOT NULL AS trashed FROM calendarobjects WHERE principal = ? AND cal_id = ? AND uid = ?").bind(a.owner()).bind(a.id()).bind(uid).fetch_optional(&self.0.db).await?;
         Ok(row.map(|r| (sqlx::Row::get(&r, "id"), sqlx::Row::get(&r, "trashed"))))
-    }
-
-    /// Whether `a`'s owner keeps `uid` in the trash bin of `a`'s calendar — through a share too, where [`Self::id_of_uid`]
-    /// answers None: what a sharee's write of that UID is refused for (`CopyRule::TrashHref` under its id, `ForeignUid`
-    /// under another), so a refused move can say so.
-    pub async fn owner_trash_holds(&self, a: &Authorized, uid: &str) -> AppResult<bool> {
-        Ok(self.holder_of_uid(a, uid).await?.is_some_and(|(_, trashed)| trashed))
     }
 
     /// Every UID `a` holds in its trash bin, with the id it holds it under (uid → id): what [`Self::id_of_uid`] answers
@@ -791,6 +785,17 @@ impl Collections<'_> {
         let if_match = etag.and_then(|e| e.parse::<rustical_store::shared::ETag>().ok()).map(IfMatch::from);
         let pre = Preconditions { if_match: if_match.as_ref(), if_none_match: None };
         rustical_store::shared::put_address_object(&*self.0.addressbooks, &*self.0.shares, &a.resolved, object_id, object, overwrite, pre).await.map_err(write_error)
+    }
+
+    /// The card `a`'s address book has under `id`, live or trashed: None = none; Some(None) = one the parser rejects;
+    /// Some(Some(uid)) = one of that UID (through a share: the owner's).
+    pub async fn address_name(&self, a: &Authorized, id: &str) -> AppResult<Option<Option<String>>> {
+        match AddressbookReadStore::get_object(&*self.0.addressbooks, a.owner(), a.id(), id, true).await {
+            Err(rustical_store::Error::NotFound) => Ok(None),
+            Err(rustical_store::Error::IcalError(_)) => Ok(Some(None)),
+            Err(e) => Err(e.into()),
+            Ok(o) => Ok(Some(crate::domain::contacts::parse_vcf(o.get_vcf()).ok().and_then(|c| c.get_uid().map(str::to_string)))),
+        }
     }
 
     /// [`Self::restore`] for a card: a contact move whose copy the target refused.

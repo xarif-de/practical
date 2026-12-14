@@ -330,7 +330,7 @@ pub fn object_id(uid: &str) -> String {
 }
 
 /// The digest form of [`object_id`], also the fallback when the plain form is taken by an object of another UID.
-pub(crate) fn digest_id(uid: &str) -> String {
+fn digest_id(uid: &str) -> String {
     use sha2::Digest;
     format!("u-{}", sha2::Sha256::digest(uid.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
@@ -339,8 +339,15 @@ pub(crate) fn digest_id(uid: &str) -> String {
 /// the calendar holds (live or trashed) or this upload already writes — an id of another UID's object would overwrite
 /// it, and two puts of one id keep only the last (it::sync_uid::the_uploader_never_writes_two_uids_under_one_id).
 fn free_id(uid: &str, taken: &HashSet<String>) -> String {
+    let digest = digest_id(uid);
+    id_candidates(uid).find(|id| !taken.contains(id)).unwrap_or(digest)
+}
+
+/// The names [`free_id`] tries for `uid`, in order: [`object_id`], its digest form, that with a counter.
+pub(crate) fn id_candidates(uid: &str) -> impl Iterator<Item = String> {
     let (plain, digest) = (object_id(uid), digest_id(uid));
-    [plain, digest.clone()].into_iter().chain((2..).map(|n| format!("{digest}-{n}"))).find(|id| !taken.contains(id)).unwrap_or(digest)
+    let first = (plain != digest).then_some(plain);
+    first.into_iter().chain(std::iter::once(digest.clone())).chain((2..).map(move |n| format!("{digest}-{n}")))
 }
 
 /// Checks one event of a snapshot: a parseable VCALENDAR whose one UID is `uid`, an event.

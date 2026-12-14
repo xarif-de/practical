@@ -393,6 +393,7 @@ err-changed-event = L'événement a été modifié ailleurs – rechargez la pag
 err-move-uid = Le calendrier cible contient déjà cet événement (même UID). Le déplacement a été annulé.
 err-move-uid-contact = Le carnet d'adresses cible contient déjà ce contact (même UID). Le déplacement a été annulé.
 err-move-owner-trash = Le propriétaire de ce calendrier a encore cet événement dans sa corbeille, et un partage ne peut pas l'en sortir. Le propriétaire peut le rétablir dans « Modifications » ; vous pourrez ensuite supprimer votre copie.
+err-move-restore-failed = Le déplacement a échoué et l'élément n'a pas pu être remis en place : il se trouve maintenant dans la corbeille de son calendrier ou carnet d'adresses. Son propriétaire peut le rétablir dans « Modifications ».
 err-contact-date = Date non valide : { $date }
 err-purge-not-trashed = Seuls les éléments de la corbeille peuvent être supprimés définitivement.
 err-occurrence-move = Une occurrence seule reste dans l’agenda de sa série.

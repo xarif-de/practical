@@ -523,14 +523,53 @@ async fn a_contact_move_refused_after_its_source_changed_writes_nothing() {
         let nid = r.json()["id"].as_str().unwrap().to_string();
         assert!(c.get_json(&format!("/api/contacts/{tp}/{tpa}/{nid}")).await.ok().body.contains("Anderswo"), "{id}");
     }
-    // a target refusing the copy after the source was deleted (the UID live there under another name): the source back
+    // a target holding the UID live under another name refuses before the source is touched (a delete and restore would
+    // move its synctoken, and a sync round between the two would delete it remotely)
     app.put_vcf("alice", &w.s.freunde, "c-twice", &vcf("c-twice", "Zweimal")).await;
     app.put_vcf("alice", &other, "elsewhere", &vcf("c-twice", "Zweimal")).await;
+    let before = state_of("alice", w.s.freunde.clone(), "c-twice").await;
     let mut c = app.login("alice").await;
     let path = format!("/api/contacts/alice/{}/c-twice", w.s.freunde);
     let mut d = c.get_json(&path).await.ok().json();
     d["ab_id"] = json!(other);
     let r = c.json(Method::PUT, &path, d).await;
     assert_eq!((r.status, r.body.as_str()), (StatusCode::CONFLICT, "Im Ziel-Adressbuch gibt es diesen Kontakt schon (gleiche UID). Verschieben abgebrochen."));
-    assert_eq!(state_of("alice", w.s.freunde.clone(), "c-twice").await.0, [(vcf("c-twice", "Zweimal"), None)], "the source live again");
+    assert_eq!(state_of("alice", w.s.freunde.clone(), "c-twice").await, before, "the source untouched");
+}
+
+/// A moved contact keeps its UID and never replaces another card named like it: a trashed card of another UID under
+/// that name stays as it was (the store replaces by name, whatever the UID), a live one of another UID too — the moved
+/// card takes a free name instead of a new UID; a trashed card of the same UID (moved out before) is brought back.
+#[tokio::test]
+async fn a_moved_contact_keeps_its_uid_and_never_replaces_another_card() {
+    let s = seed().await;
+    let app = &s.app;
+    let other = app.addressbook("alice", "Arbeit", "#000000").await;
+    let own = app.state.collections().own_addressbook("alice", &other, false).await.unwrap().0;
+    let vcf = |uid: &str, fn_: &str| format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:{fn_}\r\nN:;{fn_};;;\r\nEND:VCARD\r\n");
+    let row = |ab: String, id: String| async move { sqlx::query_as::<_, (String, Option<String>)>("SELECT vcf, deleted_at FROM addressobjects WHERE principal = 'alice' AND addressbook_id = ? AND id = ?").bind(ab).bind(id).fetch_optional(&app.state.db).await.unwrap() };
+    let mut c = app.login("alice").await;
+    for (uid, how) in [("k-trash", "trashed"), ("k-live", "live"), ("k-mine", "same uid")] {
+        let other_uid = if how == "same uid" { uid.to_string() } else { format!("fremd-{uid}") };
+        app.put_vcf("alice", &other, uid, &vcf(&other_uid, "Fremd")).await;
+        if how != "live" {
+            app.state.collections().delete_address_object(&own, uid, None).await.unwrap();
+        }
+        let held = row(other.clone(), uid.to_string()).await;
+        app.put_vcf("alice", &s.freunde, uid, &vcf(uid, "Wandert")).await;
+        let path = format!("/api/contacts/alice/{}/{uid}", s.freunde);
+        let mut d = c.get_json(&path).await.ok().json();
+        d["ab_id"] = json!(other);
+        let r = c.json(Method::PUT, &path, d).await;
+        assert_eq!(r.status, StatusCode::OK, "{how}: {}", r.body);
+        let id = r.json()["id"].as_str().unwrap().to_string();
+        let moved = c.get_json(&format!("/api/contacts/alice/{other}/{id}/vcf")).await.ok().body.clone();
+        assert!(moved.contains(&format!("UID:{uid}")) && moved.contains("Wandert"), "{how}: the UID kept: {moved}");
+        if how == "same uid" {
+            assert_eq!(id, uid, "{how}: its trashed card brought back under its name");
+        } else {
+            assert_ne!(id, uid, "{how}: a free name");
+            assert_eq!(row(other.clone(), uid.to_string()).await, held, "{how}: the other card as it was");
+        }
+    }
 }
