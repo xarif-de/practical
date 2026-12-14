@@ -592,3 +592,35 @@ async fn migration_15_repairs_the_category_rule_key_and_leaves_a_correct_table_a
     crate::db::migrate(db).await.unwrap();
     assert_eq!(cookie().await, before);
 }
+
+/// Fails on the code before: a Basic header AuthenticationLayer does not accept for the stream's principal (`bob$alice`:
+/// alice is no group of bob's, the layer keeps the session's principal) made the stream a token stream all the same —
+/// alice's own stream said `auth` at its first event, and bob's no longer ended with his logout.
+#[tokio::test]
+async fn the_change_stream_takes_a_basic_header_only_where_the_sign_in_did() {
+    let s = seed().await;
+    let (alice, mut bob) = (s.app.login("alice").await, s.app.login("bob").await);
+    let bobs = s.app.calendar("bob", "Bobs", "#0a84ff", &["VEVENT"]).await;
+    let token = crate::domain::tokens::create(&s.app.state, &s.app.principal("bob").await, "test").await.unwrap();
+    let basic = { use base64ct::Encoding; format!("Basic {}", base64ct::Base64::encode_string(format!("bob$alice:{token}").as_bytes())) };
+    let open = |cookie: String| {
+        let (router, basic) = (s.app.router.clone(), basic.clone());
+        async move {
+            use tower::ServiceExt;
+            let req = axum::http::Request::builder().uri("/api/changes").header("accept", "text/event-stream").header("cookie", cookie).header("authorization", basic).body(Body::empty()).unwrap();
+            let r = router.oneshot(req).await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+            r.into_body().into_data_stream()
+        }
+    };
+    let mut a = open(alice.cookie_header()).await;
+    let mut b = open(bob.cookie_header()).await;
+    sse_send(&s.app, "alice", &s.privat, 1);
+    assert!(sse_next(&mut a).await.unwrap().contains("\"synctoken\":1"), "alice's stream is her session's");
+    sse_send(&s.app, "bob", &bobs, 2);
+    assert!(sse_next(&mut b).await.unwrap().contains("\"synctoken\":2"));
+    let csrf = bob.csrf.clone();
+    assert_eq!(bob.post_form_raw("/logout", &[("csrf", &csrf)]).await.status, StatusCode::SEE_OTHER);
+    sse_send(&s.app, "bob", &bobs, 3);
+    assert_eq!(sse_next(&mut b).await.as_deref(), Some("event: auth\ndata: login\n\n"), "bob's stream is his session's: it ends with it");
+}

@@ -60,6 +60,11 @@ pub async fn sweep(state: &AppState) -> AppResult<usize> {
             }
         }
     }
+    if n > 0 {
+        // "never used" is `last_used` NULL, which the store may also leave on a token that signed in (its bookkeeping
+        // failed): a change stream opened with one ends before its next event, not only at `recheck`
+        state.guards.access.changed();
+    }
     Ok(n)
 }
 
