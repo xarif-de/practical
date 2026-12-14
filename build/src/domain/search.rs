@@ -116,7 +116,8 @@ pub struct EventHit {
     pub time: String,
     pub color: String,
     pub cal_name: String,
-    /// occurrences in the searched window (±2 years); > 1 for a series
+    /// occurrences in the searched window (±2 years) with the document's texts (one changed on its own has its own
+    /// hit, `search::index` `alt_doc`); > 1 for a series
     pub count: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub why: Vec<Why>,

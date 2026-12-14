@@ -12,8 +12,8 @@
 use super::*;
 
 /// The RECURRENCE-ID (an instant, `When::instant`) of the occurrence that starts at `at` in the user's zone: an override
-/// first (moved days away from its RECURRENCE-ID, the window below would not reach it: the expansion emits an override
-/// only beside its rule instance, `ical::expand_recurrence`), else as the expansion runs the rule around `at`.
+/// first (by its own start, without expanding), else as the expansion runs the rule around `at` (a THISANDFUTURE
+/// shift included: `ical::each_occurrence`).
 pub(super) fn occurrence_rid(main: &caldata::IcalEvent, overrides: &[caldata::IcalEvent], at: NaiveDateTime, tz: chrono_tz::Tz) -> Option<When> {
     let rid_of = |e: &caldata::IcalEvent| ical::prop(e, "RECURRENCE-ID").and_then(|r| When::parse(&r.value).map(|w| w.instant(r.params.get_param("TZID").and_then(|z| ical::parse_tz(z)))));
     match overrides.iter().find(|o| ical::local(&o.dtstart.0, tz).0 == at) {
@@ -68,7 +68,11 @@ pub(super) fn occurrence_ics(ics: &str, rid: When, dur: Duration, tz: chrono_tz:
         Some(o) => (*o).clone(),
         None => {
             let master = events.iter().find(|b| block_rid(b).is_none()).ok_or(AppError::NotFound)?;
-            new_override(master, rid, 0, dur, tz)?
+            // made by a THISANDFUTURE override: that one's lines, shift and length, as the views show it
+            match template_of(ics, &parts, rid) {
+                Some((base, shift, len)) => new_override_from(master, &base, rid, 0, (shift, len.unwrap_or_default()), tz)?,
+                None => new_override(master, rid, 0, dur, tz)?,
+            }
         }
     };
     let mut depth = 0;
@@ -154,8 +158,8 @@ pub fn exclude_ics(ics: &str, rid: When, tz: chrono_tz::Tz) -> AppResult<String>
 }
 
 /// Whether a series has no occurrence left (every date excluded or cut off): it is then deleted, not kept as an empty
-/// object no view shows (`delete_occurrence`, `delete_following`, `update_following`). The expansion stops at 2 048
-/// occurrences (`ical::expand_recurrence`), so an endless rule costs no more.
+/// object no view shows (`delete_occurrence`, `delete_following`, `update_following`). The expansion stops at
+/// `ical::EXPAND_CAP` occurrences, so an endless rule costs no more.
 pub fn no_occurrence_left(obj: &CalendarObject) -> bool {
     match obj.get_inner().get_inner() {
         CalendarInnerData::Event(main, overrides) => ical::expand_recurrence(main, None, None, overrides).is_empty(),
@@ -173,7 +177,7 @@ fn rid_local(rid: When, tz: chrono_tz::Tz) -> NaiveDateTime {
 }
 
 /// The local start (user's zone) a value of a date line names (its TZID, else floating / UTC / whole day).
-fn when_local(w: When, tzid: Option<chrono_tz::Tz>, tz: chrono_tz::Tz) -> NaiveDateTime {
+pub(super) fn when_local(w: When, tzid: Option<chrono_tz::Tz>, tz: chrono_tz::Tz) -> NaiveDateTime {
     rid_local(w.instant(tzid), tz)
 }
 

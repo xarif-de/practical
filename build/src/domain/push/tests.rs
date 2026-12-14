@@ -275,3 +275,18 @@ async fn a_reminder_that_cannot_be_recorded_is_not_sent() {
     }
     assert_eq!(*sent.lock().unwrap(), 1);
 }
+
+/// An occurrence moved a month away from its RECURRENCE-ID reminds on its new day (its own VALARM, or the series'),
+/// and not on the day it left: the plan reads only windows around today, which used to hold the override only
+/// beside its original date.
+#[tokio::test]
+async fn a_moved_occurrence_reminds_on_its_new_day() {
+    let body = format!("BEGIN:VEVENT\nUID:s\nDTSTAMP:20260901T000000Z\nSUMMARY:Serie\nDTSTART;TZID=Europe/Berlin:20261005T100000\nDTEND;TZID=Europe/Berlin:20261005T110000\nRRULE:FREQ=WEEKLY;COUNT=10\n{}\nEND:VEVENT\nBEGIN:VEVENT\nUID:s\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:20261012T100000\nSUMMARY:Verschoben\nDTSTART;TZID=Europe/Berlin:20261112T100000\nDTEND;TZID=Europe/Berlin:20261112T110000\nEND:VEVENT\nBEGIN:VEVENT\nUID:s\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:20261019T100000\nSUMMARY:Eigene Erinnerung\nDTSTART;TZID=Europe/Berlin:20261204T100000\nDTEND;TZID=Europe/Berlin:20261204T110000\n{}\nEND:VEVENT", alarm(":-PT15M"), alarm(":-PT1H"));
+    let app = app_with(&[("s", crate::testkit::ics(&body))]).await;
+    // 12 Nov 09:45 CET = 08:45Z (the series' alarm); 4 Dec 09:00 CET = 08:00Z (the override's own)
+    assert!(planned(&app, "2026-11-12T08:40:17Z").await.contains(&"s 2026-11-12T08:45:00+00:00".to_string()));
+    assert!(planned(&app, "2026-12-04T07:58:17Z").await.contains(&"s 2026-12-04T08:00:00+00:00".to_string()));
+    // the days they left: nothing at 09:45 CEST (07:45Z)
+    assert!(!planned(&app, "2026-10-12T07:40:17Z").await.contains(&"s 2026-10-12T07:45:00+00:00".to_string()));
+    assert!(!planned(&app, "2026-10-19T07:40:17Z").await.iter().any(|p| p.starts_with("s 2026-10-19")));
+}

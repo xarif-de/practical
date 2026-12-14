@@ -383,16 +383,14 @@ fn light_expansion_equals_the_full_one() {
     let tz: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
     let ci = CalInfo { principal: "p".into(), owner_label: String::new(), is_group: false, id: "c".into(), displayname: String::new(), color: "#000".into(), description: String::new(), components: vec!["VEVENT".into()], timezone_id: String::new(), subscription_url: None, deleted_at: None, synctoken: 0, read_only: false, managed: false, ..CalInfo::bare(crate::state::Authorized::test_own("p", "c")) };
     let (start, end) = (NaiveDate::from_ymd_opt(2026, 9, 1).unwrap(), NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
-    let ws = ical::to_utc(start.and_time(chrono::NaiveTime::MIN), tz) - Duration::days(1);
-    let we = ical::to_utc(end.and_time(chrono::NaiveTime::MIN), tz) + Duration::days(1);
     let win = (start.and_time(chrono::NaiveTime::MIN), end.and_time(chrono::NaiveTime::MIN));
     let shown = |v: &[Instance]| v.iter().map(|i| format!("{} {} {} {} {} {:?} {:?} {} {} {} {}", i.start, i.end, i.all_day, i.summary, i.description.len(), i.categories, i.alarms, i.location, i.color, i.cancelled, i.uid)).collect::<Vec<_>>();
     let mut light_taken = 0;
     for f in &files {
         let obj = CalendarObject::from_ics(f.clone()).unwrap_or_else(|e| panic!("{e}: {f}"));
         let (mut full, mut light) = (vec![], vec![]);
-        expand_object(&obj, &ci, "o", tz, (ws, we), win, usize::MAX, &mut full);
-        expand_object(&obj, &ci, "o", tz, (ws, we), win, 0, &mut light);
+        expand_object(&obj, &ci, "o", tz, win, usize::MAX, &mut full);
+        expand_object(&obj, &ci, "o", tz, win, 0, &mut light);
         assert_eq!(shown(&light), shown(&full), "{f}");
         light_taken += usize::from(light_master(&obj.get_ics()).is_some());
     }

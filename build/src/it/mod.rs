@@ -13,6 +13,7 @@ mod history;
 mod http;
 mod onboarding;
 mod remote;
+mod runtime;
 mod pages;
 mod poison;
 pub mod seed;
