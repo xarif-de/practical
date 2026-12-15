@@ -536,3 +536,29 @@ async fn an_outlook_series_takes_one_occurrence_and_a_split() {
     let got: Vec<String> = w.as_array().unwrap().iter().filter(|i| ["Jour", "Allein", "Teil", "Sonder"].contains(&i["summary"].as_str().unwrap())).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect();
     assert_eq!(got, ["2026-10-22T10:00:00 Allein", "2026-10-29T14:00:00 Sonder", "2026-11-12T10:00:00 Teil"]);
 }
+
+/// Fails with crates.io caldata 0.19.1: "this and all following" from 31 Dec of the last weekday of each month stored
+/// the old series' rule as exactly 74 octets, which caldata's generator folded between CR and LF; RustiCal then read
+/// BYDAY …,"FR\r" (InvalidWeekday), the event could not be opened and vanished from every view while still stored.
+/// Fixed by the fork's `caldata-fold-fix` (caldata folds by octets, never inside the line break).
+#[tokio::test]
+async fn a_split_whose_rule_ends_74_octets_into_a_line_stays_readable() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let series = json!({ "principal": "alice", "cal_id": s.privat, "summary": "Abschluss", "timezone": "Europe/Berlin", "start": "2026-09-30T09:00:00", "end": "2026-09-30T10:00:00", "rrule": "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=6" });
+    let id = c.json(Method::POST, "/api/events", series).await.ok().json()["id"].as_str().unwrap().to_string();
+    let path = format!("/api/events/alice/{}/{id}", s.privat);
+    let mut f = c.get_json(&format!("{path}?at=2026-12-31T09:00:00&following=true")).await.ok().json();
+    f["summary"] = json!("Abschluss neu");
+    let r = c.json(Method::PUT, &path, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let text = stored(&s.app, "alice", &s.privat, &id).await;
+    let rule = lines(&text).into_iter().skip_while(|l| l != "BEGIN:VEVENT").find(|l| l.starts_with("RRULE")).unwrap();
+    assert_eq!((rule.as_str(), rule.len()), ("RRULE:FREQ=MONTHLY;UNTIL=20261231T075959Z;BYSETPOS=-1;BYDAY=MO,TU,WE,TH,FR", 74));
+    assert!(!text.contains("\r\r"), "{text:?}");
+    let old = c.get_json(&path).await;
+    assert_eq!(old.status, StatusCode::OK, "the series before the split opens: {}", old.body);
+    let w = c.get_json("/api/events?start=2026-09-01&end=2027-03-31").await.ok().json();
+    let shown: Vec<String> = w.as_array().unwrap().iter().filter(|i| i["summary"].as_str().unwrap().starts_with("Abschluss")).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect();
+    assert_eq!(shown, ["2026-09-30T09:00:00 Abschluss", "2026-10-30T09:00:00 Abschluss", "2026-11-30T09:00:00 Abschluss", "2026-12-31T09:00:00 Abschluss neu", "2027-01-29T09:00:00 Abschluss neu", "2027-02-26T09:00:00 Abschluss neu"]);
+}
