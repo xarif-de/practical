@@ -20,9 +20,11 @@ tests:
       # image) → ~69 MiB. 0.25.0 (the uploader, read-only calendars): 80.3 MiB (Forgejo run 428,
       # `e2e` profile; the release binary grew 1.2 % vs 0.24.1 in bench-compare). 0.26.0 (sharing,
       # RustiCal v0.16.7-xarif.3): 84.2 MiB (Forgejo run 502, `e2e` profile). 0.31.0 (view
-      # configurations, formatted notes): 88.2 MiB (Forgejo run 1471). The limit catches
+      # configurations, formatted notes): 88.2 MiB (Forgejo run 1471). 0.39.0 (RustiCal
+      # v0.20.1-xarif.6, split and exception fixes): 92.3 MiB (Forgejo run 2127, `e2e` profile; the
+      # `dist` image of tag v0.39.0 holds 79.6 MiB of files). The limit catches
       # unexpected growth, not features: raise it with a new measurement.
-      max_size: 92MiB
+      max_size: 96MiB
       labels:
         org.opencontainers.image.source: "https://gitlab.com/xarif/docker/practical"
 
