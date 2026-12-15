@@ -438,12 +438,14 @@ pub(super) fn moved_like_template(values: &[String], (from, to): (NaiveDateTime,
 /// The RRULE of the series from a split on, turned as a THISANDFUTURE template moves its rule dates `from` → `to`
 /// (`moved_like_template`): the parts that name a day follow the days the start moved on the series' wall clock
 /// (`shift_rrule`; a monthly "3rd Friday" a day later is the new day's "nth Saturday"), UNTIL moves by the whole shift
-/// (a rule date at or before it stays at or before it). None: a part cannot follow the move (`shift_rrule` refuses it),
-/// or UNTIL leaves the dates a calendar keeps.
+/// (a rule date at or before it stays at or before it), BYHOUR/BYMINUTE/BYSECOND by the time of day it moved
+/// (`moved_times`). None: a part cannot follow the move (`shift_rrule` or `moved_times` refuses it), or UNTIL leaves the
+/// dates a calendar keeps.
 pub(super) fn moved_rule(rule: &str, (from, to): (NaiveDateTime, NaiveDateTime), all_day: bool, form: TimeForm, tz: chrono_tz::Tz) -> Option<String> {
     let (wf, wt) = if all_day { (from, to) } else { (series_wall(from, form, tz), series_wall(to, form, tz)) };
     let (shift, days) = (wt - wf, (wt.date() - wf.date()).num_days());
     let turned = if days == 0 { ical::rrule_canon(rule) } else { shift_rrule(rule, days, wf.date(), wt.date(), tz).ok()? };
+    let turned = moved_times(&turned, wf, wt)?;
     let Some(until) = ical::rrule_canon(rule).split(';').find_map(|p| p.strip_prefix("UNTIL=").map(str::to_string)) else { return Some(turned) };
     let moved = match When::parse(&until)? {
         When::Date(d) => When::Date(d.checked_add_signed(Duration::days(days))?),
@@ -455,6 +457,73 @@ pub(super) fn moved_rule(rule: &str, (from, to): (NaiveDateTime, NaiveDateTime),
     };
     let day = match moved { When::Date(d) => d, When::Local(t) | When::Utc(t) => t.date() };
     ical::write_date_ok(day).then(|| turned.split(';').map(|p| if p.starts_with("UNTIL=") { format!("UNTIL={}", moved.fmt()) } else { p.to_string() }).collect::<Vec<_>>().join(";"))
+}
+
+/// `rule` with its BYHOUR/BYMINUTE/BYSECOND moved by the time of day its start moved `from` → `to` (wall clocks of the
+/// series): every time of day the parts make (a missing part: the start's own value) moved by that much must stay on
+/// its day and the moved times must again be every combination of the moved parts, a missing part keeping the new
+/// start's value — else None (9:30 and 15:30 an hour later are 10:30 and 16:30: BYHOUR=10,16; 23:00 two hours later
+/// leaves its day; 9:00 and 9:45 half an hour later need two hours with different minutes). A sub-daily frequency
+/// with such a part and a moved time: None (its hours or minutes come from the start's steps, not the parts). Without
+/// such parts or a moved time: as it is.
+pub(super) fn moved_times(rule: &str, from: NaiveDateTime, to: NaiveDateTime) -> Option<String> {
+    use chrono::Timelike;
+    let delta = (to.time() - from.time()).num_seconds();
+    let parts: Vec<(&str, &str)> = rule.split(';').filter(|p| !p.is_empty()).map(|p| p.split_once('=').unwrap_or((p, ""))).collect();
+    let get = |k: &str| parts.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+    let keys = ["BYHOUR", "BYMINUTE", "BYSECOND"];
+    if delta == 0 || keys.iter().all(|k| get(k).is_none()) {
+        return Some(rule.to_string());
+    }
+    if matches!(get("FREQ"), Some("HOURLY" | "MINUTELY" | "SECONDLY")) {
+        return None;
+    }
+    let set = |k: &str, own: u32| -> Option<Vec<i64>> {
+        match get(k) {
+            Some(v) => v.split(',').map(|x| x.trim().parse::<i64>().ok()).collect(),
+            None => Some(vec![own as i64]),
+        }
+    };
+    let (hs, ms, ss) = (set("BYHOUR", from.hour())?, set("BYMINUTE", from.minute())?, set("BYSECOND", from.second())?);
+    let mut moved = std::collections::BTreeSet::new();
+    for h in &hs {
+        for m in &ms {
+            for s in &ss {
+                let t = h * 3600 + m * 60 + s + delta;
+                if !(0..86_400).contains(&t) {
+                    return None;
+                }
+                moved.insert(t);
+            }
+        }
+    }
+    let of = |f: fn(i64) -> i64| moved.iter().map(|t| f(*t)).collect::<std::collections::BTreeSet<i64>>();
+    let (nh, nm, ns) = (of(|t| t / 3600), of(|t| t / 60 % 60), of(|t| t % 60));
+    if nh.len() * nm.len() * ns.len() != moved.len() {
+        return None;
+    }
+    let own = [to.hour() as i64, to.minute() as i64, to.second() as i64];
+    let mut out = vec![];
+    for (k, v) in &parts {
+        let i = keys.iter().position(|x| x == k);
+        let new = match i {
+            Some(0) => &nh,
+            Some(1) => &nm,
+            Some(2) => &ns,
+            _ => {
+                out.push(format!("{k}={v}"));
+                continue;
+            }
+        };
+        out.push(format!("{k}={}", new.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")));
+    }
+    // a part the rule leaves out takes the new start's value: it must be the only one left
+    for (i, (k, new)) in keys.iter().zip([&nh, &nm, &ns]).enumerate() {
+        if get(k).is_none() && (new.len() != 1 || new.first() != Some(&own[i])) {
+            return None;
+        }
+    }
+    Some(out.join(";"))
 }
 
 /// The stored object ended before `split` ("this and all following"): its RRULE ends there (UNTIL in the form RFC

@@ -506,3 +506,19 @@ fn following_rule_turns_like_its_template() {
     let v = vec!["2027-03-28T01:30:00".to_string()];
     assert_eq!(moved_like_template(&v, (t("2027-03-14T01:30:00"), t("2027-03-14T02:30:00")), false, zone, tz), vec!["2027-03-28T03:30:00".to_string()]);
 }
+
+/// `moved_times`: the time parts of a rule follow a moved time of day where every moved time stays on its day and the
+/// moved times are again all combinations of the moved parts; else None (the split keeps rule and lists as stored).
+#[test]
+fn following_rule_times_turn_or_refuse() {
+    let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").unwrap();
+    let (nine, eleven) = (t("2026-10-06T09:00:00"), t("2026-10-06T11:00:00"));
+    assert_eq!(moved_times("FREQ=DAILY;COUNT=10;BYHOUR=9,15", nine, eleven).as_deref(), Some("FREQ=DAILY;COUNT=10;BYHOUR=11,17"));
+    assert_eq!(moved_times("FREQ=DAILY;BYHOUR=9;BYMINUTE=0,20", nine, t("2026-10-06T09:30:00")).as_deref(), Some("FREQ=DAILY;BYHOUR=9;BYMINUTE=30,50"));
+    assert_eq!(moved_times("FREQ=DAILY;BYHOUR=9,15", eleven, nine).as_deref(), Some("FREQ=DAILY;BYHOUR=7,13"));
+    assert_eq!(moved_times("FREQ=DAILY;BYHOUR=9,23", nine, eleven), None, "23:00 + 2 h leaves its day");
+    assert_eq!(moved_times("FREQ=DAILY;BYHOUR=9;BYMINUTE=0,45", nine, t("2026-10-06T09:30:00")), None, "9:30 and 10:15");
+    assert_eq!(moved_times("FREQ=HOURLY;BYMINUTE=0,30", nine, eleven), None);
+    assert_eq!(moved_times("FREQ=WEEKLY;BYDAY=MO", nine, eleven).as_deref(), Some("FREQ=WEEKLY;BYDAY=MO"));
+    assert_eq!(moved_times("FREQ=DAILY;BYHOUR=9,15", nine, nine).as_deref(), Some("FREQ=DAILY;BYHOUR=9,15"));
+}

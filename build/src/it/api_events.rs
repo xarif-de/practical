@@ -1056,6 +1056,9 @@ async fn a_split_saved_unchanged_shows_what_it_showed() {
         ("two overrides, after the second", ev("s10", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=8\nEXDATE{B}20261019T090000,20261109T090000"), &[(&format!("{B}20261012T090000"), &format!("{B}20261012T110000"), &format!("{B}20261012T120000")), (&format!("{B}20261026T090000"), &format!("{B}20261026T100000"), &format!("{B}20261026T110000"))]), autumn, 3),
         ("two overrides, at the first", ev("s11", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=8\nEXDATE{B}20261019T090000,20261109T090000"), &[(&format!("{B}20261012T090000"), &format!("{B}20261012T110000"), &format!("{B}20261012T120000")), (&format!("{B}20261026T090000"), &format!("{B}20261026T100000"), &format!("{B}20261026T110000"))]), autumn, 1),
         ("dst gap", ev("s12", &format!("DTSTART{B}20270307T013000\nDTEND{B}20270307T020000\nRRULE:FREQ=WEEKLY;COUNT=6\nEXDATE{B}20270404T013000"), &[(&format!("{B}20270314T013000"), &format!("{B}20270314T023000"), &format!("{B}20270314T030000"))]), ("2027-03-01", "2027-04-20"), 2),
+        ("byhour", ev("s14", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=DAILY;BYHOUR=9,15;COUNT=14\nEXDATE{B}20261009T150000"), &[(&format!("{B}20261006T090000"), &format!("{B}20261006T110000"), &format!("{B}20261006T120000"))]), ("2026-10-01", "2026-10-20"), 4),
+        ("byminute", ev("s15", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T091000\nRRULE:FREQ=DAILY;BYHOUR=9;BYMINUTE=0,20;COUNT=10\nEXDATE{B}20261008T092000"), &[(&format!("{B}20261006T090000"), &format!("{B}20261006T093000"), &format!("{B}20261006T094000"))]), ("2026-10-01", "2026-10-20"), 4),
+        ("bysecond", ev("s16", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T090010\nRRULE:FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0,30;COUNT=10\nEXDATE{B}20261008T090030"), &[(&format!("{B}20261006T090000"), &format!("{B}20261006T090010"), &format!("{B}20261006T090020"))]), ("2026-10-01", "2026-10-20"), 4),
         ("dst gap excluded", ev("s13", &format!("DTSTART{B}20270307T013000\nDTEND{B}20270307T020000\nRRULE:FREQ=WEEKLY;COUNT=6\nEXDATE{B}20270328T013000"), &[(&format!("{B}20270314T013000"), &format!("{B}20270314T023000"), &format!("{B}20270314T030000"))]), ("2027-03-01", "2027-04-20"), 2),
     ];
     let mut wrong = vec![];
@@ -1074,6 +1077,16 @@ async fn a_split_saved_unchanged_shows_what_it_showed() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // hours a move cannot carry (23:00 two hours later leaves its day): rule and exceptions as stored, as before the
+    // template's shift moved anything; the excluded 23:00 of 9 October stays excluded
+    let cal = s.app.calendar("alice", "SP-R", "#000000", &["VEVENT"]).await;
+    s.app.put_ics("alice", &cal, "spr", &ev("spr", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=DAILY;BYHOUR=9,23;COUNT=14\nEXDATE{B}20261009T230000"), &[(&format!("{B}20261006T090000"), &format!("{B}20261006T110000"), &format!("{B}20261006T120000"))])).await;
+    let path = format!("/api/events/alice/{cal}/spr");
+    let f = c.get_json(&format!("{path}?at=2026-10-07T11:00:00&following=true")).await.ok().json();
+    assert_eq!((&f["rrule"], &f["exdates"]), (&json!("FREQ=DAILY;COUNT=10;BYHOUR=9,23"), &json!(["2026-10-09T23:00:00"])));
+    let r = c.json(Method::PUT, &path, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(!shown(&mut c, &cal, ("2026-10-09", "2026-10-10")).await.iter().any(|x| x.starts_with("2026-10-09T23:00")));
 }
 
 /// Fails on the code before: "only this one" changed or deleted at a THISANDFUTURE override's own occurrence replaced
