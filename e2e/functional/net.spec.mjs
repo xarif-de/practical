@@ -14,7 +14,11 @@ async function gate(page, pattern, method) {
   return { first, release: () => open(), count: () => n };
 }
 const errors = page => { const out = []; page.on('pageerror', e => out.push(String(e))); return out; };
-// every EventSource of the page in window.__es (an init script); streamOpen: the live stream's is open
+// every EventSource of the page in window.__es (an init script); streamOpen: the live stream's is open. A function
+// predicate, never a string: Playwright 1.66 (coreBundle.js waitForFunctionExpression) evals a string again on every
+// poll (a function once); the first poll passes under the page's CSP, a later one (requestAnimationFrame) is an
+// EvalError + a CSP violation (`script-src` blocked eval). Measured 2026-12-15 (VM, 4 workers): stream held 500 ms →
+// string 20 of 20 failed, function 0 of 20; the live-stream reconnect test with a string failed 7 of 40 (load-dependent)
 const trackStreams = () => { const E = window.EventSource; window.__es = []; window.EventSource = class extends E { constructor(...a) { super(...a); window.__es.push(this); } }; };
 const streamOpen = page => page.waitForFunction(() => window.__es.filter(e => new URL(e.url).pathname === '/api/changes').at(-1)?.readyState === 1);
 
@@ -209,11 +213,10 @@ test('navigation: a 500 and offline are told, the view stays; a slow fragment sh
 });
 
 test('the live stream: after a break it reconnects as soon as the browser is online and shows what changed meanwhile', async ({ page }) => {
-  await page.addInitScript(() => { const E = window.EventSource; window.__es = []; window.EventSource = class extends E { constructor(...a) { super(...a); window.__es.push(this); } }; });
+  await page.addInitScript(trackStreams);
   await page.goto('/calendar?view=day&date=2026-11-18');
-  const live = () => window.__es.filter(e => new URL(e.url).pathname === '/api/changes').at(-1);
-  await page.waitForFunction(`(${live})()?.readyState === 1`);
-  await page.evaluate(`(${live})().dispatchEvent(new Event('error'))`); // the app closes it; its retry would wait 5–10 s
+  await streamOpen(page);
+  await page.evaluate(() => window.__es.filter(e => new URL(e.url).pathname === '/api/changes').at(-1).dispatchEvent(new Event('error'))); // the app closes it; its retry would wait 5–10 s
   await createApi(page, { summary: 'F9 Lücke', start: '2026-11-18T09:00:00', end: '2026-11-18T10:00:00', cal: CAL.privat });
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await expect(page.locator('#viewroot').getByText('F9 Lücke').first()).toBeVisible();
