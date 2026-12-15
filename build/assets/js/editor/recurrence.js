@@ -65,8 +65,9 @@
     if (r.freq === 'MONTHLY' || r.freq === 'YEARLY') { t += ' ' + D.tOn + ' ' + (r.mode === 'ordinal' ? `${rrOrdTxt()} ${DOWL[DAYS.indexOf(r.ordday)]}` : `${r.bymonthday || s0.getDate()}.`); if (r.freq === 'YEARLY') t += ' ' + RT.tIn + ' ' + MON[(r.bymonth || s0.getMonth() + 1) - 1]; }
     if (r.end.kind === 'count') t += ', ' + plural(D.tCount, r.end.count).replace('{n}', () => r.end.count); if (r.end.kind === 'until' && r.end.until) t += ', ' + D.tUntil + ' ' + fmtD(r.end.until);
     return t.charAt(0).toUpperCase() + t.slice(1); }
-  // occurrences for the strip (the server's caldata is authoritative; this covers what the strip can paint)
-  function rrOccurrences(limit) { const r = RR, s0 = rrStart(), out = new Set(); if (!r.freq || r.freq === 'RAW') return out;
+  // occurrences for the strip (the server's caldata is authoritative; this covers what the strip can paint); `from`: a
+  // start date other than the form's (strip.js `rrFollowDate` asks for the series' former start)
+  function rrOccurrences(limit, from) { const r = RR, s0 = from ? parse(from) : rrStart(), out = new Set(); if (!r.freq || r.freq === 'RAW') return out;
     const max = r.end.kind === 'count' ? r.end.count : Infinity, until = r.end.kind === 'until' && r.end.until ? r.end.until : null;
     const nth = (d, n, day) => { if (DAYS[rrWd(d)] !== day) return false; const dom = d.getDate(); if (n > 0) return Math.ceil(dom / 7) === n; const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); return Math.ceil((last - dom + 1) / 7) === -n; };
     // weeks counted from WKST (default Monday; day 0 of the epoch is a Thursday), by the local date (a local midnight east

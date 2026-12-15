@@ -708,14 +708,14 @@ test('series in UTC / New York across DST: exceptions and extra dates keep their
     await fillWhen(page, { from: '10:30', to: '11:30' });
     await save(page);
     expect(await starts(page, utc, '2026-11-01', '2026-11-06')).toEqual(['2026-11-01T09:30:00', '2026-11-03T09:30:00', '2026-11-05T09:30:00']);
-    // the start moved a week, to 26 October (CET), at the time it shows, 10:30: the series is at 09:30Z now, the
-    // exceptions move a week with their occurrences (2 and 4 November → 9 and 11 November) and name them at 09:30Z
+    // the start moved a week, to 26 October (CET), at the time it shows, 10:30: the series is at 09:30Z now; 2 and 4
+    // November are still days of the daily series, so they stay skipped (strip.js `rrFollowDate`) and name the 09:30Z
+    // occurrences of their days
     await openEdit(page, utc, '2026-10-19', { scope: 'all' });
     await fillWhen(page, { date: '2026-10-26' });
     await page.locator('#edform input[name="end_date"]').fill('2026-10-26');
     await save(page);
-    expect(await starts(page, utc, '2026-11-01', '2026-11-06')).toEqual(['2026-11-01T10:30:00', '2026-11-02T10:30:00', '2026-11-03T10:30:00', '2026-11-04T10:30:00', '2026-11-05T10:30:00']);
-    expect(await starts(page, utc, '2026-11-08', '2026-11-13')).toEqual(['2026-11-08T10:30:00', '2026-11-10T10:30:00', '2026-11-12T10:30:00']);
+    expect(await starts(page, utc, '2026-11-01', '2026-11-06')).toEqual(['2026-11-01T10:30:00', '2026-11-03T10:30:00', '2026-11-05T10:30:00']);
   } finally { for (const k of [utc, ny, rd]) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
 });
 
@@ -847,10 +847,11 @@ async function importSeries(page, blocks, date, summary) {
 }
 const strip = (page, day) => page.locator(`#ed-rr b[data-d="${day}"]`);
 
-/* A whole series whose start date moves keeps its skipped dates skipped: an exception moves with its occurrence, as a
-   changed occurrence does (USER decision), an extra date with the series where its dates follow the start. The strip
-   shows it before the save; a day freed or struck on it afterwards is what is saved. A rule naming its weekday (BYDAY)
-   keeps its occurrences, so its exception stays. Before, every exception stayed on its calendar day. */
+/* A whole series whose start date moves keeps its skipped dates skipped (USER decision): an exception whose day is no
+   longer a date of the series moves to the moved day where that is one (a weekly series Monday → Tuesday), an extra
+   date with it where the series' dates follow its start; an exception whose day the series still has stays (a daily
+   series, BYDAY, a move by whole weeks: `rrFollowDate`). The strip shows it before the save; a day freed or struck on
+   it afterwards is what is saved. Before, every exception stayed on its calendar day. */
 test('series: moving the start date moves the exceptions and extra dates with their occurrences', async ({ page }) => {
   await page.goto('/calendar?view=day&date=2026-11-02');
   // Monday 09:00 weekly, 16 November skipped, an extra Wednesday 4 November 15:00
@@ -887,19 +888,58 @@ test('series: moving the start date moves the exceptions and extra dates with th
     await save(page);
     expect((await detail(page, by)).exdates).toEqual(['2026-11-16T09:00:00']);
     expect(await starts(page, by, '2026-11-16', '2026-11-17')).toEqual([]);
-    // whole days two days later: 5 → 7 November
+    // whole days, daily, two days later: 5 November is still one of its days and stays skipped
     await openEdit(page, ad, '2026-11-02', { scope: 'all' });
     await fillWhen(page, { date: '2026-11-04' });
     await page.locator('#edform input[name="end_date"]').fill('2026-11-04');
     await save(page);
-    expect((await detail(page, ad)).exdates).toEqual(['2026-11-07']);
-    expect((await starts(page, ad, '2026-11-01', '2026-11-12')).map(s => s.slice(0, 10))).toEqual(['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-08', '2026-11-09', '2026-11-10']);
-    // across the DST change: two days later, 2 → 4 November at 09:00 CET
+    expect((await detail(page, ad)).exdates).toEqual(['2026-11-05']);
+    expect((await starts(page, ad, '2026-11-01', '2026-11-12')).map(s => s.slice(0, 10))).toEqual(['2026-11-04', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10']);
+    // Berlin daily across the DST change, a week later: 2 November (CET) stays skipped
     await openEdit(page, dst, '2026-10-19', { scope: 'all' });
-    await fillWhen(page, { date: '2026-10-21' });
+    await fillWhen(page, { date: '2026-10-26' });
     await save(page);
-    expect(await starts(page, dst, '2026-11-02', '2026-11-05')).toEqual(['2026-11-02T09:00:00', '2026-11-03T09:00:00']);
+    expect(await starts(page, dst, '2026-11-01', '2026-11-04')).toEqual(['2026-11-01T09:00:00', '2026-11-03T09:00:00']);
   } finally { for (const k of [wk, by, ad, dst]) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
+});
+
+/* Named days and moves within the series' own days leave a skipped date where it is, so it stays skipped and no date
+   shown before goes: BYDAY=MO,WE started on its Wednesday instead (16 November is still a Monday of it), BYDAY=MO a week
+   later, weekly a week later (its extra date stays too). */
+test('series: a moved start date leaves a skipped date where the series still has it', async ({ page }) => {
+  await page.goto('/calendar?view=day&date=2026-11-02');
+  const mw = await make(page, { summary: 'F2 MoMi', start: '2026-11-02T09:00:00', end: '2026-11-02T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO,WE;COUNT=8', exdates: ['2026-11-16T09:00:00'] });
+  const mo = await make(page, { summary: 'F2 Mo', start: '2026-11-02T09:00:00', end: '2026-11-02T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6', exdates: ['2026-11-16T09:00:00'] });
+  const wk = await make(page, { summary: 'F2 Woche', start: '2026-11-02T09:00:00', end: '2026-11-02T10:00:00', rrule: 'FREQ=WEEKLY;COUNT=5', exdates: ['2026-11-16T09:00:00'], rdates: ['2026-11-04T15:00:00'] });
+  try {
+    for (const [key, date] of [[mw, '2026-11-04'], [mo, '2026-11-09'], [wk, '2026-11-09']]) {
+      await openEdit(page, key, '2026-11-02', { scope: 'all' });
+      await fillWhen(page, { date });
+      await expect(strip(page, '2026-11-16')).toHaveClass(/\bex\b/);
+      await save(page);
+      expect((await detail(page, key)).exdates, key).toEqual(['2026-11-16T09:00:00']);
+      expect(await starts(page, key, '2026-11-16', '2026-11-17'), key).toEqual([]);
+    }
+    expect(await starts(page, mw, '2026-11-17', '2026-11-19')).toEqual(['2026-11-18T09:00:00']);
+    expect(await starts(page, mo, '2026-11-23', '2026-11-24')).toEqual(['2026-11-23T09:00:00']);
+    expect((await detail(page, wk)).rdates).toEqual(['2026-11-04T15:00:00']);
+  } finally { for (const k of [mw, mo, wk]) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
+});
+
+/* A date cleared before the new one is typed still moves a weekly series' skipped Monday to its Tuesday: the last valid
+   date is the base (`rrFollowDate`); before, the cleared value became the base and nothing moved. */
+test('series: a start date cleared before the new one is typed still moves the skipped date', async ({ page }) => {
+  await page.goto('/calendar?view=day&date=2026-11-02');
+  const cl = await make(page, { summary: 'F2 Leer', start: '2026-11-02T09:00:00', end: '2026-11-02T10:00:00', rrule: 'FREQ=WEEKLY;COUNT=5', exdates: ['2026-11-16T09:00:00'] });
+  try {
+    // cleared, then the Tuesday typed: Monday 16 → Tuesday 17
+    await openEdit(page, cl, '2026-11-02', { scope: 'all' });
+    await page.locator('#edform input[name="date"]').fill('');
+    await page.locator('#edform input[name="date"]').fill('2026-11-03');
+    await expect(strip(page, '2026-11-17')).toHaveClass(/\bex\b/);
+    await save(page);
+    expect((await detail(page, cl)).exdates).toEqual(['2026-11-17T09:00:00']);
+  } finally { await api(page, 'DELETE', `/api/events/${cl}`).catch(() => {}); }
 });
 
 /* The same for a floating series (its wall clock in any zone) and for one with a THISANDFUTURE change (09:00 → 11:00

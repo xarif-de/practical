@@ -229,9 +229,11 @@ The card has a preview calendar that marks every occurrence. You can click in it
 
 A change in this card applies to the whole series.
 
-When you move the start date of a series, its skipped dates and extra dates move with it, so a skipped week stays
-skipped. The preview calendar shows them at their new days before you save. A series that repeats on named weekdays
-or days of the month keeps those days, and its skipped dates stay where they are.
+When you move the start date of a series, its skipped dates stay skipped. A skipped date that is still a date of the
+series stays where it is, for example in a daily series, in a series on named weekdays, or after a move by whole
+weeks. A skipped date that the series no longer has moves with the series, for example from Monday to Tuesday when a
+weekly series moves from Monday to Tuesday. Extra dates move along in that case too. The preview calendar shows the
+result before you save.
 
 #### One event of a series
 
