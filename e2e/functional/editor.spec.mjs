@@ -708,12 +708,14 @@ test('series in UTC / New York across DST: exceptions and extra dates keep their
     await fillWhen(page, { from: '10:30', to: '11:30' });
     await save(page);
     expect(await starts(page, utc, '2026-11-01', '2026-11-06')).toEqual(['2026-11-01T09:30:00', '2026-11-03T09:30:00', '2026-11-05T09:30:00']);
-    // the start moved to 26 October (CET) at the time it shows, 10:30: the series is at 09:30Z now, the exceptions follow
+    // the start moved a week, to 26 October (CET), at the time it shows, 10:30: the series is at 09:30Z now, the
+    // exceptions move a week with their occurrences (2 and 4 November → 9 and 11 November) and name them at 09:30Z
     await openEdit(page, utc, '2026-10-19', { scope: 'all' });
     await fillWhen(page, { date: '2026-10-26' });
     await page.locator('#edform input[name="end_date"]').fill('2026-10-26');
     await save(page);
-    expect(await starts(page, utc, '2026-11-01', '2026-11-06')).toEqual(['2026-11-01T10:30:00', '2026-11-03T10:30:00', '2026-11-05T10:30:00']);
+    expect(await starts(page, utc, '2026-11-01', '2026-11-06')).toEqual(['2026-11-01T10:30:00', '2026-11-02T10:30:00', '2026-11-03T10:30:00', '2026-11-04T10:30:00', '2026-11-05T10:30:00']);
+    expect(await starts(page, utc, '2026-11-08', '2026-11-13')).toEqual(['2026-11-08T10:30:00', '2026-11-10T10:30:00', '2026-11-12T10:30:00']);
   } finally { for (const k of [utc, ny, rd]) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
 });
 
@@ -831,6 +833,94 @@ test('series: this and following after a this-and-future day move keeps its week
     expect(split.map(e => e.start)).toEqual(['2026-11-17T09:00:00', '2026-12-01T09:00:00', '2026-12-08T09:00:00']); // Tuesdays; the 24th stays excluded
     expect(await starts(page, key, '2026-11-01', '2026-12-15')).toEqual(['2026-11-02T09:00:00', '2026-11-10T09:00:00']);
   } finally { for (const k of [key, rest && keyOf(rest)].filter(Boolean)) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
+});
+
+/** Imports one VEVENT block (and its overrides) into the private calendar; returns the key of the instance `summary`
+ *  shows on `date`. A Berlin VTIMEZONE goes along for TZID values. */
+async function importSeries(page, blocks, date, summary) {
+  await page.goto(`/calendar?view=day&date=${date}`);
+  const csrf = await page.locator('meta[name=csrf]').getAttribute('content');
+  const vtz = 'BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:DAYLIGHT\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nTZNAME:CEST\r\nDTSTART:19700329T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nTZNAME:CET\r\nDTSTART:19701025T030000\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n';
+  const r = await page.request.post(`/settings/import/calendars/${CAL.privat}`, { data: `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//e2e//EN\r\n${blocks.includes('TZID=') ? vtz : ''}${blocks.replace(/\r?\n/g, '\r\n')}END:VCALENDAR\r\n`, headers: { 'Content-Type': 'text/plain', 'X-CSRF-Token': csrf, Origin: new URL(page.url()).origin } });
+  expect(r.ok(), await r.text()).toBe(true);
+  return keyOf(await one(page, date, summary));
+}
+const strip = (page, day) => page.locator(`#ed-rr b[data-d="${day}"]`);
+
+/* A whole series whose start date moves keeps its skipped dates skipped: an exception moves with its occurrence, as a
+   changed occurrence does (USER decision), an extra date with the series where its dates follow the start. The strip
+   shows it before the save; a day freed or struck on it afterwards is what is saved. A rule naming its weekday (BYDAY)
+   keeps its occurrences, so its exception stays. Before, every exception stayed on its calendar day. */
+test('series: moving the start date moves the exceptions and extra dates with their occurrences', async ({ page }) => {
+  await page.goto('/calendar?view=day&date=2026-11-02');
+  // Monday 09:00 weekly, 16 November skipped, an extra Wednesday 4 November 15:00
+  const wk = await make(page, { summary: 'F2 Wandert', start: '2026-11-02T09:00:00', end: '2026-11-02T10:00:00', rrule: 'FREQ=WEEKLY;COUNT=5', exdates: ['2026-11-16T09:00:00'], rdates: ['2026-11-04T15:00:00'] });
+  // the same on Mondays by name
+  const by = await make(page, { summary: 'F2 Montags', start: '2026-11-02T09:00:00', end: '2026-11-02T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=5', exdates: ['2026-11-16T09:00:00'] });
+  // whole days, daily, 5 November skipped
+  const ad = await make(page, { summary: 'F2 Ganztags', start: '2026-11-02T00:00:00', end: '2026-11-03T00:00:00', all_day: true, rrule: 'FREQ=DAILY;COUNT=7', exdates: ['2026-11-05'] });
+  // Berlin daily 09:00 from 19 October (CEST) with 2 November (CET) skipped
+  const dst = await make(page, { summary: 'F2 Herbst', start: '2026-10-19T09:00:00', end: '2026-10-19T10:00:00', rrule: 'FREQ=DAILY;COUNT=20', exdates: ['2026-11-02T09:00:00'] });
+  try {
+    // a day later and an hour later: the strip moves the exception (16 → 17) and the extra date (4 → 5) before the save
+    await openEdit(page, wk, '2026-11-02', { scope: 'all' });
+    await expect(strip(page, '2026-11-16')).toHaveClass(/\bex\b/);
+    await fillWhen(page, { date: '2026-11-03', from: '10:00', to: '11:00' });
+    await expect(strip(page, '2026-11-17')).toHaveClass(/\bex\b/);
+    await expect(strip(page, '2026-11-16')).not.toHaveClass(/\bex\b/);
+    await expect(strip(page, '2026-11-05')).toHaveClass(/\brd\b/);
+    await save(page);
+    expect(await starts(page, wk, '2026-11-01', '2026-12-05')).toEqual(['2026-11-03T10:00:00', '2026-11-05T16:00:00', '2026-11-10T10:00:00', '2026-11-24T10:00:00', '2026-12-01T10:00:00']);
+    // a day back again, then the moved exception freed and another day struck on the strip: those choices are saved
+    await openEdit(page, wk, '2026-11-03', { scope: 'all' });
+    await fillWhen(page, { date: '2026-11-02' });
+    await expect(strip(page, '2026-11-16')).toHaveClass(/\bex\b/);
+    await page.locator('#ed-rr [data-w="mode"] button[data-v="ex"]').click();
+    await strip(page, '2026-11-16').click();
+    await strip(page, '2026-11-23').click();
+    await save(page);
+    expect(await starts(page, wk, '2026-11-01', '2026-12-05')).toEqual(['2026-11-02T10:00:00', '2026-11-04T16:00:00', '2026-11-09T10:00:00', '2026-11-16T10:00:00', '2026-11-30T10:00:00']);
+    // BYDAY=MO: the Mondays stay, and so does the skipped one
+    await openEdit(page, by, '2026-11-02', { scope: 'all' });
+    await fillWhen(page, { date: '2026-11-03' });
+    await expect(strip(page, '2026-11-16')).toHaveClass(/\bex\b/);
+    await save(page);
+    expect((await detail(page, by)).exdates).toEqual(['2026-11-16T09:00:00']);
+    expect(await starts(page, by, '2026-11-16', '2026-11-17')).toEqual([]);
+    // whole days two days later: 5 → 7 November
+    await openEdit(page, ad, '2026-11-02', { scope: 'all' });
+    await fillWhen(page, { date: '2026-11-04' });
+    await page.locator('#edform input[name="end_date"]').fill('2026-11-04');
+    await save(page);
+    expect((await detail(page, ad)).exdates).toEqual(['2026-11-07']);
+    expect((await starts(page, ad, '2026-11-01', '2026-11-12')).map(s => s.slice(0, 10))).toEqual(['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-08', '2026-11-09', '2026-11-10']);
+    // across the DST change: two days later, 2 → 4 November at 09:00 CET
+    await openEdit(page, dst, '2026-10-19', { scope: 'all' });
+    await fillWhen(page, { date: '2026-10-21' });
+    await save(page);
+    expect(await starts(page, dst, '2026-11-02', '2026-11-05')).toEqual(['2026-11-02T09:00:00', '2026-11-03T09:00:00']);
+  } finally { for (const k of [wk, by, ad, dst]) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
+});
+
+/* The same for a floating series (its wall clock in any zone) and for one with a THISANDFUTURE change (09:00 → 11:00
+   from 9 November): moved a day later, the change's own start stays (it is its own value, `merge_overrides`), so the
+   dates after it keep showing at 11:00 on Mondays, and the skipped 23 November (stored at its rule date 09:00) stays
+   skipped. */
+test('series: moving the start date of a floating series or one with a this-and-future change keeps the skipped dates', async ({ page }) => {
+  const fl = await importSeries(page, 'BEGIN:VEVENT\nUID:f2-float@e2e\nDTSTAMP:20261012T000000Z\nSUMMARY:F2 Schwebend\nDTSTART:20261102T090000\nDTEND:20261102T100000\nRRULE:FREQ=WEEKLY;COUNT=4\nEXDATE:20261116T090000\nEND:VEVENT\n', '2026-11-02', 'F2 Schwebend');
+  const tf = await importSeries(page, 'BEGIN:VEVENT\nUID:f2-tfmove@e2e\nDTSTAMP:20261012T000000Z\nSUMMARY:F2 Ab hier verschoben\nDTSTART;TZID=Europe/Berlin:20261102T090000\nDTEND;TZID=Europe/Berlin:20261102T100000\nRRULE:FREQ=WEEKLY;COUNT=5\nEXDATE;TZID=Europe/Berlin:20261123T090000\nEND:VEVENT\n'
+    + 'BEGIN:VEVENT\nUID:f2-tfmove@e2e\nDTSTAMP:20261012T000000Z\nSUMMARY:F2 Ab hier verschoben\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261109T090000\nDTSTART;TZID=Europe/Berlin:20261109T110000\nDTEND;TZID=Europe/Berlin:20261109T120000\nEND:VEVENT\n', '2026-11-02', 'F2 Ab hier verschoben');
+  try {
+    await openEdit(page, fl, '2026-11-02', { scope: 'all' });
+    await fillWhen(page, { date: '2026-11-03' });
+    await save(page);
+    expect(await starts(page, fl, '2026-11-01', '2026-12-01')).toEqual(['2026-11-03T09:00:00', '2026-11-10T09:00:00', '2026-11-24T09:00:00']);
+    expect(await starts(page, tf, '2026-11-01', '2026-12-05')).toEqual(['2026-11-02T09:00:00', '2026-11-09T11:00:00', '2026-11-16T11:00:00', '2026-11-30T11:00:00']);
+    await openEdit(page, tf, '2026-11-02', { scope: 'all' });
+    await fillWhen(page, { date: '2026-11-03' });
+    await save(page);
+    expect(await starts(page, tf, '2026-11-01', '2026-12-05')).toEqual(['2026-11-03T09:00:00', '2026-11-09T11:00:00', '2026-11-16T11:00:00', '2026-11-30T11:00:00']);
+  } finally { for (const k of [fl, tf]) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
 });
 
 test('series: a rule lock differing only by a WKST that moves dates is applied', async ({ page }) => {

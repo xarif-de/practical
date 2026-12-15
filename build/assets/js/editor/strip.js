@@ -90,14 +90,38 @@
      the exception of a series kept in UTC or another zone still names its occurrence on a day of another UTC offset, and an
      extra date keeps its own time. A day clicked on the strip gets the form's start time (events/props.rs `snap_exdates`
      puts a struck one on its occurrence) */
-  let rrKept = { exdates: {}, rdates: {} }, rrFrom0 = '', rrDate0 = '', rrAllDay0 = false;
+  let rrKept = { exdates: {}, rdates: {} }, rrFrom0 = '', rrDate0 = '', rrDateAt = '', rrBase = null, rrAllDay0 = false;
   const rrByDay = l => (l || []).reduce((m, x) => { (m[x.slice(0, 10)] = m[x.slice(0, 10)] || []).push(x); return m; }, {});
   const rrMin = t => /^\d\d:\d\d/.test(t || '') ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : null;
   const rrShift = (v, min) => { if (!min) return v; const t = new Date(Date.UTC(+v.slice(0, 4), +v.slice(5, 7) - 1, +v.slice(8, 10), +v.slice(11, 13), +v.slice(14, 16), +v.slice(17, 19) || 0) + min * 6e4); return t.toISOString().slice(0, 19); }; // wall clock arithmetic
-  function rrInit(rule, untilLocal, exdates, rdates) { RR = rrParse(rule, untilLocal); RR.exdates = [...new Set((exdates || []).map(x => x.slice(0, 10)))]; RR.rdates = [...new Set((rdates || []).map(x => x.slice(0, 10)))]; rrKept = { exdates: rrByDay(exdates), rdates: rrByDay(rdates) }; rrFrom0 = f.from ? f.from.value : ''; rrDate0 = f.date ? f.date.value : ''; rrAllDay0 = !!(f.all_day && f.all_day.checked); rrMode = 'pattern'; rrPicking = false; rrFocus = null; rrClosePop(); $$('[data-list=exdates] .row, [data-list=rdates] .row', form).forEach(x => x.remove()); /* a second call (a category rule's lock) lists them once */ RR.exdates.forEach(x => addDate('exdates', x)); RR.rdates.forEach(x => addDate('rdates', x)); rrRender(); }
+  function rrInit(rule, untilLocal, exdates, rdates) { RR = rrParse(rule, untilLocal); RR.exdates = [...new Set((exdates || []).map(x => x.slice(0, 10)))]; RR.rdates = [...new Set((rdates || []).map(x => x.slice(0, 10)))]; rrKept = { exdates: rrByDay(exdates), rdates: rrByDay(rdates) }; rrFrom0 = f.from ? f.from.value : ''; rrDate0 = rrDateAt = f.date ? f.date.value : ''; rrBase = null; rrAllDay0 = !!(f.all_day && f.all_day.checked); rrMode = 'pattern'; rrPicking = false; rrFocus = null; rrClosePop(); $$('[data-list=exdates] .row, [data-list=rdates] .row', form).forEach(x => x.remove()); /* a second call (a category rule's lock) lists them once */ RR.exdates.forEach(x => addDate('exdates', x)); RR.rdates.forEach(x => addDate('rdates', x)); rrRender(); }
   // minutes the start time moved since rrInit (0: unknown); null once the start date or all-day changed (rrUntil)
   // (the task editor has no date, time or all-day field: nothing moved)
   const rrMove = () => { if (!f.date || !f.from || !f.all_day) return 0; if (f.date.value !== rrDate0 || f.all_day.checked !== rrAllDay0) return null; const a = rrMin(f.from.value), b = rrMin(rrFrom0); return a != null && b != null ? a - b : 0; };
   const rrDates = list => { if (TASK || !f.from || !f.all_day) return []; const a = rrMin(f.from.value), b = rrMin(rrFrom0), move = a != null && b != null ? a - b : 0;
     return RR[list].flatMap(d => { const kept = (rrKept[list][d] || []).filter(v => (v.length > 10) !== f.all_day.checked); return kept.length ? kept.map(v => f.all_day.checked ? v : rrShift(v, move)) : [f.all_day.checked ? d : `${d}T${f.from.value || '00:00'}:00`]; }); };
+  /* the start date of a stored series moved (the whole series, or from a split on): its exceptions and extra dates move
+     with their occurrences, as its changed occurrences do (events/occurrence.rs `merge_overrides`), so a skipped date
+     stays skipped. An exception moves by as many days where the moved day is an occurrence of the rule from the new
+     start (`rrOccurrences`: a rule that names its days — BYDAY, BYMONTHDAY, an nth weekday, BYMONTH — keeps its
+     occurrences, and they keep theirs; a rule the strip cannot paint moves none); an extra date where the series' dates
+     follow its start (no rule, or one that names no day). Their kept values (`rrKept`) move along, so `rrDates` sends
+     the moved ones, moved by the start time's change on top. Run on the date's change (wiring.js): the strip shows what
+     a save sends, and a day struck or freed on it afterwards is the user's own choice. Each move is taken from the lists
+     as they were before the first of a run of date changes (`rrBase`; a date typed digit by digit passes other dates on
+     its way) unless they were changed on the strip since: then from those */
+  function rrFollowDate() {
+    const was = rrDateAt, now = f.date ? f.date.value : ''; rrDateAt = now;
+    const day = /^\d{4}-\d\d-\d\d$/; if (TASK || ruleMode || !current || !day.test(now)) return;
+    const lists = () => JSON.stringify([RR.exdates, RR.rdates]);
+    if (!rrBase || rrBase.after !== lists()) { if (!day.test(was)) return; rrBase = { date: was, exdates: RR.exdates, rdates: RR.rdates, kept: rrKept }; }
+    const days = Math.round((Date.parse(now + 'T00:00:00Z') - Date.parse(rrBase.date + 'T00:00:00Z')) / 864e5);
+    const occ = RR.freq && RR.freq !== 'RAW' ? rrOccurrences(1100) : new Set();
+    const own = !RR.freq || (RR.freq !== 'RAW' && !RR.byday.length && RR.mode !== 'ordinal' && !RR.bymonthday && !RR.bymonth);
+    const move = (list, goes) => { const kept = {}, out = [];
+      for (const d of rrBase[list]) { const m = addDays(d, days), go = days !== 0 && goes(m), at = go ? m : d; out.push(at); (kept[at] = kept[at] || []).push(...(rrBase.kept[list][d] || []).map(v => go ? addDays(v.slice(0, 10), days) + v.slice(10) : v)); }
+      RR[list] = [...new Set(out)]; rrKept = { ...rrKept, [list]: kept }; };
+    move('exdates', m => occ.has(m)); move('rdates', () => own); rrBase.after = lists();
+    $$('[data-list=exdates] .row, [data-list=rdates] .row', form).forEach(x => x.remove()); RR.exdates.forEach(x => addDate('exdates', x)); RR.rdates.forEach(x => addDate('rdates', x));
+  }
   addEventListener('keydown', e => { if (e.key === 'Escape' && rrPicking && !ed.hidden) { e.stopImmediatePropagation(); rrPicking = false; rrRender(); } }, true);

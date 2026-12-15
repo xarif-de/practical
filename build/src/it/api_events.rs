@@ -751,7 +751,9 @@ async fn exceptions_keep_naming_their_occurrences_across_zones() {
 }
 
 /// A UTC series' start moved to a day of another Berlin offset at the time it shows (09:00 CET → 09:00 CEST: 08:00Z →
-/// 07:00Z): an exception sent back as read (10:00 CEST = the old 08:00Z) names the new occurrence of its day.
+/// 07:00Z), 28 days later: the exception moved with its occurrence as the editor sends it (its date 28 days later, its
+/// time as read: 15 April 10:00 CEST = the old 08:00Z → 13 May 10:00, strip.js `rrFollowDate`) names the new
+/// occurrence of its day (`snap_exdates`); 15 April is no longer skipped.
 #[tokio::test]
 async fn a_kept_exception_follows_a_start_moved_across_dst() {
     let s = seed().await;
@@ -760,11 +762,12 @@ async fn a_kept_exception_follows_a_start_moved_across_dst() {
     let path = format!("/api/events/alice/{}/utc", s.privat);
     let mut d = c.get_json(&path).await.ok().json();
     assert_eq!(d["exdates"], json!(["2026-04-15T10:00:00"]));
-    (d["start"], d["end"]) = (json!("2026-03-30T09:00:00"), json!("2026-03-30T10:00:00"));
+    (d["start"], d["end"], d["exdates"]) = (json!("2026-03-30T09:00:00"), json!("2026-03-30T10:00:00"), json!(["2026-05-13T10:00:00"]));
     c.json(Method::PUT, &path, d).await.ok();
-    assert_eq!(day(&mut c, "utc", "2026-04-14").await, ["2026-04-14T09:00:00"]);
-    assert_eq!(day(&mut c, "utc", "2026-04-15").await, Vec::<String>::new());
-    assert!(stored(&s.app, "alice", &s.privat, "utc").await.contains("EXDATE:20260415T070000Z"));
+    assert_eq!(day(&mut c, "utc", "2026-04-15").await, ["2026-04-15T09:00:00"]);
+    assert_eq!(day(&mut c, "utc", "2026-05-12").await, ["2026-05-12T09:00:00"]);
+    assert_eq!(day(&mut c, "utc", "2026-05-13").await, Vec::<String>::new());
+    assert!(stored(&s.app, "alice", &s.privat, "utc").await.contains("EXDATE:20260513T070000Z"));
 }
 
 /// Local starts (Europe/Berlin) of `id`'s occurrences on the day `d`.

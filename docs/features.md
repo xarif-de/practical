@@ -229,6 +229,10 @@ The card has a preview calendar that marks every occurrence. You can click in it
 
 A change in this card applies to the whole series.
 
+When you move the start date of a series, its skipped dates and extra dates move with it, so a skipped week stays
+skipped. The preview calendar shows them at their new days before you save. A series that repeats on named weekdays
+or days of the month keeps those days, and its skipped dates stay where they are.
+
 #### One event of a series
 
 When you open an event of a series from a view and choose Edit or Delete, PractiCal asks whether you mean **only this
