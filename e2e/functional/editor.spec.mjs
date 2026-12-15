@@ -808,6 +808,31 @@ test('series: this and following after a this-and-future change keeps the except
   } finally { for (const k of [key, rest && keyOf(rest)].filter(Boolean)) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
 });
 
+/* The same from a date a THISANDFUTURE override moved a day (Monday 9 November → Tuesday 10th) on a Mondays rule
+   (BYDAY=MO), saved with a new title only: the new series keeps the Tuesdays the views showed and the excluded one (24
+   November, stored at its rule date Monday 23rd). Before, the rule stayed on Mondays beside the moved exception. */
+test('series: this and following after a this-and-future day move keeps its weekdays and exceptions', async ({ page }) => {
+  await page.goto('/calendar?view=day&date=2026-11-17');
+  const csrf = await page.locator('meta[name=csrf]').getAttribute('content');
+  const vtz = 'BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:DAYLIGHT\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nTZNAME:CEST\r\nDTSTART:19700329T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nTZNAME:CET\r\nDTSTART:19701025T030000\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n';
+  const ev = 'BEGIN:VEVENT\r\nUID:f2-tfd@e2e\r\nDTSTAMP:20261012T000000Z\r\nSUMMARY:F2 Ab Dienstag\r\nDTSTART;TZID=Europe/Berlin:20261102T090000\r\nDTEND;TZID=Europe/Berlin:20261102T100000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=6\r\nEXDATE;TZID=Europe/Berlin:20261123T090000\r\nEND:VEVENT\r\n'
+    + 'BEGIN:VEVENT\r\nUID:f2-tfd@e2e\r\nDTSTAMP:20261012T000000Z\r\nSUMMARY:F2 Ab Dienstag\r\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261109T090000\r\nDTSTART;TZID=Europe/Berlin:20261110T090000\r\nDTEND;TZID=Europe/Berlin:20261110T100000\r\nEND:VEVENT\r\n';
+  const r = await page.request.post(`/settings/import/calendars/${CAL.privat}`, { data: `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//e2e//EN\r\n${vtz}${ev}END:VCALENDAR\r\n`, headers: { 'Content-Type': 'text/plain', 'X-CSRF-Token': csrf, Origin: new URL(page.url()).origin } });
+  expect(r.ok(), await r.text()).toBe(true);
+  const key = keyOf(await one(page, '2026-11-17', 'F2 Ab Dienstag'));
+  let rest = null;
+  try {
+    expect(await starts(page, key, '2026-11-01', '2026-12-15')).toEqual(['2026-11-02T09:00:00', '2026-11-10T09:00:00', '2026-11-17T09:00:00', '2026-12-01T09:00:00', '2026-12-08T09:00:00']);
+    await openEdit(page, key, '2026-11-17', { scope: 'following' });
+    await fillWhen(page, { title: 'F2 Ab Dienstag neu' });
+    await save(page);
+    const split = (await api(page, 'GET', '/api/events?start=2026-11-01&end=2026-12-15')).filter(e => e.summary === 'F2 Ab Dienstag neu');
+    rest = split[0] || null;
+    expect(split.map(e => e.start)).toEqual(['2026-11-17T09:00:00', '2026-12-01T09:00:00', '2026-12-08T09:00:00']); // Tuesdays; the 24th stays excluded
+    expect(await starts(page, key, '2026-11-01', '2026-12-15')).toEqual(['2026-11-02T09:00:00', '2026-11-10T09:00:00']);
+  } finally { for (const k of [key, rest && keyOf(rest)].filter(Boolean)) await api(page, 'DELETE', `/api/events/${k}`).catch(() => {}); }
+});
+
 test('series: a rule lock differing only by a WKST that moves dates is applied', async ({ page }) => {
   await page.goto('/calendar?view=day&date=2026-11-03');
   // every other week on Tuesday and Sunday: with WKST=SU the Sunday after the start is another week than with Monday weeks

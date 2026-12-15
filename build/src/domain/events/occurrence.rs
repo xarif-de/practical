@@ -375,16 +375,46 @@ pub(super) fn following_detail(obj: &CalendarObject, mut d: EventDetail, templat
     d.rdates.retain(from);
     (d.start, d.end, d.following) = (split, split + len, Some(split));
     let Some(t) = template else { return Ok(d) };
-    // the exceptions and extra dates where the template puts their occurrences, beside its start: the editor sends them
-    // back moved by as much as that start (strip.js `rrDates`), and the new series starts there without the template
-    // (test `it::api_events::a_split_after_a_this_and_future_override_keeps_its_exceptions`)
+    // the rule, the exceptions and the extra dates where the template puts their occurrences, beside its start: the new
+    // series starts there without the template, and the editor sends the lists back moved by as much as that start
+    // (strip.js `rrDates`). A rule turned a day with it (BYDAY/BYMONTHDAY/BYMONTH, `shift_rrule`), UNTIL by the whole
+    // shift; one that cannot follow a day's move keeps all three as stored. Saved unchanged, the views stay as they
+    // were (tests `it::api_events::a_split_saved_unchanged_shows_what_it_showed`,
+    // `it::api_events::a_split_after_a_this_and_future_override_keeps_its_exceptions`)
     if d.all_day == t.all_day && t.start != split {
         let form = TimeForm::of(&split_ics(&obj.get_ics()).0.props, tz);
-        d.exdates = moved_like_template(&d.exdates, (split, t.start), d.all_day, form, tz);
-        d.rdates = moved_like_template(&d.rdates, (split, t.start), d.all_day, form, tz);
+        let rule = match d.rrule.as_deref() {
+            Some(r) => moved_rule(r, (split, t.start), d.all_day, form, tz).map(Some),
+            None => Some(None),
+        };
+        if let Some(rule) = rule {
+            d.rrule_until = rule.as_deref().and_then(|r| rrule_until_local(r, tz));
+            d.rrule = rule;
+            d.exdates = moved_like_template(&d.exdates, (split, t.start), d.all_day, form, tz);
+            d.rdates = moved_like_template(&d.rdates, (split, t.start), d.all_day, form, tz);
+        }
     }
     // the occurrence's own values; the series' rule, exceptions, version and where it lives stay
     Ok(EventDetail { principal: d.principal, cal_id: d.cal_id, object_id: d.object_id, uid: d.uid, rrule: d.rrule, rrule_until: d.rrule_until, exdates: d.exdates, rdates: d.rdates, class_overrides: d.class_overrides, etag: d.etag, has_overrides: d.has_overrides, occurrence: d.occurrence, following: d.following, timezone: d.timezone, read_only: d.read_only, ..t })
+}
+
+/// `t`, a wall clock in `tz`, on the wall clock of the series' `form` (`TimeForm`).
+fn series_wall(t: NaiveDateTime, form: TimeForm, tz: chrono_tz::Tz) -> NaiveDateTime {
+    match form {
+        TimeForm::Zone(z) => ical::to_utc(t, tz).with_timezone(&z).naive_local(),
+        TimeForm::Utc => ical::to_utc(t, tz).naive_utc(),
+        TimeForm::Floating => t,
+    }
+}
+
+/// A wall clock of the series' `form` as UTC: a time a DST change skips takes the offset before the gap, as the views
+/// place a shifted occurrence there (`ical::expand` `wall`, `ical::wall_to_utc`); floating: None.
+fn series_instant(w: NaiveDateTime, form: TimeForm) -> Option<chrono::DateTime<chrono::Utc>> {
+    match form {
+        TimeForm::Zone(z) => ical::wall_to_utc(w, z),
+        TimeForm::Utc => Some(chrono::Utc.from_utc_datetime(&w)),
+        TimeForm::Floating => None,
+    }
 }
 
 /// EXDATE/RDATE values as the editor reads them (wall clocks in `tz`, a whole day as its date) moved as a THISANDFUTURE
@@ -392,16 +422,8 @@ pub(super) fn following_detail(obj: &CalendarObject, mut d: EventDetail, templat
 /// the template's start) taken and added on the wall clock of the series' `form` (`shift_of`), whole days on a
 /// whole-day series. A date on a timed series and a date-time on a whole-day one stay as they are.
 pub(super) fn moved_like_template(values: &[String], (from, to): (NaiveDateTime, NaiveDateTime), all_day: bool, form: TimeForm, tz: chrono_tz::Tz) -> Vec<String> {
-    let wall = |t: NaiveDateTime| match form {
-        TimeForm::Zone(z) => ical::to_utc(t, tz).with_timezone(&z).naive_local(),
-        TimeForm::Utc => ical::to_utc(t, tz).naive_utc(),
-        TimeForm::Floating => t,
-    };
-    let back = |w: NaiveDateTime| match form {
-        TimeForm::Zone(z) => ical::to_utc(w, z).with_timezone(&tz).naive_local(),
-        TimeForm::Utc => chrono::Utc.from_utc_datetime(&w).with_timezone(&tz).naive_local(),
-        TimeForm::Floating => w,
-    };
+    let wall = |t: NaiveDateTime| series_wall(t, form, tz);
+    let back = |w: NaiveDateTime| series_instant(w, form).map_or(w, |u| u.with_timezone(&tz).naive_local());
     let (shift, days) = (wall(to) - wall(from), Duration::days((to.date() - from.date()).num_days()));
     let one = |v: &str| -> Option<String> {
         if all_day {
@@ -411,6 +433,28 @@ pub(super) fn moved_like_template(values: &[String], (from, to): (NaiveDateTime,
         Some(back(wall(t).checked_add_signed(shift)?).format("%Y-%m-%dT%H:%M:%S").to_string())
     };
     values.iter().map(|v| one(v).unwrap_or_else(|| v.clone())).collect()
+}
+
+/// The RRULE of the series from a split on, turned as a THISANDFUTURE template moves its rule dates `from` → `to`
+/// (`moved_like_template`): the parts that name a day follow the days the start moved on the series' wall clock
+/// (`shift_rrule`; a monthly "3rd Friday" a day later is the new day's "nth Saturday"), UNTIL moves by the whole shift
+/// (a rule date at or before it stays at or before it). None: a part cannot follow the move (`shift_rrule` refuses it),
+/// or UNTIL leaves the dates a calendar keeps.
+pub(super) fn moved_rule(rule: &str, (from, to): (NaiveDateTime, NaiveDateTime), all_day: bool, form: TimeForm, tz: chrono_tz::Tz) -> Option<String> {
+    let (wf, wt) = if all_day { (from, to) } else { (series_wall(from, form, tz), series_wall(to, form, tz)) };
+    let (shift, days) = (wt - wf, (wt.date() - wf.date()).num_days());
+    let turned = if days == 0 { ical::rrule_canon(rule) } else { shift_rrule(rule, days, wf.date(), wt.date(), tz).ok()? };
+    let Some(until) = ical::rrule_canon(rule).split(';').find_map(|p| p.strip_prefix("UNTIL=").map(str::to_string)) else { return Some(turned) };
+    let moved = match When::parse(&until)? {
+        When::Date(d) => When::Date(d.checked_add_signed(Duration::days(days))?),
+        When::Local(t) => When::Local(t.checked_add_signed(shift)?),
+        When::Utc(t) => {
+            let w = match form { TimeForm::Zone(z) => chrono::Utc.from_utc_datetime(&t).with_timezone(&z).naive_local(), _ => t }.checked_add_signed(shift)?;
+            When::Utc(series_instant(w, form).map_or(w, |u| u.naive_utc()))
+        }
+    };
+    let day = match moved { When::Date(d) => d, When::Local(t) | When::Utc(t) => t.date() };
+    ical::write_date_ok(day).then(|| turned.split(';').map(|p| if p.starts_with("UNTIL=") { format!("UNTIL={}", moved.fmt()) } else { p.to_string() }).collect::<Vec<_>>().join(";"))
 }
 
 /// The stored object ended before `split` ("this and all following"): its RRULE ends there (UNTIL in the form RFC

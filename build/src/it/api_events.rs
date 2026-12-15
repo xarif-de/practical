@@ -990,7 +990,8 @@ async fn a_split_after_a_this_and_future_override_keeps_its_exceptions() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(in_cal(&mut c, &cal).await, ["2026-10-05T09:00:00 Kurs", "2026-10-12T11:00:00 Kurs neu", "2026-10-19T12:00:00 Kurs neu", "2026-10-28T12:00:00 Kurs neu", "2026-11-16T12:00:00 Kurs neu"]);
     // kept in UTC (09:00 CEST = 07:00Z), the override 2 h later; split at its own occurrence before the DST change,
-    // 2 November (CET) excluded: the new series runs at 09:00Z = 10:00 CET
+    // 2 November (CET) excluded: the new series runs at 09:00Z = 10:00 CET. A guard only: the code before passed it too
+    // (`snap_exdates` puts a UTC series' exception on its day's occurrence); the zoned steps above are the proof
     let cal = s.app.calendar("alice", "TF-U", "#000000", &["VEVENT"]).await;
     s.app.put_ics("alice", &cal, "tfu", &crate::testkit::ics("BEGIN:VEVENT\nUID:tfu\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs\nDTSTART:20261012T070000Z\nDTEND:20261012T080000Z\nRRULE:FREQ=WEEKLY;COUNT=5\nEXDATE:20261102T070000Z\nEND:VEVENT\nBEGIN:VEVENT\nUID:tfu\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs neu\nRECURRENCE-ID;RANGE=THISANDFUTURE:20261019T070000Z\nDTSTART:20261019T090000Z\nDTEND:20261019T100000Z\nEND:VEVENT")).await;
     let utc_shown = ["2026-10-12T09:00:00 Kurs", "2026-10-19T11:00:00 Kurs neu", "2026-10-26T10:00:00 Kurs neu", "2026-11-09T10:00:00 Kurs neu"];
@@ -1013,6 +1014,66 @@ async fn a_split_after_a_this_and_future_override_keeps_its_exceptions() {
     let r = c.json(Method::PUT, &path, f).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(in_cal(&mut c, &cal).await, days);
+}
+
+/// Start and title of every occurrence the views show in calendar `cal` from `from` to `to` (dates), any object.
+async fn shown(c: &mut crate::testkit::Client, cal: &str, (from, to): (&str, &str)) -> Vec<String> {
+    let w = c.get_json(&format!("/api/events?start={from}&end={to}")).await.ok().json();
+    w.as_array().unwrap().iter().filter(|i| i["cal_id"] == cal).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect()
+}
+
+/// "This and all following" saved unchanged shows what the views showed before, from any occurrence a THISANDFUTURE
+/// override makes: the new series takes the override's start, so its rule, exceptions, extra dates and UNTIL move with
+/// it (`following_detail`). Fails on the code before for the day moves (a rule kept on Mondays beside a start moved to
+/// Tuesday: `BYDAY`, `BYMONTHDAY`, a day back) and an UNTIL that named the last rule date (that date fell out); the
+/// exceptions of a same-zone or floating series came back (`a_split_after_a_this_and_future_override_keeps_its_exceptions`).
+/// A DST gap: the views put an override's 02:30 on the spring day at 03:30 CEST (the offset before the gap), and so does
+/// the moved exception.
+#[tokio::test]
+async fn a_split_saved_unchanged_shows_what_it_showed() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let ev = |uid: &str, master: &str, overs: &[(&str, &str, &str)]| {
+        let mut t = format!("BEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs\n{master}\nEND:VEVENT");
+        for (rid, start, end) in overs {
+            t += &format!("\nBEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs neu\nRECURRENCE-ID;RANGE=THISANDFUTURE{rid}\nDTSTART{start}\nDTEND{end}\nEND:VEVENT");
+        }
+        crate::testkit::ics(&t)
+    };
+    const B: &str = ";TZID=Europe/Berlin:";
+    let autumn = ("2026-10-01", "2026-12-10");
+    // (name, object, window, index of the occurrence the split starts at among those shown)
+    let cases: Vec<(&str, String, (&str, &str), usize)> = vec![
+        ("same zone", ev("s1", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=6\nEXDATE{B}20261026T090000"), &[(&format!("{B}20261012T090000"), &format!("{B}20261012T110000"), &format!("{B}20261012T120000"))]), autumn, 2),
+        ("utc", ev("s2", "DTSTART:20261012T070000Z\nDTEND:20261012T080000Z\nRRULE:FREQ=WEEKLY;COUNT=5\nEXDATE:20261102T070000Z", &[(":20261019T070000Z", ":20261019T090000Z", ":20261019T100000Z")]), autumn, 1),
+        ("floating", ev("s3", "DTSTART:20261005T090000\nDTEND:20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=6\nEXDATE:20261026T090000", &[(":20261012T090000", ":20261012T110000", ":20261012T120000")]), autumn, 2),
+        ("new york", ev("s4", "DTSTART;TZID=America/New_York:20261005T200000\nDTEND;TZID=America/New_York:20261005T210000\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=6\nEXDATE;TZID=America/New_York:20261026T200000", &[(";TZID=America/New_York:20261012T200000", ";TZID=America/New_York:20261012T220000", ";TZID=America/New_York:20261012T230000")]), autumn, 2),
+        ("whole days", ev("s5", "DTSTART;VALUE=DATE:20261005\nDTEND;VALUE=DATE:20261006\nRRULE:FREQ=WEEKLY;COUNT=5\nEXDATE;VALUE=DATE:20261026", &[(";VALUE=DATE:20261012", ";VALUE=DATE:20261013", ";VALUE=DATE:20261014")]), autumn, 2),
+        ("byday a day later", ev("s6", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=6\nEXDATE{B}20261026T090000"), &[(&format!("{B}20261012T090000"), &format!("{B}20261013T090000"), &format!("{B}20261013T100000"))]), autumn, 2),
+        ("byday a day back", ev("s7", &format!("DTSTART{B}20261006T090000\nDTEND{B}20261006T100000\nRRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=6\nEXDATE{B}20261027T090000"), &[(&format!("{B}20261013T090000"), &format!("{B}20261012T090000"), &format!("{B}20261012T100000"))]), autumn, 2),
+        ("bymonthday", ev("s8", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=MONTHLY;BYMONTHDAY=5;COUNT=6\nEXDATE{B}20270205T090000"), &[(&format!("{B}20261105T090000"), &format!("{B}20261107T090000"), &format!("{B}20261107T100000"))]), ("2026-10-01", "2027-04-10"), 2),
+        ("until", ev("s9", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=WEEKLY;UNTIL=20261109T080000Z\nEXDATE{B}20261026T090000"), &[(&format!("{B}20261012T090000"), &format!("{B}20261012T110000"), &format!("{B}20261012T120000"))]), autumn, 2),
+        ("two overrides, after the second", ev("s10", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=8\nEXDATE{B}20261019T090000,20261109T090000"), &[(&format!("{B}20261012T090000"), &format!("{B}20261012T110000"), &format!("{B}20261012T120000")), (&format!("{B}20261026T090000"), &format!("{B}20261026T100000"), &format!("{B}20261026T110000"))]), autumn, 3),
+        ("two overrides, at the first", ev("s11", &format!("DTSTART{B}20261005T090000\nDTEND{B}20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=8\nEXDATE{B}20261019T090000,20261109T090000"), &[(&format!("{B}20261012T090000"), &format!("{B}20261012T110000"), &format!("{B}20261012T120000")), (&format!("{B}20261026T090000"), &format!("{B}20261026T100000"), &format!("{B}20261026T110000"))]), autumn, 1),
+        ("dst gap", ev("s12", &format!("DTSTART{B}20270307T013000\nDTEND{B}20270307T020000\nRRULE:FREQ=WEEKLY;COUNT=6\nEXDATE{B}20270404T013000"), &[(&format!("{B}20270314T013000"), &format!("{B}20270314T023000"), &format!("{B}20270314T030000"))]), ("2027-03-01", "2027-04-20"), 2),
+        ("dst gap excluded", ev("s13", &format!("DTSTART{B}20270307T013000\nDTEND{B}20270307T020000\nRRULE:FREQ=WEEKLY;COUNT=6\nEXDATE{B}20270328T013000"), &[(&format!("{B}20270314T013000"), &format!("{B}20270314T023000"), &format!("{B}20270314T030000"))]), ("2027-03-01", "2027-04-20"), 2),
+    ];
+    let mut wrong = vec![];
+    for (n, (name, ics, window, at)) in cases.into_iter().enumerate() {
+        let (cal, uid) = (s.app.calendar("alice", &format!("SP{n}"), "#000000", &["VEVENT"]).await, format!("sp{n}"));
+        s.app.put_ics("alice", &cal, &uid, &ics).await;
+        let before = shown(&mut c, &cal, window).await;
+        let at = before[at].split(' ').next().unwrap().to_string();
+        let path = format!("/api/events/alice/{cal}/{uid}");
+        let f = c.get_json(&format!("{path}?at={at}&following=true")).await.ok().json();
+        let r = c.json(Method::PUT, &path, f.clone()).await;
+        assert_eq!(r.status, StatusCode::OK, "{name}: {}", r.body);
+        let after = shown(&mut c, &cal, window).await;
+        if after != before {
+            wrong.push(format!("{name}: split at {at}\n  before {before:?}\n  after  {after:?}\n  read   rrule {} exdates {} rdates {}", f["rrule"], f["exdates"], f["rdates"]));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Fails on the code before: "only this one" changed or deleted at a THISANDFUTURE override's own occurrence replaced

@@ -481,3 +481,28 @@ fn following_lists_move_like_their_template() {
     // whole days: a day later; a date-time value there stays
     assert_eq!(moved_like_template(&v(&["2026-10-26", "2026-10-26T09:00:00"]), (t("2026-10-19T00:00:00"), t("2026-10-20T00:00:00")), true, TimeForm::Zone(tz), tz), v(&["2026-10-27", "2026-10-26T09:00:00"]));
 }
+
+/// `moved_rule`: the rule of "this and all following" read beside a THISANDFUTURE template that moved its dates turns
+/// with them: weekdays and month days by the days moved (forward and back), UNTIL by the whole shift on the series' own
+/// clock; a part `shift_rrule` cannot turn gives None (the split keeps rule and lists as stored). `moved_like_template`
+/// puts a value the shift moves into the spring DST gap where the views put the occurrence: 02:30 → 03:30 CEST.
+#[test]
+fn following_rule_turns_like_its_template() {
+    let tz: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
+    let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").unwrap();
+    let zone = TimeForm::Zone(tz);
+    let day_later = (t("2026-10-12T09:00:00"), t("2026-10-13T09:00:00"));
+    assert_eq!(moved_rule("FREQ=WEEKLY;COUNT=4;BYDAY=MO", day_later, false, zone, tz).as_deref(), Some("FREQ=WEEKLY;COUNT=4;BYDAY=TU"));
+    assert_eq!(moved_rule("FREQ=WEEKLY;BYDAY=TU", (t("2026-10-13T09:00:00"), t("2026-10-12T09:00:00")), false, zone, tz).as_deref(), Some("FREQ=WEEKLY;BYDAY=MO"));
+    assert_eq!(moved_rule("FREQ=MONTHLY;BYMONTHDAY=5", (t("2026-11-05T09:00:00"), t("2026-11-07T09:00:00")), false, zone, tz).as_deref(), Some("FREQ=MONTHLY;BYMONTHDAY=7"));
+    // two hours later: UNTIL (the last rule date, 09:00 CET) two hours later too; in UTC across no change of the zone
+    assert_eq!(moved_rule("FREQ=WEEKLY;UNTIL=20261109T080000Z", (t("2026-10-12T09:00:00"), t("2026-10-12T11:00:00")), false, zone, tz).as_deref(), Some("FREQ=WEEKLY;UNTIL=20261109T100000Z"));
+    // whole days: a date UNTIL a day later; nothing moved but the time: the rule as it is
+    assert_eq!(moved_rule("FREQ=WEEKLY;BYDAY=MO;UNTIL=20261102", (t("2026-10-12T00:00:00"), t("2026-10-13T00:00:00")), true, zone, tz).as_deref(), Some("FREQ=WEEKLY;BYDAY=TU;UNTIL=20261103"));
+    assert_eq!(moved_rule("FREQ=WEEKLY;BYDAY=MO", (t("2026-10-12T09:00:00"), t("2026-10-12T11:00:00")), false, zone, tz).as_deref(), Some("FREQ=WEEKLY;BYDAY=MO"));
+    // a day's move a part cannot follow
+    assert_eq!(moved_rule("FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1", day_later, false, zone, tz), None);
+    // the spring gap (28 March 2027, 02:00 → 03:00): 01:30 an hour later is 03:30 CEST, as the views show it
+    let v = vec!["2027-03-28T01:30:00".to_string()];
+    assert_eq!(moved_like_template(&v, (t("2027-03-14T01:30:00"), t("2027-03-14T02:30:00")), false, zone, tz), vec!["2027-03-28T03:30:00".to_string()]);
+}
