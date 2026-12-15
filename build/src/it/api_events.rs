@@ -947,6 +947,74 @@ async fn a_split_follows_a_this_and_future_override() {
     assert_eq!(arbeit, ["2026-10-05T09:00:00 Kurs", "2026-10-12T09:00:00 Kurs C", "2026-10-19T11:00:00 Kurs neu", "2026-10-26T11:00:00 Kurs neu", "2026-11-02T11:00:00 Kurs neu"]);
 }
 
+/// Start and title of every occurrence the views show in calendar `cal` from October to early December 2026, any object.
+async fn in_cal(c: &mut crate::testkit::Client, cal: &str) -> Vec<String> {
+    let w = c.get_json("/api/events?start=2026-10-01&end=2026-12-10").await.ok().json();
+    w.as_array().unwrap().iter().filter(|i| i["cal_id"] == cal).map(|i| format!("{} {}", i["start"].as_str().unwrap(), i["summary"].as_str().unwrap())).collect()
+}
+
+/// Fails on the code before: "this and all following" read from an occurrence a THISANDFUTURE override makes (09:00
+/// moved to 11:00) gave the series' exceptions and extra dates at their rule dates (09:00) beside the override's start
+/// (11:00). The new series starts at 11:00, so its EXDATEs named no occurrence (the excluded dates came back) and its
+/// RDATE moved two hours earlier. Now they are given where the views show them (`following_detail`): saved unchanged
+/// nothing moves; moved an hour later as the editor moves them (by as much as the form's start, strip.js `rrDates`)
+/// they follow. Covers a multi-value EXDATE line, an EXDATE in UTC beside a zoned DTSTART, a series kept in UTC split
+/// before the DST change and excluded after it, and a whole-day series whose override moved its dates a day later
+/// (EXDATE;VALUE=DATE).
+#[tokio::test]
+async fn a_split_after_a_this_and_future_override_keeps_its_exceptions() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let zoned = |uid: &str| crate::testkit::ics(&format!("BEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs\nDTSTART;TZID=Europe/Berlin:20261005T090000\nDTEND;TZID=Europe/Berlin:20261005T100000\nRRULE:FREQ=WEEKLY;COUNT=7\nEXDATE;TZID=Europe/Berlin:20261026T090000,20261109T090000\nEXDATE:20261102T080000Z\nRDATE;TZID=Europe/Berlin:20261028T090000\nEND:VEVENT\nBEGIN:VEVENT\nUID:{uid}\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs neu\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261012T090000\nDTSTART;TZID=Europe/Berlin:20261012T110000\nDTEND;TZID=Europe/Berlin:20261012T123000\nEND:VEVENT"));
+    let shown = ["2026-10-05T09:00:00 Kurs", "2026-10-12T11:00:00 Kurs neu", "2026-10-19T11:00:00 Kurs neu", "2026-10-28T11:00:00 Kurs neu", "2026-11-16T11:00:00 Kurs neu"];
+    // saved back unchanged but for the title: nothing moves, nothing comes back
+    let cal = s.app.calendar("alice", "TF-A", "#000000", &["VEVENT"]).await;
+    s.app.put_ics("alice", &cal, "tfa", &zoned("tfa")).await;
+    assert_eq!(in_cal(&mut c, &cal).await, shown);
+    let path = format!("/api/events/alice/{cal}/tfa");
+    let mut f = c.get_json(&format!("{path}?at=2026-10-19T11:00:00&following=true")).await.ok().json();
+    assert_eq!((f["start"].as_str(), f["following"].as_str()), (Some("2026-10-19T11:00:00"), Some("2026-10-19T09:00:00")));
+    assert_eq!((&f["exdates"], &f["rdates"]), (&json!(["2026-10-26T11:00:00", "2026-11-09T11:00:00", "2026-11-02T11:00:00"]), &json!(["2026-10-28T11:00:00"])));
+    f["summary"] = json!("Kurs B");
+    let r = c.json(Method::PUT, &path, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(in_cal(&mut c, &cal).await, ["2026-10-05T09:00:00 Kurs", "2026-10-12T11:00:00 Kurs neu", "2026-10-19T11:00:00 Kurs B", "2026-10-28T11:00:00 Kurs B", "2026-11-16T11:00:00 Kurs B"]);
+    // an hour later, the lists moved by as much as the start (what the editor sends)
+    let cal = s.app.calendar("alice", "TF-B", "#000000", &["VEVENT"]).await;
+    s.app.put_ics("alice", &cal, "tfb", &zoned("tfb")).await;
+    let path = format!("/api/events/alice/{cal}/tfb");
+    let mut f = c.get_json(&format!("{path}?at=2026-10-19T11:00:00&following=true")).await.ok().json();
+    let later = |v: &serde_json::Value| json!(v.as_array().unwrap().iter().map(|x| (chrono::NaiveDateTime::parse_from_str(x.as_str().unwrap(), "%Y-%m-%dT%H:%M:%S").unwrap() + chrono::Duration::hours(1)).format("%Y-%m-%dT%H:%M:%S").to_string()).collect::<Vec<_>>());
+    (f["start"], f["end"], f["exdates"], f["rdates"]) = (json!("2026-10-19T12:00:00"), json!("2026-10-19T13:30:00"), later(&f["exdates"]), later(&f["rdates"]));
+    let r = c.json(Method::PUT, &path, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(in_cal(&mut c, &cal).await, ["2026-10-05T09:00:00 Kurs", "2026-10-12T11:00:00 Kurs neu", "2026-10-19T12:00:00 Kurs neu", "2026-10-28T12:00:00 Kurs neu", "2026-11-16T12:00:00 Kurs neu"]);
+    // kept in UTC (09:00 CEST = 07:00Z), the override 2 h later; split at its own occurrence before the DST change,
+    // 2 November (CET) excluded: the new series runs at 09:00Z = 10:00 CET
+    let cal = s.app.calendar("alice", "TF-U", "#000000", &["VEVENT"]).await;
+    s.app.put_ics("alice", &cal, "tfu", &crate::testkit::ics("BEGIN:VEVENT\nUID:tfu\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs\nDTSTART:20261012T070000Z\nDTEND:20261012T080000Z\nRRULE:FREQ=WEEKLY;COUNT=5\nEXDATE:20261102T070000Z\nEND:VEVENT\nBEGIN:VEVENT\nUID:tfu\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs neu\nRECURRENCE-ID;RANGE=THISANDFUTURE:20261019T070000Z\nDTSTART:20261019T090000Z\nDTEND:20261019T100000Z\nEND:VEVENT")).await;
+    let utc_shown = ["2026-10-12T09:00:00 Kurs", "2026-10-19T11:00:00 Kurs neu", "2026-10-26T10:00:00 Kurs neu", "2026-11-09T10:00:00 Kurs neu"];
+    assert_eq!(in_cal(&mut c, &cal).await, utc_shown);
+    let path = format!("/api/events/alice/{cal}/tfu");
+    let f = c.get_json(&format!("{path}?at=2026-10-19T11:00:00&following=true")).await.ok().json();
+    assert_eq!(f["exdates"], json!(["2026-11-02T10:00:00"]));
+    let r = c.json(Method::PUT, &path, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(in_cal(&mut c, &cal).await, utc_shown);
+    // whole days, the override a day later (Mondays → Tuesdays), 26 October (→ 27th) excluded
+    let cal = s.app.calendar("alice", "TF-D", "#000000", &["VEVENT"]).await;
+    s.app.put_ics("alice", &cal, "tfd", &crate::testkit::ics("BEGIN:VEVENT\nUID:tfd\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs\nDTSTART;VALUE=DATE:20261005\nDTEND;VALUE=DATE:20261006\nRRULE:FREQ=WEEKLY;COUNT=5\nEXDATE;VALUE=DATE:20261026\nEND:VEVENT\nBEGIN:VEVENT\nUID:tfd\nDTSTAMP:20260901T000000Z\nSUMMARY:Kurs neu\nRECURRENCE-ID;RANGE=THISANDFUTURE;VALUE=DATE:20261012\nDTSTART;VALUE=DATE:20261013\nDTEND;VALUE=DATE:20261014\nEND:VEVENT")).await;
+    let days = in_cal(&mut c, &cal).await;
+    assert_eq!(days.iter().map(|x| &x[..10]).collect::<Vec<_>>(), ["2026-10-05", "2026-10-13", "2026-10-20", "2026-11-03"]);
+    let path = format!("/api/events/alice/{cal}/tfd");
+    let at = days[2].split(' ').next().unwrap().to_string();
+    let f = c.get_json(&format!("{path}?at={at}&following=true")).await.ok().json();
+    assert_eq!((f["start"].as_str().map(|x| &x[..10]), &f["exdates"]), (Some("2026-10-20"), &json!(["2026-10-27"])));
+    let r = c.json(Method::PUT, &path, f).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(in_cal(&mut c, &cal).await, days);
+}
+
 /// Fails on the code before: "only this one" changed or deleted at a THISANDFUTURE override's own occurrence replaced
 /// it by a one-off (or removed it), so the occurrences after it went back to the series' time and title. Now what it
 /// gives them moves, with RANGE, to the next occurrence without an override of its own (a one-off in between stays).

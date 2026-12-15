@@ -356,7 +356,8 @@ pub(super) fn following_template_detail(obj: &CalendarObject, auth: &crate::stat
 /// The series from `split` on, as the editor reads it to change "this and all following": the series' values (`d`),
 /// or those of the THISANDFUTURE override that makes the occurrence at `split` (`template`:
 /// `following_template_detail`, its start and length included) — what the views show from there; its start moved to
-/// `split`, a COUNT reduced by the occurrences before it, the exceptions and extra dates from it on.
+/// `split`, a COUNT reduced by the occurrences before it, the exceptions and extra dates from it on — with a template,
+/// moved by its shift as the views show their occurrences (`moved_like_template`).
 pub(super) fn following_detail(obj: &CalendarObject, mut d: EventDetail, template: Option<EventDetail>, split: NaiveDateTime, tz: chrono_tz::Tz) -> AppResult<EventDetail> {
     let len = d.end - d.start;
     let before = rule_starts(&obj.get_ics(), d.start, split, tz)?.into_iter().filter(|t| *t < split).count();
@@ -374,8 +375,42 @@ pub(super) fn following_detail(obj: &CalendarObject, mut d: EventDetail, templat
     d.rdates.retain(from);
     (d.start, d.end, d.following) = (split, split + len, Some(split));
     let Some(t) = template else { return Ok(d) };
+    // the exceptions and extra dates where the template puts their occurrences, beside its start: the editor sends them
+    // back moved by as much as that start (strip.js `rrDates`), and the new series starts there without the template
+    // (test `it::api_events::a_split_after_a_this_and_future_override_keeps_its_exceptions`)
+    if d.all_day == t.all_day && t.start != split {
+        let form = TimeForm::of(&split_ics(&obj.get_ics()).0.props, tz);
+        d.exdates = moved_like_template(&d.exdates, (split, t.start), d.all_day, form, tz);
+        d.rdates = moved_like_template(&d.rdates, (split, t.start), d.all_day, form, tz);
+    }
     // the occurrence's own values; the series' rule, exceptions, version and where it lives stay
     Ok(EventDetail { principal: d.principal, cal_id: d.cal_id, object_id: d.object_id, uid: d.uid, rrule: d.rrule, rrule_until: d.rrule_until, exdates: d.exdates, rdates: d.rdates, class_overrides: d.class_overrides, etag: d.etag, has_overrides: d.has_overrides, occurrence: d.occurrence, following: d.following, timezone: d.timezone, read_only: d.read_only, ..t })
+}
+
+/// EXDATE/RDATE values as the editor reads them (wall clocks in `tz`, a whole day as its date) moved as a THISANDFUTURE
+/// template moves the occurrences of their rule dates (`ical::expand` `generated`): the shift `from` → `to` (rule date →
+/// the template's start) taken and added on the wall clock of the series' `form` (`shift_of`), whole days on a
+/// whole-day series. A date on a timed series and a date-time on a whole-day one stay as they are.
+pub(super) fn moved_like_template(values: &[String], (from, to): (NaiveDateTime, NaiveDateTime), all_day: bool, form: TimeForm, tz: chrono_tz::Tz) -> Vec<String> {
+    let wall = |t: NaiveDateTime| match form {
+        TimeForm::Zone(z) => ical::to_utc(t, tz).with_timezone(&z).naive_local(),
+        TimeForm::Utc => ical::to_utc(t, tz).naive_utc(),
+        TimeForm::Floating => t,
+    };
+    let back = |w: NaiveDateTime| match form {
+        TimeForm::Zone(z) => ical::to_utc(w, z).with_timezone(&tz).naive_local(),
+        TimeForm::Utc => chrono::Utc.from_utc_datetime(&w).with_timezone(&tz).naive_local(),
+        TimeForm::Floating => w,
+    };
+    let (shift, days) = (wall(to) - wall(from), Duration::days((to.date() - from.date()).num_days()));
+    let one = |v: &str| -> Option<String> {
+        if all_day {
+            return NaiveDate::parse_from_str(v, "%Y-%m-%d").ok()?.checked_add_signed(days).map(|d| d.format("%Y-%m-%d").to_string());
+        }
+        let t = NaiveDateTime::parse_from_str(v, "%Y-%m-%dT%H:%M:%S").ok()?;
+        Some(back(wall(t).checked_add_signed(shift)?).format("%Y-%m-%dT%H:%M:%S").to_string())
+    };
+    values.iter().map(|v| one(v).unwrap_or_else(|| v.clone())).collect()
 }
 
 /// The stored object ended before `split` ("this and all following"): its RRULE ends there (UNTIL in the form RFC

@@ -459,3 +459,25 @@ fn struck_day_of_a_foreign_zone_series_names_its_occurrence() {
     assert_eq!(snap_exdates(&v(&["2026-04-15"]), t("2026-03-02T00:00:00"), daily, &[], true, tz, TimeForm::Utc), v(&["2026-04-15"]));
     assert_eq!(snap_exdates(&same, t("2026-03-02T09:00:00"), None, &[], false, tz, TimeForm::Utc), same);
 }
+
+/// `moved_like_template`: the exceptions of "this and all following" read beside a THISANDFUTURE template move by its
+/// shift on the series' own wall clock (`ical::expand` `shift_of`): a UTC series whose template moved across the night
+/// of the DST change (24 → 25 October, 09:00 CEST → 09:00 CET) is 25 h later in UTC, not 24 h as on the Berlin clock;
+/// a whole-day series by whole days; a date on a timed series and a date-time on a whole-day one stay as they are.
+#[test]
+fn following_lists_move_like_their_template() {
+    let tz: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
+    let ny: chrono_tz::Tz = "America/New_York".parse().unwrap();
+    let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").unwrap();
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // UTC 07:00 daily: 7 November's rule date is 08:00 CET; the template 25 h later in UTC → 09:00 CET on the 8th
+    let across = (t("2026-10-24T09:00:00"), t("2026-10-25T09:00:00"));
+    assert_eq!(moved_like_template(&v(&["2026-11-07T08:00:00", "2026-11-07"]), across, false, TimeForm::Utc, tz), v(&["2026-11-08T09:00:00", "2026-11-07"]));
+    // Berlin's own zone and floating: the wall clock's 24 h
+    assert_eq!(moved_like_template(&v(&["2026-11-07T09:00:00"]), across, false, TimeForm::Zone(tz), tz), v(&["2026-11-08T09:00:00"]));
+    assert_eq!(moved_like_template(&v(&["2026-11-07T09:00:00"]), across, false, TimeForm::Floating, tz), v(&["2026-11-08T09:00:00"]));
+    // New York Monday 20:00, the template 2 h later there: 26 October 20:00 EDT (27th 01:00 here) → 22:00 EDT (03:00)
+    assert_eq!(moved_like_template(&v(&["2026-10-27T01:00:00"]), (t("2026-10-20T02:00:00"), t("2026-10-20T04:00:00")), false, TimeForm::Zone(ny), tz), v(&["2026-10-27T03:00:00"]));
+    // whole days: a day later; a date-time value there stays
+    assert_eq!(moved_like_template(&v(&["2026-10-26", "2026-10-26T09:00:00"]), (t("2026-10-19T00:00:00"), t("2026-10-20T00:00:00")), true, TimeForm::Zone(tz), tz), v(&["2026-10-27", "2026-10-26T09:00:00"]));
+}
