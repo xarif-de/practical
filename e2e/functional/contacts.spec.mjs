@@ -1,6 +1,6 @@
 // Contacts page, end to end (inventory §2.6, §3 contacts rows). Every write targets contacts this file
 // creates (prefix "F3 "); picker choices are restored. Outcomes are read back after a reload and via the API.
-import { test, expect, api } from '../lib/test.mjs';
+import { test, expect, api, settle } from '../lib/test.mjs';
 
 const AB = 'alice/5eed0000-0000-4000-8000-000000000011'; // "Freunde" (fixture)
 const ANNA = `${AB}/c-anna@seed`;
@@ -353,4 +353,19 @@ test('one view per page: the other arrives on the first switch, sorted and filte
   // back to the list for the other tests of this file (their pages open in the list)
   await page.click('[data-ctview=list]');
   expect((await page.context().cookies()).find(c => c.name === 'ctview').value).toBe('list');
+});
+
+test('a click while the hover\'s fetch of the other view is on its way: one request, the click shows its answer', async ({ page }) => {
+  const parts = []; page.on('request', r => { if (new URL(r.url()).pathname === '/contacts/part') parts.push(new URL(r.url()).search); });
+  let release; const held = new Promise(r => { release = r; });
+  await page.route(u => u.pathname === '/contacts/part', async route => { await held; await route.fallback(); }); // a slow server
+  await list(page);
+  await page.hover('[data-ctview=table]');
+  await expect.poll(() => parts).toEqual(['?view=table']);
+  await page.click('[data-ctview=table]');
+  release();
+  await expect(page.locator('#contacts.view-table .sheet tbody tr').first()).toBeVisible();
+  await settle(page);
+  expect(parts).toEqual(['?view=table']);
+  await page.click('[data-ctview=list]'); // back to the list, as the test before
 });

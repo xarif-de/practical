@@ -43,7 +43,7 @@
       wrap.classList.toggle('view-table', table); $$('#colpop [data-for]').forEach(g => g.hidden = g.dataset.for !== v); segPress(b); if (activeKey) reveal(activeKey);
       railTick(); });
   }
-  $$('[data-ctview]').forEach(b => { b.onclick = () => setView(b); practical.intent(b, () => { const v = b.dataset.ctview; if (has[v]) return []; setTimeout(() => load(v, true)); return [partUrl(v)]; }); }); // the load takes the prefetch made right after this
+  $$('[data-ctview]').forEach(b => { b.onclick = () => setView(b); practical.intent(b, () => { const v = b.dataset.ctview; if (has[v] || loading[v]) return []; setTimeout(() => load(v, true)); return [partUrl(v)]; }); }); // the load takes the prefetch made right after this. `loading[v]`: the hover's load already took its prefetch out of practical.prefetched, so the press of the click (pointerdown is an intent too) fetched the view a second time; the click joins that load instead (e2e contacts.spec "a click while the hover's fetch…": 2 requests in 20 of 20 runs before)
   // a sideways swipe: list | table, the one asked for last counts (its entries may still be on their way)
   practical.swipeViews($('.main'), () => $$('[data-ctview]'), bs => bs.findIndex(b => b.dataset.ctview === (want || (wrap.classList.contains('view-table') ? 'table' : 'list'))));
   // columns
