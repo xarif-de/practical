@@ -23,11 +23,11 @@ path = "src/main.rs"
 # its SQLite store. Tag == the
 # rustical image tag deployed in kubernetes/rustical (build.rs exports it;
 # `practical check-rustical-image <ref>` and the deployment tool_check compare).
-rustical_store = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.5" }
-rustical_store_sqlite = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.5" }
-rustical_ical = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.5" }
-rustical_oidc = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.5" }
-rustical_dav_push = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.5" }
+rustical_store = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.6" }
+rustical_store_sqlite = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.6" }
+rustical_ical = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.6" }
+rustical_oidc = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.6" }
+rustical_dav_push = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.6" }
 # --- in RustiCal's graph (same versions as its workspace)
 caldata = "0.19"
 axum = "0.8"
@@ -111,7 +111,7 @@ mimalloc = { version = "0.1", default-features = false }
 [dev-dependencies]
 tower = "=0.5.3"
 # its `test` feature: resolved collections for unit tests that need no store (never in a release build)
-rustical_store = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.5", features = ["test"] }
+rustical_store = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.6", features = ["test"] }
 
 # Build only (build.rs: minify + precompress the static assets; nothing of it ships in the binary).
 [build-dependencies]
@@ -133,6 +133,13 @@ fluent-bundle = "0.16"
 fluent-syntax = "0.12"
 unic-langid = "0.9"
 tracing = "0.1"
+
+# caldata from the RustiCal fork at the rustical_* crates' tag (its vendor/caldata: crates.io 0.19.1 + line-folding
+# fix, by octets and never between CR and LF; it::interop a_split_whose_rule_ends_74_octets_into_a_line_stays_readable).
+# The fork's crates depend on that copy, so ours must be the same package (one caldata, its types cross into
+# rustical_ical). build.rs holds this tag to the rustical_* one; Renovate moves it with them (renovate.json).
+[patch.crates-io]
+caldata = { git = "https://github.com/xarif-de/rustical", tag = "v0.20.1-xarif.6" }
 
 # Every build (branches, main): `lto = false` (rustc's thin-LOCAL LTO per crate), one codegen unit. Measured in an
 # 8-CPU arm64 container like the CI dind, rebuild after a CSS change: cross-crate thin LTO 249 vs 115 s, binary not
