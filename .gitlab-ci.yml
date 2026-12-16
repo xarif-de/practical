@@ -64,7 +64,7 @@ api-doc:
 pages:
   stage: deploy
   # Node ≥ 20 (site/package.json engines); an exact version + digest, updated by Renovate's docker manager
-  image: node:26.15.0-alpine@sha256:6316205c61940e2821a5baabed2268a84599ab9e14b220781104dcadc62eae84
+  image: node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
   <<: *site-rules
   needs:
     - job: api-doc
