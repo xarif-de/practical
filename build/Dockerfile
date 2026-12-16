@@ -72,7 +72,7 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
  && xarif-cargo --archive
 
 # renovate: datasource=docker packageName=alpine
-FROM alpine:3.25@sha256:5cae533270ab7301a6d13ec3c452b0c9e5b5072dd042cd66a03b3d870b7ee0f1
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Not `scratch` like rustical's image: the shared dagger test harness runs every
 # step through `sh -c`, and a shell also makes `kubectl exec` diagnostics possible.
 # HTTPS trust (OIDC, holidays, Web Push): the base image's ca-certificates-bundle is all rustls-native-certs reads;
