@@ -5,6 +5,16 @@
   ],
   "packageRules": [
     {
+      "description": "The examples in deploy/ are for outside users and stay on the moving tag v0: `docker compose pull` must fetch a new release (docs/deployment.md). A digest pin (PR #172, 2026-12-22) stops that and would need a PR per release.",
+      "matchFileNames": [
+        "deploy/**"
+      ],
+      "matchDepNames": [
+        "registry.gitlab.com/xarif/docker/practical"
+      ],
+      "enabled": false
+    },
+    {
       "description": "RustiCal moves as ONE: the five rustical_* crates and build/Cargo.toml's [patch.crates-io] caldata from the same fork tag (caldata-xarif-patch, custom manager below; one tag, build.rs refuses mixed tags) and the RustiCal image whose binary the Dockerfile copies (build.rs and the image test require the same release). Both come from the xarif fork (github.com/xarif-de/rustical, image registry.gitlab.com/xarif/docker/rustical) with tags v<upstream>-xarif.<n>: npm-semver would read the suffix as a prerelease and never propose it, hence the regex versioning (build = the fork release). Our own tags need no waiting period (minimumReleaseAge null; the fork already waits 24 h after upstream), and the group waits until all eight upgrades see the new tag (minimumGroupSize counts each occurrence: rustical_store twice, in dependencies and dev-dependencies, plus four crates, the patch and the image; the image appears minutes after the git tag). Matched by dependency name: for a git dependency the package name is the repository URL.",
       "matchDepNames": [
         "rustical_store",
