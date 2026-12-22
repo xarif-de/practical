@@ -502,7 +502,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "caldata"
 version = "0.19.1"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.1#2934cf425104fdc420d964d355bc0b72311e3bc9"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -3802,7 +3802,7 @@ dependencies = [
 [[package]]
 name = "rustical_dav"
 version = "0.20.3"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.1#2934cf425104fdc420d964d355bc0b72311e3bc9"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "async-trait",
  "axum",
@@ -3830,7 +3830,7 @@ dependencies = [
 [[package]]
 name = "rustical_dav_push"
 version = "0.20.3"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.1#2934cf425104fdc420d964d355bc0b72311e3bc9"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "async-trait",
  "axum",
@@ -3856,7 +3856,7 @@ dependencies = [
 [[package]]
 name = "rustical_ical"
 version = "0.20.3"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.1#2934cf425104fdc420d964d355bc0b72311e3bc9"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "caldata",
  "chrono",
@@ -3874,7 +3874,7 @@ dependencies = [
 [[package]]
 name = "rustical_oidc"
 version = "0.20.3"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.1#2934cf425104fdc420d964d355bc0b72311e3bc9"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "async-trait",
  "axum",
@@ -3891,7 +3891,7 @@ dependencies = [
 [[package]]
 name = "rustical_store"
 version = "0.20.3"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.1#2934cf425104fdc420d964d355bc0b72311e3bc9"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3922,7 +3922,7 @@ dependencies = [
 [[package]]
 name = "rustical_store_sqlite"
 version = "0.20.3"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.1#2934cf425104fdc420d964d355bc0b72311e3bc9"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "async-trait",
  "caldata",
@@ -3949,7 +3949,7 @@ dependencies = [
 [[package]]
 name = "rustical_xml"
 version = "0.20.3"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.1#2934cf425104fdc420d964d355bc0b72311e3bc9"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "http",
  "quick-xml",
@@ -5819,7 +5819,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 [[package]]
 name = "xml_derive"
 version = "0.20.3"
-source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.1#2934cf425104fdc420d964d355bc0b72311e3bc9"
+source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "darling",
  "heck",
