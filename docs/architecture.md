@@ -120,7 +120,7 @@ To go deeper:
 | [Commands](commands.md) | `practical` subcommands, user and group administration with RustiCal's CLI |
 | [How it works](architecture.md) | two programs on one database, the image, the RustiCal version contract |
 | [Contributing](../CONTRIBUTING.md) | local development, tests and gates, CI and releases |
-| [API documentation](https://xarif.gitlab.io/docker/practical/api/practical/index.html) | the Rust code: request flow, every module, invariants, caches (built from `main`) |
+| [API documentation](https://xarif.gitlab.io/docker/practical/api/practical/index.html) | the Rust code: request flow, every module, invariants, caches (of the latest release) |
 | [Repo overview](repo-overview.md) | how the repo is organised: everything outside the Rust API doc |
 | [Performance](performance-2026-10.md) | measurements, release policy, known limits |
 | [Licensing](licensing.md) | AGPL-3.0, RustiCal, third-party assets |

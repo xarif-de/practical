@@ -8,23 +8,14 @@
 #            the rustdoc into public/api/ (the site links api/practical/index.html); node_modules cached on the
 #            lockfile
 # Locally: `mise run site` (the same build into e2e/.work/site, with a fresh rustdoc).
-# Runs when main changes what the site is built from (Rust sources: the API doc; docs, site, the gallery's metadata),
-# for release tags and on a manual "Run pipeline". Both jobs share the rules: `needs:` fails when api-doc is absent.
+# Runs for release tags and on a manual "Run pipeline", NOT on main: gitlab.com's Free tier has 400 compute minutes a
+# month, one run takes about 5 and main changes several times a day (used up on 2026-12-14, the site stood still until
+# the month ended). A docs fix is online with the next release. Both jobs share the rules: `needs:` fails when api-doc
+# is absent.
 stages: [build, deploy]
 
 .site-rules: &site-rules
   rules:
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes:
-        - build/src/**/*
-        - build/Cargo.toml
-        - build/Cargo.lock
-        - build/rust-toolchain.toml
-        - .gitlab-ci.yml
-        - docs/**/*
-        - site/**/*
-        - CONTRIBUTING.md
-        - e2e/demo/shots.json
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
     - if: $CI_PIPELINE_SOURCE == "web"
 

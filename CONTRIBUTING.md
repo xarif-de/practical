@@ -237,7 +237,7 @@ The RustiCal version must be the same in the crates, the Dockerfile and the imag
 The documentation is published as a static site with GitLab Pages: the start page (`docs/index.md`) shows the
 screenshot gallery and the documentation index, and every page in `docs/` plus this guide becomes an HTML page. The
 API documentation sits under `api/`. `site/build.mjs` builds it; the job `pages` in `.gitlab-ci.yml` publishes it
-from `main` and from release tags.
+with every release. A change to the docs on `main` is online with the next one.
 
 To build and preview the site locally:
 
@@ -285,7 +285,7 @@ rules.
 | [Commands](docs/commands.md) | `practical` subcommands, user and group administration with RustiCal's CLI |
 | [How it works](docs/architecture.md) | two programs on one database, the image, the RustiCal version contract |
 | [Contributing](CONTRIBUTING.md) | local development, tests and gates, CI and releases |
-| [API documentation](https://xarif.gitlab.io/docker/practical/api/practical/index.html) | the Rust code: request flow, every module, invariants, caches (built from `main`) |
+| [API documentation](https://xarif.gitlab.io/docker/practical/api/practical/index.html) | the Rust code: request flow, every module, invariants, caches (of the latest release) |
 | [Repo overview](docs/repo-overview.md) | how the repo is organised: everything outside the Rust API doc |
 | [Performance](docs/performance-2026-10.md) | measurements, release policy, known limits |
 | [Licensing](docs/licensing.md) | AGPL-3.0, RustiCal, third-party assets |

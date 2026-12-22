@@ -19,7 +19,7 @@ pipeline live there. This file covers only what rustdoc does not. Line 1 of ever
 | renovate.json | dependency updates; groups: the rustical_* crates + RustiCal image move as one, the Rust builder image + e2e/vm/Dockerfile's rust image + rust-toolchain.toml as one |
 | AGENTS.md (CLAUDE.md = `@AGENTS.md`) | agent operating rules, gate table |
 | README.md, CONTRIBUTING.md, LICENSE (AGPL-3.0), .ignore | showcase (gitlab.com project page; links into docs = absolute site URLs `https://xarif.gitlab.io/docker/practical/…`, checked by site/build.mjs), dev workflow (also on the site), licence, search exclusions |
-| .gitlab-ci.yml | gitlab.com mirror only: `api-doc` (rustdoc) → `pages` (node image: site/build.mjs → public/, rustdoc → public/api/); main with changes in Rust sources/docs/site/shots.json, `vX.Y.Z` tags, web |
+| .gitlab-ci.yml | gitlab.com mirror only: `api-doc` (rustdoc) → `pages` (node image: site/build.mjs → public/, rustdoc → public/api/); `vX.Y.Z` tags + manual (web), not main (400 free CI minutes a month) |
 | site/ | GitLab Pages generator (`mise run site` → e2e/.work/site + fresh rustdoc in api/): build.mjs (marked, pinned in package.json/lockfile; pages = docs/index.md → index.html, docs/*.md → <name>.html, CONTRIBUTING.md → contributing.html, all flat + relative; link rewrite + check, see its header; GitLab heading ids; GitLab alerts → callouts; gallery from e2e/demo/shots.json; `--check` in gate-quick), template.html, style.css (light/dark via prefers-color-scheme), gallery.js (one slide at a time; no-JS = all figures) |
 | brand/ | logo + icon: build.py (`mise run logo`) writes build/assets/icon.svg + logo.svg + lettering.svg (Inter Display ExtraBold outlined, font zip SHA-256 pinned); README.md = the design rules |
 | tests/tests.yaml | image test (structure: user, entrypoint, port, files, size; both binaries answer; RustiCal's binary = the crates' release) |
@@ -113,7 +113,7 @@ leaves 127.0.0.1. Screenshots depend on fonts + Chromium build: references are t
 | [Commands](commands.md) | `practical` subcommands, user and group administration with RustiCal's CLI |
 | [How it works](architecture.md) | two programs on one database, the image, the RustiCal version contract |
 | [Contributing](../CONTRIBUTING.md) | local development, tests and gates, CI and releases |
-| [API documentation](https://xarif.gitlab.io/docker/practical/api/practical/index.html) | the Rust code: request flow, every module, invariants, caches (built from `main`) |
+| [API documentation](https://xarif.gitlab.io/docker/practical/api/practical/index.html) | the Rust code: request flow, every module, invariants, caches (of the latest release) |
 | [Repo overview](repo-overview.md) | how the repo is organised: everything outside the Rust API doc |
 | [Performance](performance-2026-10.md) | measurements, release policy, known limits |
 | [Licensing](licensing.md) | AGPL-3.0, RustiCal, third-party assets |
