@@ -121,7 +121,7 @@ docker compose exec rustical rustical principals create alice --password
 ```
 
 Open <http://localhost:4001> and sign in. To reach it from other devices, see
-[deployment](https://xarif.gitlab.io/docker/practical/deployment.html#docker-compose).
+[deployment](docs/deployment.md#docker-compose).
 
 ## Quick start on Kubernetes
 
