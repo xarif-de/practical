@@ -42,7 +42,7 @@ services:
     environment:
       PRACTICAL__RUSTICAL_URL: http://rustical:4000 # the service name: localhost is this container itself
       PRACTICAL__ALLOW_PASSWORD_LOGIN: "true"
-      PRACTICAL__PUBLIC_URL: http://localhost:4001 # the web UI as the browser reaches it
+      PRACTICAL__PUBLIC_URL: http://localhost:4001 # the address in the browser; another one = sign-in refused
       PRACTICAL__PUBLIC_DAV_URL: http://localhost:4000 # RustiCal as calendar apps reach it
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4001/healthz"]

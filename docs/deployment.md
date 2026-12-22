@@ -43,6 +43,7 @@ release that the image contains. [architecture.md](architecture.md#the-rustical-
 [README](../README.md#quick-start-with-docker-compose). Before you use it from other devices:
 
 - Set `PRACTICAL__PUBLIC_URL` and `PRACTICAL__PUBLIC_DAV_URL` to the addresses that browsers and calendar apps use.
+  PractiCal refuses the sign-in (403) when the address in the browser is not `PRACTICAL__PUBLIC_URL`.
 - Put a reverse proxy with TLS in front of both ports, and use `https://` in both settings. See
   [Hostnames and TLS](#hostnames-and-tls).
 
