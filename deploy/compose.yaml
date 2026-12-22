@@ -1,0 +1,54 @@
+# PractiCal + RustiCal with Docker Compose: two containers, ONE image, one SQLite file.
+#   docker compose up -d
+#   docker compose exec rustical rustical principals create alice --password
+# Then open http://localhost:4001. Other addresses than localhost: change the two PUBLIC URLs.
+# Details, OIDC, backups: docs/deployment.md, docs/configuration.md.
+name: practical
+
+# The web UI is built for exactly the RustiCal release in its image: never mix in another RustiCal image.
+x-image: &image
+  image: registry.gitlab.com/xarif/docker/practical:v0
+  platform: linux/amd64
+  volumes: ["data:/var/lib/rustical"]
+
+services:
+  volume-owner: # runs once: the programs run as uid 1000, a new volume belongs to root
+    <<: *image
+    user: "0:0"
+    entrypoint: ["chown", "1000:1000", "/var/lib/rustical"]
+    command: []
+    network_mode: none
+
+  rustical: # the CalDAV/CardDAV server
+    <<: *image
+    entrypoint: ["/usr/local/bin/rustical", "serve"]
+    command: []
+    restart: unless-stopped
+    depends_on:
+      volume-owner: { condition: service_completed_successfully }
+    ports: ["4000:4000"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/rustical", "health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+
+  practical: # the web UI, on the same database file
+    <<: *image
+    restart: unless-stopped
+    depends_on:
+      rustical: { condition: service_healthy }
+    ports: ["4001:4001"]
+    environment:
+      PRACTICAL__RUSTICAL_URL: http://rustical:4000 # the service name: localhost is this container itself
+      PRACTICAL__ALLOW_PASSWORD_LOGIN: "true"
+      PRACTICAL__PUBLIC_URL: http://localhost:4001 # the web UI as the browser reaches it
+      PRACTICAL__PUBLIC_DAV_URL: http://localhost:4000 # RustiCal as calendar apps reach it
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4001/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+
+volumes:
+  data:

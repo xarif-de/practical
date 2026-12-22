@@ -54,10 +54,8 @@ The pod's two containers run `rustical serve` and `practical serve` from this im
 always come from one release.
 
 The image is based on Alpine Linux and runs as uid 1000. Both programs are static musl binaries. It is published as
-`registry.gitlab.com/xarif/images/practical` for linux/amd64:
-
-- `vX.Y.Z`, `vX.Y`, `vX` and `latest` are releases.
-- `main` and `main-<sha8>` are untested build versions.
+`registry.gitlab.com/xarif/docker/practical` for linux/amd64. The tags `vX.Y.Z`, `vX.Y`, `vX` and `latest` are
+releases. Builds of `main` stay in a private registry.
 
 ## The RustiCal version contract
 

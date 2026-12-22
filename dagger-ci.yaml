@@ -4,6 +4,9 @@ image:
   source: build
   tests: tests/tests.yaml
   publish:
+    # v* releases also go to registry.gitlab.com/xarif/docker/practical, readable without a login
+    # (base/dagger-modules docs/ci.md "Public release images"); README and deploy/ use that path.
+    public: true
     # v* tags: the size-optimised whole-program profile (build/Cargo.toml).
     # main keeps the fast `release` profile.
     release-build-args: [CARGO_PROFILE=dist]

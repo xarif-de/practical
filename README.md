@@ -100,12 +100,28 @@ One command starts RustiCal and PractiCal in one throwaway container, with a use
 ```bash
 docker run --rm -it -p 4001:4001 --platform linux/amd64 \
   -e RUSTICAL_DATA_STORE__SQLITE__DB_URL=/tmp/db.sqlite3 -e PRACTICAL__DB_PATH=/tmp/db.sqlite3 \
-  -e PRACTICAL__ALLOW_PASSWORD_LOGIN=true --entrypoint sh registry.gitlab.com/xarif/images/practical:v0 \
+  -e PRACTICAL__ALLOW_PASSWORD_LOGIN=true --entrypoint sh registry.gitlab.com/xarif/docker/practical:v0 \
   -c 'rustical principals create demo --for-testing-password-from-arg demo && { rustical serve & } && exec /practical serve'
 ```
 
 Open <http://localhost:4001> and sign in as `demo` / `demo`. The data lives inside the container and is gone when you
 stop it with Ctrl+C.
+
+## Quick start with Docker Compose
+
+Two containers, RustiCal (CalDAV/CardDAV, port 4000) and PractiCal (web UI, port 4001), run from the same image on
+one SQLite volume.
+
+```bash
+curl -LO https://gitlab.com/xarif/docker/practical/-/raw/main/deploy/compose.yaml
+docker compose up -d
+
+# create the first user (asks for a password)
+docker compose exec rustical rustical principals create alice --password
+```
+
+Open <http://localhost:4001> and sign in. To reach it from other devices, see
+[deployment](https://xarif.gitlab.io/docker/practical/deployment.html#docker-compose).
 
 ## Quick start on Kubernetes
 

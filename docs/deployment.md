@@ -4,8 +4,8 @@
 
 # Deployment
 
-This page explains how to run PractiCal in production on Kubernetes. It is for the person who installs and
-maintains the server. Each section covers one topic, so you can also use the page as a checklist.
+This page explains how to run PractiCal in production, mainly on Kubernetes. For Docker Compose, see
+[below](#docker-compose). It is for the person who installs and maintains the server. Each section covers one topic, so you can also use the page as a checklist.
 
 The quick start in the [README](../README.md#quick-start-on-kubernetes) applies
 [`deploy/kubernetes.yaml`](../deploy/kubernetes.yaml). That manifest creates four objects:
@@ -21,19 +21,40 @@ sign-on, NetworkPolicy, backups, probes and resource limits, see
 
 ## Image and versions
 
-The image is `registry.gitlab.com/xarif/images/practical`, built for linux/amd64. It has these tags:
+The image is `registry.gitlab.com/xarif/docker/practical`, built for linux/amd64. It has these tags:
 
 | Tag | What it is |
 | --- | --- |
 | `vX.Y.Z` | A release. |
 | `vX.Y`, `vX`, `latest` | The newest release of that line. |
-| `main`, `main-<sha8>` | A build of the `main` branch. These are build versions, not releases. |
+
+You can pull it without a login. Only releases are published.
 
 In production, pin an exact release with its digest, for example `vX.Y.Z@sha256:…`. A tool such as Renovate can then
 move the pin for you.
 
-Both containers in the pod must run the **same** image. The web UI is built on the code of exactly the RustiCal
+Both containers must run the **same** image, on Kubernetes and with Docker Compose. Do not add a RustiCal image of
+your own. The web UI is built on the code of exactly the RustiCal
 release that the image contains. [architecture.md](architecture.md#the-rustical-version-contract) explains why.
+
+## Docker Compose
+
+[`deploy/compose.yaml`](../deploy/compose.yaml) starts the same two containers. The quick start is in the
+[README](../README.md#quick-start-with-docker-compose). Before you use it from other devices:
+
+- Set `PRACTICAL__PUBLIC_URL` and `PRACTICAL__PUBLIC_DAV_URL` to the addresses that browsers and calendar apps use.
+- Put a reverse proxy with TLS in front of both ports, and use `https://` in both settings. See
+  [Hostnames and TLS](#hostnames-and-tls).
+
+Three things often go wrong when you write your own file:
+
+- Settings for PractiCal need the prefix `PRACTICAL__`, for example `PRACTICAL__RUSTICAL_URL`.
+- Inside a container, `localhost` is the container itself. PractiCal reaches RustiCal by its service name:
+  `http://rustical:4000`.
+- The programs run as uid 1000. The volume or directory must belong to uid 1000. The example does this with a
+  container that runs once at each start.
+
+To upgrade, take a [backup](#backups), then run `docker compose pull` and `docker compose up -d`.
 
 ## Upgrades
 

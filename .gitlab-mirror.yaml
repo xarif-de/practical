@@ -6,6 +6,8 @@ description: |
   Self-hosted calendar, contacts, and tasks — featuring the fastest, most beautiful web UI you’ve ever seen.
   🔗 https://xarif.gitlab.io/docker/practical
 features:
+  # The public release images (dagger-ci.yaml publish.public). Off = nobody can pull them.
+  container_registry: enabled
   # .gitlab-ci.yml publishes the Rust API doc with GitLab Pages, which needs CI/CD
   # and a runner. Declaring builds no longer drags the nine CI-cascade features
   # (analytics, environments, monitor, ...) along: the baseline sends them as
