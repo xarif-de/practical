@@ -199,7 +199,7 @@ builds the image and loads it into Docker as `xarif-practical`.
 | A push to `main` | `registry.gitlab.com/xarif/images/practical:main` and `:main-<sha8>`. Skipped when the build inputs did not change. | `e2e` |
 | A `vX.Y.Z` tag | `:vX.Y.Z`, `:vX.Y`, `:vX` and `:latest`, there and in the public `registry.gitlab.com/xarif/docker/practical` | `dist` (optimised for size) |
 
-`xarif/images` is private. The public registry gets releases only, as a copy of the same image (`publish.public` in
+`xarif/images` is private; no build or test needs it. The public registry gets releases only, as a copy of the same image (`publish.public` in
 `dagger-ci.yaml`).
 
 Builds of `main` are never deployed. Only release tags are.

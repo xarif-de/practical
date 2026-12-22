@@ -65,7 +65,7 @@ runs next to it. Two places name that release:
 - **The crates**: five `rustical_*` crates in `build/Cargo.toml` pin **one** git tag. They carry RustiCal's
   expectations about the schema. `build.rs` refuses a mix of tags, and it exports the tag as `RUSTICAL_TAG`.
 - **The binary**: `build/Dockerfile` copies RustiCal's binary from
-  `registry.gitlab.com/xarif/images/rustical:<the same tag>` (linux/amd64 and linux/arm64). This binary is the
+  `registry.gitlab.com/xarif/docker/rustical:<the same tag>` (linux/amd64 and linux/arm64). This binary is the
   server that migrates the schema. Its tags are `v<upstream>-xarif.<n>`; a fork migration cannot be undone, so
   there is no way back to an older release once a newer one ran: fix forward.
 
