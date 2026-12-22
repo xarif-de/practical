@@ -7,7 +7,7 @@ name: practical
 
 # The web UI is built for exactly the RustiCal release in its image: never mix in another RustiCal image.
 x-image: &image
-  image: registry.gitlab.com/xarif/docker/practical:v0
+  image: registry.gitlab.com/xarif/docker/practical:v0@sha256:68cdcbc9bd46902498a4e7e3bcb515d6914e6a6f4b74f05f986a64bf9bd26a4e
   platform: linux/amd64
   volumes: ["data:/var/lib/rustical"]
 
