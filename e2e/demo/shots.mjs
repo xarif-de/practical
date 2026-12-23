@@ -238,7 +238,7 @@ const SHOTS = [
     await p.goto('/calendar?rule=Work&back=%2Fsettings%23categories'); await p.locator('#ed:not([hidden])').waitFor(); }, 'light'],
   ['recurrence', 'Repeating event', 'A weekly event in edit mode: the repeat card with its preview calendar, and the colour that the category rule "Sports" sets.', async p => {
     await openEvent(p, 'Yoga', '2026-10-15');
-    await p.locator('#ed-lock').click(); await p.locator('#edform.mode-edit').waitFor(); await p.locator('#edh').blur(); }, 'light'],
+    await p.locator('#ed-lock').click(); await p.locator('.ask [data-a="all"]').click(); await p.locator('#edform.mode-edit').waitFor(); await p.locator('#edh').blur(); }, 'light'],
   ['history', 'Change history', 'The change history as a list: an undone change with its before and after values, and the history of that event.', async p => {
     await p.goto('/history?view=list'); // the newest change is picked: the undo (02-demo.py)
     await p.locator('.hxc-card .hxc-pv b').first().waitFor({ state: 'attached' }); }, 'light'],
