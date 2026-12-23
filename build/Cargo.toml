@@ -59,7 +59,7 @@ base64ct = { version = "1.8", features = ["alloc"] }
 sha2 = "0.11"
 # Reading WebDAV multistatus answers (domain::remote::xml). Already in RustiCal's graph
 # through its own DAV crates, so this resolves to the copy that is there anyway.
-quick-xml = "0.42"
+quick-xml = "0.43"
 # Sealing a Nextcloud app password at rest (domain::remote::seal). An app password reaches
 # the account's FILES too (Nextcloud has no calendar-only scope), so a copy of the SQLite
 # file must not hand it over. ChaCha20-Poly1305 and not AES-GCM because `chacha20` is

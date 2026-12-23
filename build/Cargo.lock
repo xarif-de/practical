@@ -3339,7 +3339,7 @@ dependencies = [
  "oxc_span",
  "password-auth 2.0.0",
  "qrcodegen",
- "quick-xml",
+ "quick-xml 0.43.0",
  "rand 0.10.5",
  "regex",
  "reqwest 0.13.1",
@@ -3429,6 +3429,15 @@ name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
 ]
@@ -3817,7 +3826,7 @@ dependencies = [
  "matchit 0.9.2",
  "matchit-serde",
  "percent-encoding",
- "quick-xml",
+ "quick-xml 0.42.0",
  "rustical_xml",
  "serde",
  "strum",
@@ -3841,7 +3850,7 @@ dependencies = [
  "http",
  "itertools 0.16.0",
  "log",
- "quick-xml",
+ "quick-xml 0.42.0",
  "reqwest 0.13.1",
  "rustical_dav",
  "rustical_store",
@@ -3952,7 +3961,7 @@ version = "0.20.3"
 source = "git+https://github.com/xarif-de/rustical?tag=v0.20.3-xarif.2#6163dbe2b1fd1037d7ce46c495a0ff79e0aea94f"
 dependencies = [
  "http",
- "quick-xml",
+ "quick-xml 0.42.0",
  "thiserror 2.0.21",
  "xml_derive",
 ]
