@@ -214,6 +214,9 @@ pub(super) async fn color_category(State(state): State<SharedState>, user: Princ
 #[derive(Deserialize)]
 pub(super) struct ColorBatch {
     pub(super) changes: Vec<crate::domain::colors::Change>,
+    /// what the history calls it (a colours-page row: the entries' title)
+    #[serde(default)]
+    pub(super) name: String,
 }
 
 #[derive(serde::Serialize)]
@@ -222,12 +225,13 @@ pub(super) struct BatchDone {
     failed: usize,
 }
 
-/// The colour optimiser's result in one go: every change it lists; a failing one is counted, not fatal.
+/// The colour optimiser's result, or one colours-page row's entries, in one go (one change in the history, labelled
+/// `colors:<name>`, or `colors-rm:<name>` when it only takes own colours away; assets/history.js `bulkTitle`): every change it lists; a failing one is counted, not fatal.
 pub(super) async fn colors_batch(State(state): State<SharedState>, user: Principal, _: csrf::TokenOrBasic, Json(b): Json<ColorBatch>) -> AppResult<Json<BatchDone>> {
     if b.changes.len() > 5000 {
         return Err(AppError::bad("err-too-many-changes"));
     }
-    let mut g = history::begin(&state, Actor { label: Some("colors:".into()), ..Actor::ui(&user) }).await;
+    let mut g = history::begin(&state, Actor { label: Some(format!("{}{}", if !b.changes.is_empty() && b.changes.iter().all(|c| c.color.is_empty()) { "colors-rm:" } else { "colors:" }, b.name.chars().filter(|c| !c.is_control()).take(200).collect::<String>())), ..Actor::ui(&user) }).await;
     for ch in &b.changes {
         if let ("event" | "task", [p, cal, id]) = (ch.kind.as_str(), ch.key.split('/').collect::<Vec<_>>().as_slice()) {
             g.object(Store::Cal, p, cal, id);
@@ -244,7 +248,7 @@ pub(super) async fn colors_batch(State(state): State<SharedState>, user: Princip
 }
 
 /// One element's colour: calendar and addressbook `{principal}/{id}`, event and task
-/// `{principal}/{calendar}/{object}` ("" = the calendar's again).
+/// `{principal}/{calendar}/{object}` ("" = it inherits again).
 pub(super) async fn color_put(State(state): State<SharedState>, user: Principal, Path((kind, key)): Path<(String, String)>, _: csrf::TokenOrBasic, Json(c): Json<ColorSet>) -> AppResult<axum::http::StatusCode> {
     use crate::domain::colors;
     let parts: Vec<&str> = key.split('/').collect();

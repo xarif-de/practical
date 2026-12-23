@@ -28,6 +28,7 @@ fn year(today: &str) -> YearData {
     school[0].kind = "school".into();
     YearData {
         year: 2026,
+        cal_colors: Default::default(),
         today: date(today),
         own: public.clone(),
         public,

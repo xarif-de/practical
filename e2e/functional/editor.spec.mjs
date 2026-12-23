@@ -269,12 +269,14 @@ test('links, related event, categories typeahead, location, note mention, status
   await expect(page.locator('#ed-status-text')).not.toBeEmpty();
 });
 
-test('colour picker sets the event colour; back to the calendar colour', async ({ page }) => {
+test('colour picker sets the event colour; the bin takes it away again', async ({ page }) => {
   await page.goto('/calendar?view=month&date=2026-11-12');
   const key = await createApi(page, { summary: 'F2 Farbe', start: '2026-11-12T09:00:00', end: '2026-11-12T10:00:00' });
   await openEdit(page, key, '2026-11-12');
   await page.locator('#ed-color-btn').click();
-  const sw = page.locator('.cpk .cpk-sw:not(.inh):not(.cpk-add)').first();
+  const sw = page.locator('.cpk .cpk-sw:not(.cpk-add)').first(); // Arbeit's
+  await expect(page.locator('.cpk .cpk-del'), 'inherited: nothing to delete').toBeHidden();
+  await expect(page.locator('.cpk .cpk-name')).toContainText('Privat');
   const hex = await sw.getAttribute('data-v');
   await sw.click();
   await page.keyboard.press('Escape');
@@ -284,13 +286,47 @@ test('colour picker sets the event colour; back to the calendar colour', async (
   await page.goto('/calendar?view=month&date=2026-11-12');
   const chip = page.locator(`.v-month .ev[data-key="${key}"]`);
   await expect(chip).toBeVisible();
-  // the inherit circle: the calendar's colour again (no own colour)
+  // the bin: the calendar's colour again (no own colour); from one own colour to another counts as a change, too
   await openEdit(page, key, '2026-11-12');
   await page.locator('#ed-color-btn').click();
-  await page.locator('.cpk .cpk-sw.inh').click();
+  await page.locator('.cpk .cpk-sw[aria-checked="false"]:not(.cpk-add)').last().click();
+  await expect(page.locator('#ed-save')).toBeEnabled();
+  await page.locator('.cpk .cpk-del').click();
+  await expect(page.locator('.cpk .cpk-del')).toBeHidden();
   await page.keyboard.press('Escape');
   await save(page);
   expect((await detail(page, key)).color).toBe('');
+});
+
+test('an event shows its category rule\'s colour without storing it; a lock closes the picker', async ({ page }) => {
+  await page.goto('/calendar');
+  const url = '/api/category-rules/F2-Erbe?scope=event', rgb = 'rgb(0, 105, 92)';
+  try {
+    const key = await createApi(page, { summary: 'F2 Erbe', start: '2026-11-13T09:00:00', end: '2026-11-13T10:00:00', categories: ['F2-Erbe'] });
+    await api(page, 'PUT', url, { when: { color: { mode: 'default', value: '#00695c' } } });
+    await openEdit(page, key, '2026-11-13');
+    await expect(page.locator('#ed-dot')).toHaveCSS('background-color', rgb);
+    await expect(page.locator('#ed-color-btn')).toContainText('F2-Erbe');
+    await expect(page.locator('#ed-save'), 'inheriting is no change').toBeDisabled();
+    await page.locator('#ed-color-btn').click();
+    await expect(page.locator('.cpk .cpk-name')).toContainText('F2-Erbe');
+    await expect(page.locator('.cpk .cpk-del')).toBeHidden();
+    // the calendar's own colour is a colour of its own here; the bin goes back to the category's
+    await page.locator('.cpk .cpk-sw[data-v]:not([data-v="#00695c"])').first().click();
+    await page.locator('.cpk .cpk-del').hover();
+    await expect(page.locator('.cpk .cpk-name')).toContainText('F2-Erbe');
+    await page.locator('.cpk .cpk-del').click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#ed-dot')).toHaveCSS('background-color', rgb);
+    await expect(page.locator('#ed-save')).toBeDisabled();
+    expect((await detail(page, key)).color).toBe('');
+    await api(page, 'PUT', url, { when: { color: { mode: 'lock', value: '#00695c' } } });
+    await openEdit(page, key, '2026-11-13');
+    await expect(page.locator('#ed-color-btn')).toBeDisabled();
+    await expect(page.locator('#ed-save')).toBeDisabled();
+  } finally {
+    await api(page, 'DELETE', url);
+  }
 });
 
 test('location map dialog opens and cancels', async ({ page }) => {

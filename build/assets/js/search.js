@@ -66,6 +66,7 @@
   const cache = new Map();
   let ctl = null;
   // `span` "all": events of every year (the dialog's switch), else ±2 years around today
+  async function fetchKeys(keys, signal) { const r = await practical.req('/api/search/objects', { method: 'POST', json: { keys }, signal }); if (!r.ok) throw r; return r.data; }
   async function fetchQ(v, all, signal, span) {
     const k = (all ? '1' : '0') + (span || '') + v, c = cache.get(k);
     if (c && Date.now() - c.t < 30000) return c.d;
@@ -202,16 +203,18 @@
 
   /* ---- "all results": every hit, filtered by kind; the period switch searches events of every year (a category
      filter always does: the server ignores the switch then, so it shows "all years" and cannot be turned back).
+     `keys`: exactly these entries (a colours-page row's, POST /api/search/objects) until the text is changed.
      `back`: what gets the focus when it closes (the top bar's field unless an opener elsewhere names itself). ---- */
-  function openAll(v, back) {
+  function openAll(v, back, keys) {
     close();
     const w = document.createElement('div'); w.className = 'ask sdlg-wrap';
     w.innerHTML = `<div class="ask-box sdlg" role="dialog" aria-modal="true" aria-label="${esc(T.dlg)}"><div class="sd-head"><div class="sfield"><input type="search" role="combobox" aria-expanded="true" aria-controls="sd-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" aria-label="${esc(T.dlg)}"></div><button class="btn icon-btn" type="button" data-x title="${esc(T.close)}" aria-label="${esc(T.close)}">${ico('x')}</button></div><div class="sd-bar"><div class="seg sd-tabs" role="group"></div><span class="seg sd-span" role="group" aria-label="${esc(T.span)}"><button type="button" data-span="" aria-pressed="true">${esc(T.span2)}</button><button type="button" data-span="all" aria-pressed="false">${esc(T.spanAll)}</button></span></div><div class="sres sd-list" id="sd-list" role="listbox" aria-label="${esc(T.dlg)}"></div><p class="sd-foot">${esc(T.keys)}</p></div>`;
     document.body.appendChild(w);
     const inp = $('input', w), tabs = $('.sd-tabs', w), list = $('.sd-list', w), spanBox = $('.sd-span', w);
     let d = null, cat = 'all', its = [], s = -1, t2, c2 = null, span = '';
-    const spanShow = () => { const c = hasCats(inp.value); for (const b of spanBox.children) { b.setAttribute('aria-pressed', String((c ? 'all' : span) === b.dataset.span)); b.disabled = c && !b.dataset.span; } };
-    inp.value = v;
+    const only = () => keys && inp.value === v;
+    const spanShow = () => { const c = hasCats(inp.value) || only(); for (const b of spanBox.children) { b.setAttribute('aria-pressed', String((c ? 'all' : span) === b.dataset.span)); b.disabled = c && !b.dataset.span; } };
+    inp.value = v; v = inp.value; // as the field keeps it (no line breaks): `only`
     const mark = (i, scroll = true) => { s = i; movePick(list, i, scroll, inp); };
     calmScroll(list);
     function paint() {
@@ -231,7 +234,7 @@
       const v2 = inp.value.trim(); if (!v2) { d = { totals: { events: 0, contacts: 0, tasks: 0 }, events: [], contacts: [], tasks: [] }; paint(); return; }
       if (c2) c2.abort(); c2 = new AbortController(); const mine = c2;
       spanShow();
-      try { const r = await fetchQ(v2, true, mine.signal, span); if (mine !== c2) return; d = r; if (cat !== 'all' && !d.totals[CATS.find(c => c[0] === cat)[1]]) cat = 'all'; paint(); } catch (_) {}
+      try { const r = only() ? await fetchKeys(keys, mine.signal) : await fetchQ(v2, true, mine.signal, span); if (mine !== c2) return; d = r; if (cat !== 'all' && !d.totals[CATS.find(c => c[0] === cat)[1]]) cat = 'all'; paint(); } catch (_) {}
     }
     const end = () => { removeEventListener('keydown', key, true); w.remove(); (back && back.isConnected ? back : q).focus(); };
     const choose = it => { if (!it) return; record(inp.value, it.t); end(); q.value = inp.value; close(); open(it.t); };

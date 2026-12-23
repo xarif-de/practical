@@ -30,11 +30,16 @@
 .set .cell .val code { color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .set .cell .val .btn.icon-btn { padding: 4px 6px; min-width: 0; background: none; border: 0; color: var(--fg-3); } .set .cell .val .btn.icon-btn:hover { color: var(--accent); }
 .set .cell .val .ico { width: 16px; height: 16px; }
-/* a category row's buttons (js/shell/settings-pages.js): its hits with their count, rename, its rule (accent: it has
+/* a category row's buttons (js/shell/settings-pages.js; the colours page's entries have the same, js/colors/fields.js):
+   its hits with their count, rename, its rule (accent: it has
    one), delete */
-#cat-list .cat-acts { gap: 2px; } #cat-list .cat-n { display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; min-width: 52px; justify-content: flex-end; background: none; border: 0; color: var(--fg-2); font-variant-numeric: tabular-nums; } #cat-list .cat-n:hover:not(:disabled) { color: var(--accent); } #cat-list .cat-n:disabled { opacity: .45; }
+:is(#cat-list, #colors-list) .cat-acts { gap: 2px; } :is(#cat-list, #colors-list) .cat-n { display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; min-width: 52px; justify-content: flex-end; background: none; border: 0; color: var(--fg-2); font-variant-numeric: tabular-nums; } :is(#cat-list, #colors-list) .cat-n:hover:not(:disabled) { color: var(--accent); } :is(#cat-list, #colors-list) .cat-n:disabled { opacity: .45; }
+/* an entry's row: its colour code in the same column as every other row's (an unseen › keeps the room of theirs); on a
+   phone under the buttons */
+#colors-list .cat-acts code { margin-left: 6px; } #colors-list .cat-acts .chev { visibility: hidden; margin-left: 8px; }
+@media (max-width: 600px) { #colors-list .cat-acts { flex-wrap: wrap; justify-content: flex-end; max-width: 126px; } }
 #categories .cat-add { display: flex; justify-content: flex-end; margin: 8px 6px 0; } #categories .cat-add .btn { width: 36px; height: 36px; border-radius: 50%; padding: 0; display: inline-grid; place-items: center; } #categories .cat-add .ico { width: 18px; height: 18px; }
-#cat-list .btn.icon-btn.on { color: var(--accent); } #cat-list [data-act="delete"]:hover { color: var(--today); }
+#cat-list .btn.icon-btn.on { color: var(--accent); } :is(#cat-list, #colors-list) [data-act="delete"]:hover { color: var(--today); }
 /* a category's notes under its name: two spellings with different rules, other people's different rules (adopt) */
 #cat-list .cat-name { display: grid; min-width: 0; } #cat-list .cat-sub { font-size: 12px; color: var(--fg-2); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; } #cat-list .cat-sub .warn { color: var(--today); } #cat-list .cat-adopt { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
 .set .cell .val form.inline { display: inline; }

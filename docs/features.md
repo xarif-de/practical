@@ -279,11 +279,21 @@ A rule can set fields such as the colour, all-day, reminders, location and prior
 rules for tasks. If an event has several categories with rules, the category that is higher up in the event wins.
 You find the rules under **Settings → Categories**.
 
+The colour works differently from the other fields: it is **inherited**, not filled in. An event without a colour of its
+own shows the colour of its category's rule, or else the colour of its calendar. When you change the rule, every event of
+the category shows the new colour at once, also the ones that existed before. If some events have the old colour stored
+(versions before 0.41 wrote it into the event), PractiCal asks whether they should get the new one, too. An event's own colour wins over a template;
+a lock wins over everything.
+
+
 > [!note]
 > A lock only holds inside PractiCal, in your own calendars and your groups' calendars. In a calendar someone shares
 > with you, the events are that person's, so there a lock only pre-fills new events, like a template. In a group
 > calendar every member's locks apply: if two members lock a category to different values, each save changes the
-> event to the saver's. Other calendar apps can still change any field.
+> event to the saver's (not the colour: each member sees their own rule's). Other calendar apps can still change any field.
+>
+> The inherited colour is yours alone. Other calendar apps, exported files and people you share a calendar with
+> show the calendar's colour; the members of a group see the colours of their own rules.
 
 #### Categories across shared calendars
 
@@ -398,6 +408,13 @@ The colour manager lists every colour in one place: calendars, categories, event
 books.
 
 <img src="images/23-colours.webp" alt="Every colour in use: calendars, holidays, category rules, and events and tasks with a colour of their own." width="100%">
+
+Events and tasks are listed when they have a colour of their own, grouped by title. In each row, the magnifier shows exactly
+these entries, the pencil changes their colour, and the bin deletes it: they then inherit their colour again, from
+their category's rule or their calendar. You can undo each step in the [change history](#change-history).
+
+The colour picker shows a bin, too, wherever something has a colour of its own but could inherit one: events and tasks,
+holidays, calendars and address books shared with you, and view rules you took over from someone.
 
 Over time, colours drift apart. The same kind of event ends up in three shades of blue, while two unrelated things
 share almost the same green. The **colour optimiser** cleans this up.

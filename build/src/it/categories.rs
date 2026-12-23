@@ -345,6 +345,78 @@ async fn colour_actions_treat_group_calendars_as_own_and_shares_as_their_owners(
     assert_eq!(crate::domain::colors::category_objects(&w.app.state, &alice, "event", "ausflug", "tomato", Some(&only)).await.unwrap().len(), 2);
 }
 
+/// Entries of own and group calendars inherit a category rule's colour at use (nothing is written): own colour over
+/// template, lock over own colour, each user by their own rules; a share's entries keep their owner's look. The caches
+/// (views, tasks, search) follow a changed rule although no synctoken moves.
+#[tokio::test]
+async fn entries_inherit_their_category_rules_colour() {
+    let w = world().await;
+    let app = &w.app;
+    let plain = |uid: &str, cats: &str| vevent(uid, uid, &format!("DTSTART;VALUE=DATE:20261020\nDTEND;VALUE=DATE:20261021\nCATEGORIES:{cats}"));
+    app.put_ics("alice", &w.own, "p1", &plain("p1", "Zoo,ausflug")).await;
+    app.put_ics("group.fam", &w.group, "p2", &plain("p2", "Ausflug")).await;
+    app.put_ics("bob", &w.bob, "p3", &plain("p3", "Ausflug")).await;
+    let todo = app.calendar("alice", "Aufgaben", "#111111", &["VTODO"]).await;
+    app.put_ics("alice", &todo, "t1", &crate::testkit::vtodo("t1", "t1", "CATEGORIES:Haus")).await;
+    let (mut a, mut b) = (app.login("alice").await, app.login("bob").await);
+    let rule = |mode: &str, color: &str| json!({ "when": { "color": { "mode": mode, "value": color } } });
+    async fn shown(c: &mut crate::testkit::Client) -> std::collections::BTreeMap<String, String> {
+        let v = c.get_json("/api/events?start=2026-10-20&end=2026-10-21").await.ok().json();
+        v.as_array().unwrap().iter().map(|e| (e["summary"].as_str().unwrap().to_string(), e["color"].as_str().unwrap().to_string())).collect()
+    }
+    let before = shown(&mut a).await;
+    assert_eq!((before["p1"].as_str(), before["p2"].as_str(), before["a1"].as_str()), ("#3478f6", "#30b46c", "tomato"));
+    let found = |v: Value, kind: &str| v[kind][0]["color"].as_str().unwrap().to_string();
+    assert_eq!(found(a.get_json("/api/search?q=p1").await.ok().json(), "events"), "#3478f6");
+    let stored = app.state.raw().calendars.get_object("alice", &w.own, "p1", false).await.unwrap().get_ics().to_string();
+
+    a.json(Method::PUT, "/api/category-rules/Ausflug?scope=event", rule("default", "#111111")).await.ok();
+    a.json(Method::PUT, "/api/category-rules/Haus?scope=task", rule("default", "#222222")).await.ok();
+    let s = shown(&mut a).await;
+    assert_eq!((s["p1"].as_str(), s["p2"].as_str(), s["a1"].as_str(), s["p3"].as_str()), ("#111111", "#111111", "tomato", "#ff9f0a"), "template: own colour wins, a share stays its owner's");
+    assert_eq!(shown(&mut b).await["p2"], "#30b46c", "bob has no such rule");
+    assert_eq!(found(a.get_json("/api/search?q=p1").await.ok().json(), "events"), "#111111", "the search corpus follows the rule");
+    assert_eq!(found(a.get_json("/api/search?q=t1").await.ok().json(), "tasks"), "#222222");
+    // the colours page: an entry with a colour of its own names what it would inherit
+    let src = a.get_json("/api/colors").await.ok().json();
+    let of = |src: &Value, key: String| src.as_array().unwrap().iter().find(|s| s["key"] == key).cloned();
+    let a1 = of(&src, format!("alice/{}/a1", w.own)).unwrap();
+    assert_eq!(a1["parent"], json!({ "kind": "category", "name": "Ausflug", "color": "#111111" }));
+    assert!(a1.get("seen").is_none() && of(&src, format!("group.fam/{}/g1", w.group)).unwrap()["seen"] == true);
+    assert_eq!(of(&src, format!("{}/b1", w.bob_copy)).unwrap()["parent"]["kind"], "calendar");
+    assert_eq!(of(&src, w.bob_copy.clone()).unwrap()["parent"], json!({ "kind": "owner", "name": "Bob Muster", "color": "#ff9f0a" }));
+    assert!(of(&src, format!("alice/{}/p1", w.own)).is_none(), "an entry without COLOR is no source");
+
+    // a lock wins over the own colour, which stays stored; the first category's template wins otherwise
+    a.json(Method::PUT, "/api/category-rules/Ausflug?scope=event", rule("lock", "#333333")).await.ok();
+    a.json(Method::PUT, "/api/category-rules/Zoo?scope=event", rule("default", "#444444")).await.ok();
+    let s = shown(&mut a).await;
+    assert_eq!((s["p1"].as_str(), s["a1"].as_str(), s["g1"].as_str(), s["b1"].as_str()), ("#333333", "#333333", "#333333", "tomato"));
+    assert!(of(&a.get_json("/api/colors").await.ok().json(), format!("alice/{}/a1", w.own)).is_none(), "locked over: not shown anywhere");
+    assert_eq!(a.get_json(&format!("/api/events/alice/{}/a1", w.own)).await.ok().json()["color"], "tomato", "the editor gets what is stored");
+    a.json(Method::DELETE, "/api/category-rules/Ausflug?scope=event", json!({})).await;
+    assert_eq!(shown(&mut a).await["p1"], "#444444");
+    assert_eq!(app.state.raw().calendars.get_object("alice", &w.own, "p1", false).await.unwrap().get_ics(), stored, "nothing written");
+}
+
+/// The colours page's row actions: exactly the counted entries as search results, all colours taken away as one change
+/// that one undo brings back.
+#[tokio::test]
+async fn a_colours_row_shows_and_clears_exactly_its_entries() {
+    let w = world().await;
+    let mut a = w.app.login("alice").await;
+    let keys = [format!("alice/{}/a1", w.own), format!("group.fam/{}/g1", w.group)];
+    let r = a.json(Method::POST, "/api/search/objects", json!({ "keys": [keys[0], keys[1], format!("dave/{}/d1", w.own), "x"] })).await.ok().json();
+    let mut got: Vec<&str> = r["events"].as_array().unwrap().iter().map(|e| e["key"].as_str().unwrap()).collect();
+    got.sort_unstable();
+    assert_eq!((got, r["totals"]["events"].as_u64()), (vec![keys[0].as_str(), keys[1].as_str()], Some(2)), "only these, only visible ones");
+    let changes: Vec<Value> = keys.iter().map(|k| json!({ "kind": "event", "key": k, "color": "" })).collect();
+    assert_eq!(a.json(Method::POST, "/api/colors/batch", json!({ "name": "Ausflug\n", "changes": changes })).await.ok().json(), json!({ "count": 2, "failed": 0 }));
+    let label: String = sqlx::query_scalar("SELECT label FROM practical_history_changes ORDER BY id DESC LIMIT 1").fetch_one(&w.app.state.db).await.unwrap();
+    assert_eq!(label, "colors-rm:Ausflug");
+    assert_eq!(a.get_json(&format!("/api/events/{}", keys[0])).await.ok().json()["color"], "");
+}
+
 #[tokio::test]
 async fn spellings_with_at_most_one_rule_merge_at_start_and_differing_ones_wait_for_the_user() {
     let w = world().await;

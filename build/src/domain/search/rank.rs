@@ -158,6 +158,16 @@ pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDat
     Ok(res)
 }
 
+/// The events and tasks `keys` name, of all years, each once. Only these objects are read, not the whole corpus.
+pub async fn objects(state: &AppState, user: &Principal, keys: &std::collections::HashSet<String>, today: NaiveDate, tz: chrono_tz::Tz, lang: &str) -> AppResult<SearchResult> {
+    let mut res = SearchResult { jump: None, scope: None, events: vec![], contacts: vec![], tasks: vec![], totals: Totals::default() };
+    let (ix, evs) = Index::of_objects(state, user, keys, today, tz, lang).await?;
+    let all: Vec<(u8, usize, Match)> = (0..evs.len()).map(|i| (0, i)).chain((0..ix.tasks.len()).map(|i| (2, i))).map(|(k, i)| (k, i, Mode::All.score(&Doc::default()))).collect();
+    res.scope = if ix.tasks.is_empty() { Some("event") } else if evs.is_empty() { Some("task") } else { None };
+    rank(&ix, &evs, all, &Mode::All, &Query::new(""), today, keys.len(), &mut res);
+    Ok(res)
+}
+
 /// A past event offered as the template of a new one while its title is typed (`suggest`).
 #[derive(Debug, serde::Serialize)]
 pub struct Suggestion {

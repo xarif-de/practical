@@ -8,7 +8,7 @@
     const pc = TASK && $('.card[data-card="progress"]', form);
     if (pc && !pc.dataset.added) pc.hidden = !(f.status.value && f.status.value !== 'NEEDS-ACTION') && !(+f.percent.value > 0) && !f.completed_date.value; /* data-always-edit: the categories card is the quick pick while editing, in view mode only with data */ $$('.addmenu [data-card-add]', form).forEach(b => b.disabled = !$(`.card[data-card="${b.dataset.cardAdd}"]`, form).hidden || (b.dataset.cardAdd === 'alarm' && alShared())); alShareSync(); soloCards(); }
   function addCard(name) { const c = $(`.card[data-card="${name}"]`, form); c.dataset.added = '1'; c.hidden = false; cards(); return c; }
-  const serialize = () => $$('input:not([type=hidden]):not(.mirror), select, textarea', form).map(e => e.type === 'checkbox' ? (e.checked ? '1' : '0') : e.value).join('|') + '|' + chips().join(',');
+  const serialize = () => $$('input:not([type=hidden]):not(.mirror), select, textarea', form).map(e => e.type === 'checkbox' ? (e.checked ? '1' : '0') : e.value).join('|') + '|' + chips().join(',') + '|' + colorOf();
   function updateButtons() { const changed = sig() !== baseline, busy = W.busy; $('#ed-save').disabled = !changed || busy; $('#ed-delete').disabled = form.classList.contains('new') || busy; }
   function taskLine() {
     const [start] = getStamp('start'), [due] = getStamp('due');

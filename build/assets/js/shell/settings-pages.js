@@ -311,6 +311,7 @@
         // the focus: the renamed row's button, after a delete the next row's (or the previous one's)
         const names = cur.map(c => c.name), i = names.indexOf(name), want = to !== null ? [to, 'rename'] : [names[i + 1] ?? names[i - 1], 'delete'];
         const r = await post(true, to, cals, views); if (!r) return;
+        if (practical.colorsStale) practical.colorsStale();
         if (scope === 'event' && practical.viewsStale) practical.viewsStale(); // settings-views.js holds a copy of the view rules
         // nothing carried it: no change in the history, so no word of an undo
         toast([r.count || r.skipped || r.failed ? tr('js-cat-done-' + scope, { n: r.count }) : tr(del ? 'js-cat-gone' : 'js-cat-renamed'), r.skipped ? tr('js-cat-skipped', { n: r.skipped }) : '', r.rest && cals ? tr('js-cat-rest', { n: r.rest }) : '', r.failed ? tr('js-cat-failed', { n: r.failed }) : ''].filter(Boolean).join(' '), !!r.failed);
@@ -360,7 +361,7 @@
       }));
       const openRule = async n => { const k = scope; if (await editor(k) && scope === k) rusticalEd.rule(n); };
       // the editor's host hooks (js/editor/setup.js HOST): a saved or deleted rule redraws the list (badge, counts)
-      window.rusticalHost = { rulesChanged: () => load() };
+      window.rusticalHost = { rulesChanged: () => { if (practical.colorsStale) practical.colorsStale(); load(); } };
       list.addEventListener('click', async e => {
         const b = e.target.closest('[data-act]'), row = b && b.closest('[data-name]'); if (!row || b.disabled) return;
         const name = row.dataset.name, act = b.dataset.act;

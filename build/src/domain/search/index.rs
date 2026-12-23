@@ -56,6 +56,8 @@ pub(super) struct CalPart {
     token: i64,
     pub(super) name: String,
     pub(super) color: String,
+    /// the user's rule colours its documents were made with
+    rules: Arc<crate::domain::catrules::RuleColors>,
     objs: HashMap<String, ObjPart>,
 }
 
@@ -106,7 +108,7 @@ pub(super) fn fingerprint(cals: &[crate::domain::collections::CalInfo], abs: &[c
     (today, tz.name(), lang).hash(&mut h);
     for c in cals {
         // the calendar, its view and its path (`state::Authorized::cache_key`)
-        (c.auth.cache_key(), c.synctoken, &c.displayname, &c.color).hash(&mut h);
+        (c.auth.cache_key(), c.synctoken, &c.displayname, &c.color, &c.rules).hash(&mut h);
     }
     for a in abs {
         ("ab", a.auth.cache_key(), a.synctoken, &a.displayname).hash(&mut h);
@@ -181,7 +183,7 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
     for cal in cals.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
         // the calendar, its view and its path: a share's part is never another view's
         let ck = cal.auth.cache_key();
-        let prev = old.as_ref().and_then(|o| o.cals.get(&ck)).filter(|p| p.name == cal.displayname && p.color == cal.color);
+        let prev = old.as_ref().and_then(|o| o.cals.get(&ck)).filter(|p| p.name == cal.displayname && p.color == cal.color && p.rules == cal.rules);
         let part = match prev {
             Some(p) if p.token == cal.synctoken => p.clone(),
             Some(p) => Arc::new(cal_part_update(state, lang, cal, p, from, to, tz).await?),
@@ -255,7 +257,7 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
         ];
         let dates = [t.due.map(|d| DateField::of("due", d.date(), 0.95)), t.start.map(|d| DateField::of("start", d.date(), 0.8)), t.completed_at.map(|d| DateField::of("done", d.date(), 0.7))].into_iter().flatten().collect();
         let open = t.open();
-        tks.push(TkDoc { hit: TaskHit { key: t.key(), uid: t.uid.clone(), summary: t.summary.clone(), due: t.due.map(|d| d.date()), completed: t.completed(), cal_name: t.cal_name.clone(), color: t.color.clone(), why: vec![] }, open, doc: Doc { fields, dates, cats: folded(&t.categories), ..Default::default() } });
+        tks.push(TkDoc { hit: task_hit(&t), open, doc: Doc { fields, dates, cats: folded(&t.categories), ..Default::default() } });
     }
     let ix = Arc::new(Index { stamp, used: Mutex::new(Instant::now()), base, cals: parts, ab_stamp, events: evs, contacts: cts, tasks: tks, past: Default::default(), cold: Default::default() });
     let mut m = state.search_index.0.lock().unwrap();
@@ -268,6 +270,41 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
 }
 
 impl Index {
+    /// A corpus of only the events and tasks `keys` name (`rank::objects`), and the events' documents over all their
+    /// occurrences (at most `ical::EXPAND_CAP`): not cached. A key of a calendar the user does not see names nothing.
+    pub(super) async fn of_objects(state: &AppState, user: &Principal, keys: &std::collections::HashSet<String>, today: NaiveDate, tz: chrono_tz::Tz, lang: &str) -> AppResult<(Index, Vec<Arc<EvDoc>>)> {
+        let cals: Vec<_> = events::visible_calendars(state, user, None).await?.into_iter().filter(|c| keys.iter().any(|k| k.starts_with(&format!("{}/{}/", c.principal, c.id)))).collect();
+        let (lo, hi) = (NaiveDate::from_ymd_opt(1, 1, 1).unwrap(), NaiveDate::from_ymd_opt(9999, 12, 31).unwrap());
+        let mut evs = vec![];
+        for cal in cals.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
+            let path = format!("{}/{}/", cal.principal, cal.id);
+            let mut objs = vec![];
+            for id in keys.iter().filter_map(|k| k.strip_prefix(&path)) {
+                match state.collections().object(&cal.auth, id).await {
+                    Ok(o) => objs.push((id.to_string(), o)),
+                    Err(AppError::NotFound | AppError::Store(rustical_store::Error::NotFound | rustical_store::Error::IcalError(_))) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            let (c, i18n, lang) = (cal.clone(), state.i18n.clone(), lang.to_string());
+            evs.extend(
+                events::offload(move || {
+                    objs.into_iter()
+                        .filter_map(|(id, obj)| {
+                            let mut insts = events::object_instances(&obj, &c, &id, lo, hi, tz);
+                            insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
+                            (!insts.is_empty()).then(|| obj_part(&i18n, &lang, &insts, events::object_extra(&obj, &c, &id, tz)).doc)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await?,
+            );
+        }
+        let tasks = tasks::tasks_for(state, &cals, tz).await?.into_iter().filter(|t| keys.contains(&t.key())).map(|t| TkDoc { open: t.open(), hit: task_hit(&t), doc: Doc::default() }).collect();
+        let ix = Index { stamp: 0, used: Mutex::new(Instant::now()), base: (today, tz, lang.to_string()), cals: HashMap::new(), ab_stamp: vec![], events: vec![], contacts: Default::default(), tasks, past: Default::default(), cold: Default::default() };
+        Ok((ix, evs))
+    }
+
     /// The event documents of a search over all years: the window's, then those of every event or series that has no
     /// occurrence in it, each read over all its occurrences (at most `ical::EXPAND_CAP`). Their "related" field stays
     /// empty. Cost: one read of every calendar's objects and an expansion of the cold ones, once per index.
@@ -307,6 +344,10 @@ impl Index {
     }
 }
 
+fn task_hit(t: &tasks::Task) -> TaskHit {
+    TaskHit { key: t.key(), uid: t.uid.clone(), summary: t.summary.clone(), due: t.due.map(|d| d.date()), completed: t.completed(), cal_name: t.cal_name.clone(), color: t.color.clone(), why: vec![] }
+}
+
 /// A calendar's part read whole: every object's instances in the window and its search extras.
 async fn cal_part(state: &AppState, lang: &str, cal: &crate::domain::collections::CalInfo, from: NaiveDate, to: NaiveDate, tz: chrono_tz::Tz) -> AppResult<CalPart> {
     let (inst, mut extras) = events::instances_with_extras(state, std::slice::from_ref(cal), from, to, tz).await?;
@@ -319,11 +360,11 @@ async fn cal_part(state: &AppState, lang: &str, cal: &crate::domain::collections
         let x = extras.remove(&format!("{}/{}/{id}", cal.principal, cal.id)).unwrap_or_default();
         objs.insert(id, obj_part(&state.i18n, lang, &insts, x));
     }
-    Ok(CalPart { token: cal.synctoken, name: cal.displayname.clone(), color: cal.color.clone(), objs })
+    Ok(CalPart { token: cal.synctoken, name: cal.displayname.clone(), color: cal.color.clone(), rules: cal.rules.clone(), objs })
 }
 
 /// `prev` brought to the calendar's synctoken now: only the objects the change log names since `prev.token`
-/// are read again (a change of name or colour reads the whole calendar: `cal_part`).
+/// are read again (a change of name or colours reads the whole calendar: `cal_part`).
 async fn cal_part_update(state: &AppState, lang: &str, cal: &crate::domain::collections::CalInfo, prev: &CalPart, from: NaiveDate, to: NaiveDate, tz: chrono_tz::Tz) -> AppResult<CalPart> {
     // the calendar itself (`(owner, id)`), never the path of a share; what is read below is its view
     let changed: Vec<String> = sqlx::query("SELECT DISTINCT object_id FROM calendarobjectchangelog WHERE principal = ? AND cal_id = ? AND synctoken > ?")
@@ -360,7 +401,7 @@ async fn cal_part_update(state: &AppState, lang: &str, cal: &crate::domain::coll
     if objs.values().flat_map(|o| std::iter::once(&o.doc).chain(&o.alt)).map(|d| d.occ.len()).sum::<usize>() >= events::EXPAND_MAX {
         return cal_part(state, lang, cal, from, to, tz).await;
     }
-    Ok(CalPart { token: cal.synctoken, name: cal.displayname.clone(), color: cal.color.clone(), objs })
+    Ok(CalPart { token: cal.synctoken, name: cal.displayname.clone(), color: cal.color.clone(), rules: cal.rules.clone(), objs })
 }
 
 /// What a search reads of an occurrence's own text: title, place, note, categories.

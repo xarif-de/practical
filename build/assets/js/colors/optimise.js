@@ -78,7 +78,7 @@
 
   function plan(src, view, st) {
     const L = LEVELS[st.level];
-    const its = src.map((s, i) => ({ s, i, kind: s.kind, key: s.key, hex: hexOf(s), raw: s.color || '', std: !s.color && !!THEME[s.kind], name: THEME[s.kind] ? kindText(s.kind) : s.name || '–', cats: s.cats || [], cal: s.cal, editable: s.editable !== false }))
+    const its = src.map((s, i) => ({ s, i, kind: s.kind, key: s.key, hex: hexOf(s), raw: s.color || '', std: !s.color && !!THEME[s.kind], name: THEME[s.kind] ? kindText(s.kind) : s.name || '–', cats: s.cats || [], cal: s.cal, ruled: !!s.parent && s.parent.kind === 'category', editable: s.editable !== false }))
       .filter(x => x.hex && VIEW[view].includes(x.kind));
     const fams = new Map(), G = new Map();
     for (const [root, members] of families(its, L)) {
@@ -167,7 +167,7 @@
     for (const F of list) {
       const on = !st.off.has(F.key);
       F.manual = !!(F.split || F.pinned || !on || F.groups.some(g => g.moved || st.excl.has(g.key)));
-      const changes = on && F.to ? F.inc.filter(g => g.editable).flatMap(g => g.items.filter(x => x.hex !== F.to).map(x => ({ item: x, to: F.cal && (x.kind === 'event' || x.kind === 'task') && x.cal === F.lead.name ? '' : F.to }))) : [];
+      const changes = on && F.to ? F.inc.filter(g => g.editable).flatMap(g => g.items.filter(x => x.hex !== F.to).map(x => ({ item: x, to: F.cal && (x.kind === 'event' || x.kind === 'task') && x.cal === F.lead.name && !x.ruled ? '' /* its calendar's again; with a category rule '' would mean the rule's */ : F.to }))) : [];
       if (!F.manual && !(F.to && F.inc.some(g => g.editable && g.hex !== F.to))) continue;
       F.type = F.colors.length > 1 ? 'unify' : F.moved || F.split ? 'separate' : L.repaint ? 'repaint' : 'unify';
       lanes.push({ F, changes, on });

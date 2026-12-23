@@ -82,6 +82,14 @@ de js-color-count 0: %n Einträge
 de js-color-count 1: %n Eintrag
 de js-color-count 2: %n Einträge
 de js-color-count 5: %n Einträge
+de js-color-del-q-event 0: Eigene Farbe von %n Terminen „%name“ löschen?
+de js-color-del-q-event 1: Eigene Farbe von „%name“ löschen?
+de js-color-del-q-event 2: Eigene Farbe von %n Terminen „%name“ löschen?
+de js-color-del-q-event 5: Eigene Farbe von %n Terminen „%name“ löschen?
+de js-color-del-q-task 0: Eigene Farbe von %n Aufgaben „%name“ löschen?
+de js-color-del-q-task 1: Eigene Farbe von „%name“ löschen?
+de js-color-del-q-task 2: Eigene Farbe von %n Aufgaben „%name“ löschen?
+de js-color-del-q-task 5: Eigene Farbe von %n Aufgaben „%name“ löschen?
 de js-color-g-offer 0: Im Farbwähler · %n Farben
 de js-color-g-offer 1: Im Farbwähler · %n Farbe
 de js-color-g-offer 2: Im Farbwähler · %n Farben
@@ -354,6 +362,14 @@ en js-color-count 0: %n entries
 en js-color-count 1: %n entry
 en js-color-count 2: %n entries
 en js-color-count 5: %n entries
+en js-color-del-q-event 0: Delete the own colour of %n events “%name”?
+en js-color-del-q-event 1: Delete the own colour of “%name”?
+en js-color-del-q-event 2: Delete the own colour of %n events “%name”?
+en js-color-del-q-event 5: Delete the own colour of %n events “%name”?
+en js-color-del-q-task 0: Delete the own colour of %n tasks “%name”?
+en js-color-del-q-task 1: Delete the own colour of “%name”?
+en js-color-del-q-task 2: Delete the own colour of %n tasks “%name”?
+en js-color-del-q-task 5: Delete the own colour of %n tasks “%name”?
 en js-color-g-offer 0: In the colour picker · %n colours
 en js-color-g-offer 1: In the colour picker · %n colour
 en js-color-g-offer 2: In the colour picker · %n colours
@@ -622,6 +638,14 @@ fr js-color-count 0: %n entrée
 fr js-color-count 1: %n entrée
 fr js-color-count 2: %n entrées
 fr js-color-count 5: %n entrées
+fr js-color-del-q-event 0: Supprimer la couleur propre de « %name » ?
+fr js-color-del-q-event 1: Supprimer la couleur propre de « %name » ?
+fr js-color-del-q-event 2: Supprimer la couleur propre de %n événements « %name » ?
+fr js-color-del-q-event 5: Supprimer la couleur propre de %n événements « %name » ?
+fr js-color-del-q-task 0: Supprimer la couleur propre de « %name » ?
+fr js-color-del-q-task 1: Supprimer la couleur propre de « %name » ?
+fr js-color-del-q-task 2: Supprimer la couleur propre de %n tâches « %name » ?
+fr js-color-del-q-task 5: Supprimer la couleur propre de %n tâches « %name » ?
 fr js-color-g-offer 0: Dans le sélecteur · %n couleur
 fr js-color-g-offer 1: Dans le sélecteur · %n couleur
 fr js-color-g-offer 2: Dans le sélecteur · %n couleurs
@@ -898,6 +922,14 @@ es js-color-count 0: %n entradas
 es js-color-count 1: %n entrada
 es js-color-count 2: %n entradas
 es js-color-count 5: %n entradas
+es js-color-del-q-event 0: ¿Eliminar el color propio de %n eventos «%name»?
+es js-color-del-q-event 1: ¿Eliminar el color propio de «%name»?
+es js-color-del-q-event 2: ¿Eliminar el color propio de %n eventos «%name»?
+es js-color-del-q-event 5: ¿Eliminar el color propio de %n eventos «%name»?
+es js-color-del-q-task 0: ¿Eliminar el color propio de %n tareas «%name»?
+es js-color-del-q-task 1: ¿Eliminar el color propio de «%name»?
+es js-color-del-q-task 2: ¿Eliminar el color propio de %n tareas «%name»?
+es js-color-del-q-task 5: ¿Eliminar el color propio de %n tareas «%name»?
 es js-color-g-offer 0: En el selector · %n colores
 es js-color-g-offer 1: En el selector · %n color
 es js-color-g-offer 2: En el selector · %n colores

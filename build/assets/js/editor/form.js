@@ -9,7 +9,7 @@
   ['pointerdown', 'keydown', 'input', 'change', 'drop'].forEach(t => form.addEventListener(t, e => { if (e.isTrusted) touched = true; }, true));
   function setAllDay(on) { if (!f.all_day) return; f.all_day.checked = on; $('#ed-allday').classList.toggle('on', on); f.from.disabled = on; f.to.disabled = on; $('#ed-times').hidden = on; }
   $x('#ed-allday').addEventListener('click', e => { e.preventDefault(); setAllDay(!f.all_day.checked); refresh(); });
-  function syncDot() { const o = f.calendar.selectedOptions[0]; $('#ed-dot').style.background = f.color_cal.checked ? (o ? o.dataset.color : '') : f.color.value; $('#ed-sub').textContent = o ? o.textContent : ''; if (f.color_cal.checked && o) f.color.value = toHex(o.dataset.color); paintColor(); }
+  function syncDot() { const o = f.calendar.selectedOptions[0]; $('#ed-dot').style.background = o || ownColor ? colorNow().hex : ''; $('#ed-sub').textContent = o ? o.textContent : ''; paintColor(); }
   const tl = $x('#ed-tl'); function setTl(on) { ed.classList.toggle('no-tl', !on); tl.setAttribute('aria-expanded', on ? 'true' : 'false'); localStorage.edtl = on ? '1' : '0'; }
   tl.onclick = () => { setTl(ed.classList.contains('no-tl')); dayline(); }; setTl(localStorage.edtl !== '0'); // shown again: drawn and centred (hidden, it was not)
   // the dialog closes only through its buttons; unsaved edits ask first (a click on the backdrop does nothing)

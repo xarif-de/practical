@@ -237,7 +237,7 @@ fn due_by_duration(props: &[String], tz: chrono_tz::Tz) -> Option<(NaiveDateTime
 }
 
 /// One VTODO object as a list row, plus its reminders (`Seed`). The calendar's name and colour are
-/// filled in by `tasks_for` (they change without the synctoken moving); `color` here is the task's
+/// (and what a category rule gives it) filled in by `tasks_for` (they change without the synctoken moving); `color` here is the task's
 /// own COLOR, maybe empty.
 fn task_of(principal: &str, cal_id: &str, id: String, obj: &CalendarObject, tz: chrono_tz::Tz) -> Option<(Task, Option<Seed>)> {
     let CalendarInnerData::Todo(t, _) = obj.get_inner().get_inner() else { return None };
@@ -366,9 +366,8 @@ pub async fn tasks_for(state: &AppState, cals: &[CalInfo], tz: chrono_tz::Tz) ->
             let mut t = t.clone();
             t.cal_name = cal.displayname.clone();
             t.ro |= cal.read_only;
-            if !events::valid_color(&t.color) {
-                t.color = cal.color.clone();
-            }
+            let own = if events::valid_color(&t.color) { t.color.as_str() } else { "" };
+            t.color = cal.shown_color(own, &t.categories, true).to_string();
             out.push(t);
         }
     }

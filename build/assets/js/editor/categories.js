@@ -26,8 +26,8 @@
   const ctMirror = () => { f.cats_json.value = CATS.length ? JSON.stringify(CATS) : ''; };
   const optText = (sel, v) => ([...sel.options].find(o => o.value === String(v)) || {}).textContent || String(v);
   const fxVal = (fld, v) => fld === 'all_day' ? esc(v ? CTT.tYes : CTT.tNo) : fld === 'calendar' ? esc(optText(f.calendar, v)) : fld === 'color' ? `<i class="ct-sw" style="background:${esc(v)}"></i>` : fld === 'rrule' ? esc(String(v).replace(/^FREQ=/, '').toLowerCase().slice(0, 20)) : STATUS_KEYS.includes(fld) ? esc(optText(f[fld], v)) : esc(String(v).slice(0, 24));
-  const curVal = fld => fld === 'summary' ? f.summary.value.trim() : fld === 'all_day' ? !!(f.all_day && f.all_day.checked) : fld === 'calendar' ? f.calendar.value : fld === 'color' ? (colorOf() || '').toLowerCase() : fld === 'location' ? f.location.value.trim() : fld === 'rrule' ? (rrBuild() || '') : f[fld].value;
-  const sameVal = (fld, v) => fld === 'all_day' ? !!(f.all_day && f.all_day.checked) === !!v : fld === 'color' ? (colorOf() || '').toLowerCase() === String(v).toLowerCase() : fld === 'rrule' ? rrSame(curVal(fld), v) : String(curVal(fld)) === String(v);
+  const curVal = fld => fld === 'summary' ? f.summary.value.trim() : fld === 'all_day' ? !!(f.all_day && f.all_day.checked) : fld === 'calendar' ? f.calendar.value : fld === 'color' ? colorNow().hex : fld === 'location' ? f.location.value.trim() : fld === 'rrule' ? (rrBuild() || '') : f[fld].value;
+  const sameVal = (fld, v) => fld === 'all_day' ? !!(f.all_day && f.all_day.checked) === !!v : fld === 'color' ? colorNow().hex === toHex(v) : fld === 'rrule' ? rrSame(curVal(fld), v) : String(curVal(fld)) === String(v);
   // effective rules of the event's categories: per setting (scalars by field, reminders and links by key) a lock
   // beats a template, among equals the upper category wins; every loser is recorded as overridden by the winner
   function effective() { const fx = {}, over = {}, alarms = [], links = [], cand = {};
@@ -85,7 +85,7 @@
     f.summary.readOnly = !ruleMode && RLOCK.has('summary'); f.summary.disabled = !!ruleMode && RLOCK.has('summary'); /* event: a locked title; rule editor: "beliebig" */
     if (f.all_day) f.all_day.disabled = RLOCK.has('all_day');
     f.calendar.disabled = RLOCK.has('calendar') || !!occOne || !!occFrom; // one occurrence, or the series from one on, stays in its calendar (fill.js)
-    f.color.disabled = f.color_cal.disabled = $('#ed-color-btn').disabled = RLOCK.has('color');
+    $('#ed-color-btn').disabled = RLOCK.has('color');
     $('.card[data-card="where"]', form).classList.toggle('locked-where', RLOCK.has('location'));
     rrLocked = RLOCK.has('rrule'); $x('#ed-repeat-card').classList.toggle('locked', rrLocked);
   }
@@ -98,7 +98,11 @@
     set('summary', () => fx.summary.mode === 'lock' ? f.summary.value.trim() !== String(fx.summary.value).trim() : !f.summary.value.trim(), v => { f.summary.value = v; });
     if (f.all_day) set('all_day', () => fx.all_day.mode === 'lock' ? f.all_day.checked !== !!fx.all_day.value : !f.all_day.checked && !!fx.all_day.value, v => setAllDay(!!v));
     if (isNew) set('calendar', () => f.calendar.value !== fx.calendar.value && [...f.calendar.options].some(o => o.value === fx.calendar.value), v => { f.calendar.value = v; syncDot(); }); else RLOCK.delete('calendar'); /* an existing event cannot move */
-    set('color', () => fx.color.mode === 'lock' ? (colorOf() || '').toLowerCase() !== String(fx.color.value).toLowerCase() : !colorOf(), v => { setColor(v); syncDot(); });
+    // the colour is inherited, not written (links.js colorNow); in a share a new entry gets it written, as the owner's
+    // copy has no other way to it: also when the calendar changes to a share ('cal'), and dropped again in an own one
+    if (ruleWrote && personal()) setColor('');
+    if (fx.color && !personal() && !colorOf() && (prefill || (isNew && reason === 'cal'))) { setColor(fx.color.value); ruleWrote = colorOf(); }
+    syncDot();
     set('location', () => fx.location.mode === 'lock' ? f.location.value.trim() !== String(fx.location.value).trim() : !f.location.value.trim(), v => { f.location.value = v; const g = fx.location.geo; if (g) { f.lat.value = g[0]; f.lon.value = g[1]; } locInit(); });
     ALARMS.forEach(a => { delete a._rule; delete a._locked; delete a._mode; });
     alarms.forEach(e => { let a = ALARMS.find(x => alarmKey(x) === alarmKey(e.entry)); if (!a && (e.mode === 'lock' || prefill)) { const { mode, ...ra } = e.entry; a = newAlarm({ ...ra, attendees: [...(ra.attendees || [])] }); ALARMS.push(a); if (e.mode === 'lock' && reason === 'open') { adjusted = true; e.adjusted = true; } } if (a) { a._rule = e; a._locked = e.mode === 'lock'; } });

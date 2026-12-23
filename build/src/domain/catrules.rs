@@ -177,6 +177,45 @@ pub async fn placeholder(db: &SqlitePool, principal: &str, scope: &str, name: &s
     put(db, principal, scope, name, &Rule::default()).await
 }
 
+/// The colours a user's rules give, by category ([`crate::domain::categories::key`]): what entries of their own and their
+/// groups' calendars inherit ([`CalInfo::shown_color`](crate::domain::collections::CalInfo::shown_color)). Nothing of it
+/// is written into an entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct RuleColors {
+    /// key → (the category's name, its colour, a lock), one per spelling not merged yet (`merge_twins`)
+    event: BTreeMap<String, Vec<(String, String, bool)>>,
+    task: BTreeMap<String, Vec<(String, String, bool)>>,
+}
+
+impl RuleColors {
+    /// The rule that decides for an entry with `cats` (in its order), as (category, colour, lock): the first lock, else
+    /// the first template — the editor's order (js/editor/categories.js `effective`).
+    pub fn of(&self, cats: &[String], task: bool) -> Option<(&str, &str, bool)> {
+        let m = if task { &self.task } else { &self.event };
+        if m.is_empty() {
+            return None;
+        }
+        let hits = || cats.iter().filter_map(|c| {
+            let v = m.get(&crate::domain::categories::key(c))?;
+            v.iter().find(|r| r.0 == *c).or(v.first()) // the exact spelling first, as the editor's `ruleFor`
+        });
+        hits().find(|r| r.2).or_else(|| hits().next()).map(|(n, c, l)| (n.as_str(), c.as_str(), *l))
+    }
+}
+
+/// [`RuleColors`] of `principal`, both scopes in one read (every page asks: `collections::calendars_for`).
+pub async fn colors(db: &SqlitePool, principal: &str) -> AppResult<RuleColors> {
+    let mut out = RuleColors::default();
+    for r in sqlx::query("SELECT scope, category, rule_json FROM practical_category_rules WHERE principal = ? ORDER BY category").bind(principal).fetch_all(db).await? {
+        let Ok(rule) = serde_json::from_str::<Rule>(&r.get::<String, _>("rule_json")) else { continue };
+        let Some(c) = rule.when.color.filter(|c| events::valid_color(&c.value)) else { continue };
+        let name: String = r.get("category");
+        let m = if r.get::<String, _>("scope") == "task" { &mut out.task } else { &mut out.event };
+        m.entry(crate::domain::categories::key(&name)).or_default().push((name, c.value, c.mode == "lock"));
+    }
+    Ok(out)
+}
+
 /// Every stored row, placeholders included.
 pub async fn stored(db: &SqlitePool, principal: &str, scope: &str) -> AppResult<BTreeMap<String, Rule>> {
     let rows = sqlx::query("SELECT category, rule_json FROM practical_category_rules WHERE principal = ? AND scope = ? ORDER BY category").bind(principal).bind(scope).fetch_all(db).await?;

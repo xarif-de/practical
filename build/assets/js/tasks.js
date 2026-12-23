@@ -523,7 +523,9 @@
   $('#fab').onclick = newTask;
 
   // what the editor module asks of the page it runs on
+  let rulesNew = false; // a rule changed: tasks may show another colour once the dialog is closed (it can hold unsaved work until then)
   window.rusticalHost = {
+    rulesChanged: () => { rulesNew = true; },
     date: () => iso(TODAY),
     cals: () => root.dataset.cals || '',
     // after a save the docked pane shows the saved task again (the contacts page keeps it in the hash)
@@ -533,7 +535,7 @@
       reload();
     },
     // closing the docked pane falls back to the new-task form; a dialog just goes away
-    closed: () => { if (docked()) act = null; cur = null; wantNew = false; held = undefined; render(); fit(); }, // the docked pane falls back to the new-task form: nothing is picked
+    closed: () => { if (rulesNew) { rulesNew = false; reload(); return; } if (docked()) act = null; cur = null; wantNew = false; held = undefined; render(); fit(); }, // the docked pane falls back to the new-task form: nothing is picked
     // the editor brought back work kept over a new login (a task's key, or null: a new task or a rule): it holds that now, so a
     // resize or the docking keeps it open, as one opened here
     restored: k => { cur = act = k; held = k; wantNew = !k; markAct(); fit(); },

@@ -1,4 +1,4 @@
-//! /api/search, /api/events/suggest, /api/search/history.
+//! /api/search, /api/search/objects, /api/events/suggest, /api/search/history.
 
 use super::*;
 
@@ -22,6 +22,20 @@ pub(super) async fn api_search(State(state): State<SharedState>, user: Principal
         _ => 5,
     };
     Ok(Json(search::search(&state, &user, &q.q, vc.today, vc.tz, &ctx.lang, limit, q.span.as_deref() == Some("all")).await?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct ObjectKeys {
+    pub(super) keys: Vec<String>,
+}
+
+/// Exactly these events and tasks ("principal/calendar/object") as search results, of all years: what a colours-page row
+/// counts. A text search could not tell them from others of the same title. Only what the user sees is found.
+pub(super) async fn search_objects(State(state): State<SharedState>, user: Principal, PageView(ctx, vc): PageView, _: csrf::TokenOrBasic, Json(b): Json<ObjectKeys>) -> AppResult<Json<search::SearchResult>> {
+    if b.keys.len() > 5000 {
+        return Err(AppError::bad("err-too-many-changes"));
+    }
+    Ok(Json(search::objects(&state, &user, &b.keys.into_iter().collect(), vc.today, vc.tz, &ctx.lang).await?))
 }
 
 #[derive(Deserialize)]

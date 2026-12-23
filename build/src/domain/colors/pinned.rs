@@ -12,7 +12,7 @@ async fn sources_and_batch() {
     app.put_ics("alice", &cal, "t", &vtodo("t", "T", "COLOR:#00FF00\nCATEGORIES:Haus")).await;
     app.put_ics("alice", &cal, "n", &vevent("n", "N", "DTSTART:20261001T100000Z\nCOLOR:no good!")).await;
     crate::domain::catrules::put(&app.state.db, "alice", "event", "Sport", &serde_json::from_value(serde_json::json!({ "when": { "color": { "mode": "default", "value": "#ff0000" } } })).unwrap()).await.unwrap();
-    crate::domain::catrules::put(&app.state.db, "alice", "task", "Haus", &serde_json::from_value(serde_json::json!({ "when": { "color": { "mode": "lock", "value": "#0000ff" } } })).unwrap()).await.unwrap();
+    crate::domain::catrules::put(&app.state.db, "alice", "task", "Haus", &serde_json::from_value(serde_json::json!({ "when": { "color": { "mode": "default", "value": "#0000ff" } } })).unwrap()).await.unwrap();
     let s = sources(&app.state, &alice).await.unwrap();
     let mut v = serde_json::to_value(&s).unwrap();
     for x in v.as_array_mut().unwrap() {
@@ -26,8 +26,8 @@ async fn sources_and_batch() {
         { "kind": "school", "name": "", "color": "", "key": "", "editable": true },
         { "kind": "category", "name": "Sport", "color": "#ff0000", "key": "Sport", "editable": true },
         { "kind": "category-task", "name": "Haus", "color": "#0000ff", "key": "Haus", "editable": true },
-        { "kind": "event", "name": "E", "color": "Tomato", "key": "alice/<cal>/e", "cal": "K", "cal_color": "#0a84ff", "editable": true, "cats": ["Sport"] },
-        { "kind": "task", "name": "T", "color": "#00FF00", "key": "alice/<cal>/t", "cal": "K", "cal_color": "#0a84ff", "editable": true, "cats": ["Haus"] },
+        { "kind": "event", "name": "E", "color": "Tomato", "key": "alice/<cal>/e", "cal": "K", "cal_color": "#0a84ff", "editable": true, "parent": { "kind": "category", "name": "Sport", "color": "#ff0000" }, "cats": ["Sport"] },
+        { "kind": "task", "name": "T", "color": "#00FF00", "key": "alice/<cal>/t", "cal": "K", "cal_color": "#0a84ff", "editable": true, "parent": { "kind": "category", "name": "Haus", "color": "#0000ff" }, "cats": ["Haus"] },
     ]);
     // collections, holiday colours and rules in this order; the objects after them in store order
     assert_eq!(v.as_array().unwrap()[..5], want.as_array().unwrap()[..5]);

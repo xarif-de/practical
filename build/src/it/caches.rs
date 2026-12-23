@@ -233,7 +233,7 @@ async fn year_views_follow_writes_renames_recolours_and_zones() {
         out
     }
     let first = both(&app, &mut c, &views).await;
-    assert!(first[0].contains("title=\"Serie\"") && first[2].contains("Urlaub Meer") && first[4].contains("--c:tomato"), "{}", first[4]);
+    assert!(first[0].contains("title=\"Serie\"") && first[2].contains("Urlaub Meer") && !first[4].contains("--c:tomato"), "{}", first[4]);
     assert_eq!(app.state.caches.years.len(), 2, "one entry per calendar");
     let n0 = first.clone();
     assert_eq!(both(&app, &mut c, &views).await, n0, "served again from the cache");

@@ -80,6 +80,10 @@ pub struct CalInfo {
     pub owner: String,
     /// the calendar's visibility levels (private, confidential) when sharees are involved (own with shares, or a share)
     pub vis: Option<(u8, u8)>,
+    /// the colours the user's category rules give its entries ([`Self::shown_color`]): their own and their groups'
+    /// calendars; empty for a share, whose entries are its owner's
+    #[serde(skip)]
+    pub rules: std::sync::Arc<crate::domain::catrules::RuleColors>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -153,6 +157,24 @@ impl CalInfo {
         !self.view.is_copy() && self.subscription_url.is_none() && self.deleted_at.is_none() && !self.id.starts_with("_birthdays_")
     }
 
+    /// The colour an entry shows here: a locking category rule's, else its own (`own`: its COLOR, "" = none), else a
+    /// template rule's, else the calendar's. An entry stores only its own; the rest is inherited at use, so a rule or
+    /// calendar that changes its colour changes every entry's at once.
+    pub fn shown_color<'a>(&'a self, own: &'a str, cats: &[String], task: bool) -> &'a str {
+        match self.rules.of(cats, task) {
+            Some((_, c, true)) => c,
+            _ if !own.is_empty() => own,
+            Some((_, c, _)) => c,
+            None => &self.color,
+        }
+    }
+
+    /// Without what changes while the synctoken stays (name, colour, group, the user's rules): what the caches keyed by
+    /// the synctoken read an entry with; the caller fills it in at use ([`Self::shown_color`]).
+    pub fn neutral(&self) -> Self {
+        Self { displayname: String::new(), color: String::new(), is_group: false, rules: Default::default(), ..self.clone() }
+    }
+
     /// Only the access, for code that reads one object of a calendar it was handed by a request
     pub fn bare(auth: Authorized) -> Self {
         Self {
@@ -174,6 +196,7 @@ impl CalInfo {
             shared_by: None,
             owner: auth.owner().to_string(),
             vis: None,
+            rules: Default::default(),
             auth,
         }
     }
@@ -202,6 +225,7 @@ fn cal_info(a: Authorized, c: Calendar, owner: &Owner) -> CalInfo {
         shared_by: None,
         owner: a.owner().to_string(),
         vis: None,
+        rules: Default::default(),
         auth: a,
     }
 }
@@ -337,6 +361,7 @@ pub async fn calendars_for(state: &AppState, user: &Principal, deleted: bool) ->
     let ro = crate::domain::uploader::index(state).await?;
     let owners = owners(state, user).await?;
     let managed = crate::domain::uploader::managed_for(state, user, &owners.iter().map(|o| o.id.clone()).collect()).await?;
+    let rules = std::sync::Arc::new(crate::domain::catrules::colors(&state.db, &user.id).await?);
     let mut labels = std::collections::HashMap::new();
     let mut out = vec![];
     let colls = state.collections();
@@ -349,6 +374,7 @@ pub async fn calendars_for(state: &AppState, user: &Principal, deleted: bool) ->
             c.shared_by = Some(label_of(state, &mut labels, &c.owner).await);
             c.vis = c.auth.policy().map(|p| (p.private, p.confidential));
         } else {
+            c.rules = rules.clone();
             c.managed = managed.contains(&key);
             let h = colls.share_hint(&c.owner).await?;
             if let Some(p) = h.calendars.get(c.auth.id()).filter(|_| !deleted) {
@@ -389,6 +415,11 @@ pub async fn addressbooks_for(state: &AppState, user: &Principal, deleted: bool)
 /// `#rrggbb` only — the value lands in a style attribute.
 pub fn valid_color(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+/// An address book's colour as its owner sees it, if they chose one
+pub async fn addressbook_color(state: &AppState, owner: &str, id: &str) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT color FROM practical_addressbook_colors WHERE principal = ? AND id = ?").bind(owner).bind(id).fetch_optional(&state.db).await?)
 }
 
 async fn set_addressbook_color(state: &AppState, owner: &str, id: &str, color: &str) -> AppResult<()> {

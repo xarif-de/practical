@@ -1422,6 +1422,24 @@ js-color-in-rule = Définie dans la règle
 js-color-current = Couleur actuelle
 js-color-add = Nouvelle couleur …
 js-color-inherit-cal = Comme l’agenda – %cal
+js-color-inherited = Héritée : %src
+js-color-del = Supprimer la couleur propre
+js-color-del-to = Supprimer la couleur propre – ensuite : %src
+js-color-edit = Modifier la couleur
+js-color-parents = couleur de la catégorie ou de l’agenda
+js-color-del-q-event = { $n ->
+    [one] Supprimer la couleur propre de « %name » ?
+   *[other] Supprimer la couleur propre de %n événements « %name » ?
+}
+js-color-del-q-task = { $n ->
+    [one] Supprimer la couleur propre de « %name » ?
+   *[other] Supprimer la couleur propre de %n tâches « %name » ?
+}
+js-color-del-then = Ensuite s’applique : %src.
+js-color-del-seen = Toutes les autres personnes qui utilisent cet agenda voient aussi ce changement.
+js-color-del-yes = Supprimer
+js-color-q-event = événement: %name
+js-color-q-task = tâche: %name
 js-color-pv-allday = Toute la journée
 js-color-on-light = sur clair %r : 1
 js-color-on-dark = sur sombre %r : 1
@@ -1979,6 +1997,7 @@ hxj-kp-event = événements
 hxj-kp-task = tâches
 hxj-kp-contact = contacts
 hxj-bulk-colors = Couleurs appliquées (« %name »)
+hxj-bulk-colors-rm = Couleur propre supprimée (« %name »)
 hxj-bulk-cat-rename = Catégorie « %name » renommée en « %to »
 hxj-bulk-cat-delete = Catégorie « %name » supprimée
 hxj-bulk-import = Import

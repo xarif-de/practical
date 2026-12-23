@@ -15,12 +15,15 @@ const openColors = async page => {
   await settle(page);
 };
 const row = (page, name) => page.locator('#colors-list button.cell.link[data-i]', { hasText: name });
+const entry = (page, name) => page.locator('#colors-list .cell.own', { hasText: name });
 
 test('a colours-page row recolours its element (PUT /api/colors)', async ({ page }) => {
   await page.goto('/calendar');
   const key = await createApi(page, { summary: 'F2 Zeile', start: '2026-11-19T09:00:00', end: '2026-11-19T10:00:00', color: '#7a3e9d' });
   await openColors(page);
-  await row(page, 'F2 Zeile').click();
+  await entry(page, 'F2 Zeile').click({ position: { x: 60, y: 10 } });
+  await expect(page.locator('.cpk'), 'the row itself does nothing').toHaveCount(0);
+  await entry(page, 'F2 Zeile').locator('[data-act="edit"]').click();
   const sw = page.locator('.cpk .cpk-sw:not(.cpk-add)').filter({ hasNot: page.locator('[aria-checked="true"]') });
   const target = page.locator('.cpk .cpk-sw[aria-checked="false"]:not(.cpk-add)').first();
   const hex = await target.getAttribute('data-v');
@@ -29,6 +32,46 @@ test('a colours-page row recolours its element (PUT /api/colors)', async ({ page
   expect((await put).status()).toBe(204);
   expect((await detail(page, key)).color.toLowerCase()).toBe(hex);
   await expect(sw.first()).toBeVisible();
+});
+
+test('an entry row: exactly its events in the search, the bin takes their colour away as one change', async ({ page }) => {
+  await page.goto('/calendar');
+  const mk = (summary, day, color) => createApi(page, { summary, start: `2026-11-${day}T09:00:00`, end: `2026-11-${day}T10:00:00`, color });
+  const a = await mk('F2 Serie', '16', '#6d4c41'), b = await mk('F2 Serie', '17', '#6d4c41'), other = await mk('F2 Serie', '18', '#283593');
+  await mk('F2 Serie lang', '18', '#6d4c41');
+  await openColors(page);
+  const r = page.locator('#colors-list .cell.own').filter({ has: page.locator('[data-act="search"]', { hasText: '2' }) }).filter({ hasText: 'F2 Serie' });
+  await expect(r).toHaveCount(1);
+  await r.locator('[data-act="search"]').click();
+  await expect(page.locator('.sdlg .sd-list a.r')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(r.locator('[data-act="search"]')).toBeFocused();
+  await r.locator('[data-act="delete"]').click();
+  await expect(page.locator('.ask p')).toContainText('F2 Serie');
+  await answer(page, false);
+  expect((await detail(page, a)).color).toBe('#6d4c41');
+  const batch = page.waitForResponse(x => x.url().endsWith('/api/colors/batch'));
+  await r.locator('[data-act="delete"]').click();
+  await answer(page, true);
+  expect(await (await batch).json()).toEqual({ count: 2, failed: 0 });
+  await expect(r).toHaveCount(0);
+  await expect(page.locator('#colors-list .cell.own [data-act="delete"]:focus'), 'the focus moves to a row next to it').toHaveCount(1);
+  expect([(await detail(page, a)).color, (await detail(page, b)).color, (await detail(page, other)).color]).toEqual(['', '', '#283593']);
+});
+
+test('an entry that shows its category rule\'s colour is no entry with a colour of its own', async ({ page }) => {
+  await page.goto('/calendar');
+  await api(page, 'PUT', '/api/category-rules/F2-Gleich?scope=event', { when: { color: { mode: 'default', value: '#4e342e' } } });
+  try {
+    const e = { start: '2026-11-23T09:00:00', end: '2026-11-23T10:00:00', categories: ['F2-Gleich'] };
+    await createApi(page, { ...e, summary: 'F2 Gleich', color: '#4e342e' });
+    await createApi(page, { ...e, summary: 'F2 Anders', color: '#ad1457' });
+    await openColors(page);
+    await expect(entry(page, 'F2 Anders')).toHaveCount(1);
+    await expect(entry(page, 'F2 Gleich')).toHaveCount(0);
+  } finally {
+    await api(page, 'DELETE', '/api/category-rules/F2-Gleich?scope=event');
+  }
 });
 
 test('an offer row recolours every element of that colour', async ({ page }) => {

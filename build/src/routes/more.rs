@@ -25,6 +25,8 @@ pub struct YearData {
     pub year: i32,
     pub today: NaiveDate,
     pub instances: Vec<Instance>,
+    /// the shown calendars' colours by name (the numbers' chart: an entry may show another)
+    pub cal_colors: HashMap<String, String>,
     /// public / school holidays of all the user's regions (`Holiday::label` names them)
     pub public: Vec<Holiday>,
     pub school: Vec<Holiday>,
@@ -183,7 +185,7 @@ async fn year_instances(state: &SharedState, cals: &[CalInfo], (start, end): (Na
             Some(p) => p,
             None => {
                 // without the calendar's colour: an instance without its own keeps "" and gets the colour at use
-                let bare = CalInfo { displayname: String::new(), color: String::new(), is_group: false, ..cal.clone() };
+                let bare = cal.neutral();
                 let p = std::sync::Arc::new(YearPart::of(&events::instances(state, std::slice::from_ref(&bare), start, end, tz).await?));
                 state.caches.years.put(key, p.clone());
                 p
@@ -195,7 +197,7 @@ async fn year_instances(state: &SharedState, cals: &[CalInfo], (start, end): (Na
                 principal: cal.principal.clone(),
                 cal_id: cal.id.clone(),
                 cal_name: cal.displayname.clone(),
-                color: if o.color.is_empty() { cal.color.clone() } else { o.color.clone() },
+                color: cal.shown_color(&o.color, &o.categories, false).to_string(),
                 object_id: o.object_id.clone(),
                 uid: String::new(),
                 summary: o.summary.clone(),
@@ -310,6 +312,7 @@ pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, yea
         year,
         today: vc.today,
         instances,
+        cal_colors: cals.iter().map(|c| (c.displayname.clone(), c.color.clone())).collect(),
         public,
         school,
         own,
@@ -619,7 +622,7 @@ pub fn numbers(y: &YearData, l: &L) -> String {
         if i.start.date().year() != y.year {
             continue;
         }
-        percal.entry(i.cal_name.clone()).or_insert((0, i.color.clone())).0 += 1;
+        percal.entry(i.cal_name.clone()).or_insert_with(|| (0, y.cal_colors.get(&i.cal_name).unwrap_or(&i.color).clone())).0 += 1;
         // the weeks of the year's own ISO year: 1-3 Jan may lie in the last week of the one before, 29-31 Dec in week 1
         // of the next (ISO 8601), which are other weeks than this year's 52/53 and 1
         let w = i.start.date().iso_week();

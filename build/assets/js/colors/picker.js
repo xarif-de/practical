@@ -1,7 +1,7 @@
 // js/colors/picker.js — the colour IIFE starts here (src/bundle.rs: its parts share one function scope): colour maths, the picker popover, the new-colour dialog; window.colorPicker
 /* ===== colour picker: one picker for every colour in the app. The popover offers the colours
-   already in use (GET /api/colors), each named by its sources, plus "like the calendar" or "standard"
-   where the element has such a fallback; ＋ opens the dialog for a new colour: a fan deck or a text
+   already in use (GET /api/colors), each named by its sources, and a bin while the element has a colour of its own
+   where it can inherit one (a category rule's, its calendar's, its owner's, the standard); ＋ opens the dialog for a new colour: a fan deck or a text
    field with three sliders, the distance to the colours in use, and a light and dark preview. ===== */
   const { $, $$, esc, ico } = practical;
   const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -47,7 +47,7 @@
   // ---- the colours in use ----
   let cache = null;
   const load = force => { if (!cache || force) cache = fetch('/api/colors').then(r => r.ok ? r.json() : []).catch(() => []); return cache; };
-  addEventListener('rustical:change', () => { cache = null; });
+  document.addEventListener('rustical:change', () => { cache = null; });
   const THEME = { holiday: 'var(--c3)', school: 'var(--c4)' };
   const hexOf = s => toHex(s.color || THEME[s.kind] || '');
   const kindText = k => tr('js-color-k-' + k);
@@ -57,6 +57,10 @@
   // equal labels once, with a count ("Termin „Urlaub“ 26×"); after two names only how many more
   const srcText = src => { const m = new Map(); src.forEach(x => { const l = label(x); m.set(l, (m.get(l) || 0) + 1); }); const u = [...m].map(([l, n]) => n > 1 ? l + ' ' + n + '×' : l);
     return u.length <= 2 ? u.join(' · ') : u[0] + ' · ' + u[1] + ' ' + tr('js-color-more', { n: u.length - 2 }); };
+  // what an element inherits: { hex, text }, or null (a calendar of one's own, a category rule: nothing above them)
+  const parentOf = s => s && s.parent ? { hex: toHex(s.parent.color), kind: s.parent.kind, text: s.parent.kind === 'owner' ? s.parent.name : tr('js-color-src', { kind: kindText(s.parent.kind), name: s.parent.name }) } : null;
+  // a colour of its own: set, and not just the inherited one written into the element
+  const hasOwn = s => { const p = parentOf(s); return !!s.color && !(p && hexOf(s) === p.hex); };
   const isSelf = (s, self) => self && (self.list ? self.list.includes(s) : s.kind === self.kind && (self.keys ? self.keys.includes(s.key) : s.key === self.key));
 
   // ---- the preview: the colour where the app shows it, on the light and the dark page at once ----
@@ -180,31 +184,39 @@
     if (n) { e.preventDefault(); all[clamp(i + n, 0, all.length - 1)].focus(); }
   };
   /* o: { title (the element's name), what (for the dialog: "Termin „Zahnarzt“"), sub (its kind),
-     value ('' = the fallback), inherit ({ hex, text } or null), self ({ kind, key } of the element),
-     onPick(value), once (true: a new colour does not bring the popover back) } */
+     value ('' = inherited), inherit ({ hex, text, mixed }: what it falls back to (mixed: several entries, not all to the same); null: nothing; undefined: looked up in the
+     sources by `self`), self ({ kind, key } of the element), onPick(value, inherit) — '' when the colour of its own goes:
+     by the bin, or because the inherited colour itself was picked —, onDelete() (the bin asks first: the caller's), once (true: a new colour does not bring the popover back) } */
   async function open(anchor, o) {
     close();
     if (!o.title) { o.title = o.sub || ''; o.sub = ''; } if (o.sub === o.title) o.sub = ''; // a new task has no name yet; a holiday row is its kind
-    const list = await load(), pal = palette(list), cur = () => o.value ? toHex(o.value) : '';
+    const list = await load(), pal = palette(list), inh = o.inherit === undefined ? parentOf(list.find(s => isSelf(s, o.self))) : o.inherit;
+    const cur = () => { const x = o.value ? toHex(o.value) : ''; return inh && !inh.mixed && x === inh.hex ? '' : x; };
     const extra = cur() && !pal.some(p => p.hex === cur()) ? cur() : ''; // a colour nothing else has yet (a form not yet saved)
     pop = document.createElement('div'); pop.className = 'cpk'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', o.title);
-    const circle = (v, hex, text, cls = '') => `<button type="button" class="cpk-sw${cls}" data-v="${v}" style="--c:${hex};--ink:${ink(hex)}" title="${esc(text)}" aria-label="${esc(text)}" role="radio" aria-checked="false"></button>`;
-    pop.innerHTML = `<div class="cpk-h"><span class="sq">${ico('calendar')}</span><span><b>${esc(o.title)}</b><small>${esc(o.sub || '')}</small></span></div>
-      <div class="cpk-sws" role="radiogroup" aria-label="${esc(o.title)}">${o.inherit ? circle('', o.inherit.hex, o.inherit.text, ' inh') : ''}${pal.map(p => circle(p.hex, p.hex, srcText(p.src))).join('')}${extra ? circle(extra, extra, tr('js-color-current')) : ''}<button type="button" class="cpk-sw cpk-add" data-new title="${esc(tr('js-color-add'))}" aria-label="${esc(tr('js-color-add'))}">${ico('plus')}</button></div>
+    const circle = (v, hex, text) => `<button type="button" class="cpk-sw" data-v="${v}" style="--c:${hex};--ink:${ink(hex)}" title="${esc(text)}" aria-label="${esc(text)}" role="radio" aria-checked="false"></button>`;
+    pop.innerHTML = `<div class="cpk-h"><span class="sq">${ico('calendar')}</span><span><b>${esc(o.title)}</b><small>${esc(o.sub || '')}</small></span>${inh ? `<button type="button" class="btn icon-btn cpk-del" title="${esc(tr('js-color-del'))}" aria-label="${esc(tr('js-color-del'))}">${ico('trash')}</button>` : ''}</div>
+      <div class="cpk-sws" role="radiogroup" aria-label="${esc(o.title)}">${pal.map(p => circle(p.hex, p.hex, srcText(p.src))).join('')}${extra ? circle(extra, extra, tr('js-color-current')) : ''}<button type="button" class="cpk-sw cpk-add" data-new title="${esc(tr('js-color-add'))}" aria-label="${esc(tr('js-color-add'))}">${ico('plus')}</button></div>
       <div class="cpk-name"></div>`;
     const pv = preview(o.title); pop.appendChild(pv.el);
-    const name = $('.cpk-name', pop), sq = $('.cpk-h .sq', pop), sws = $$('.cpk-sw:not(.cpk-add)', pop);
-    const shownHex = () => cur() || (o.inherit ? o.inherit.hex : '#8e8e93');
+    const name = $('.cpk-name', pop), sq = $('.cpk-h .sq', pop), sws = $$('.cpk-sw:not(.cpk-add)', pop), del = $('.cpk-del', pop);
+    const shownHex = () => cur() || (inh ? inh.hex : '#8e8e93');
     let shown = '';
-    const mark = () => { const on = sws.find(b => b.dataset.v === cur()); check(sws, on); shown = on ? on.title : ''; name.textContent = shown; sq.style.background = shownHex(); pv.set(shownHex()); };
-    pop.addEventListener('pointerover', e => { const b = e.target.closest('.cpk-sw'); if (!b) return; name.textContent = b.title; if (!b.hasAttribute('data-new')) pv.set(b.dataset.v || o.inherit.hex); });
+    const mark = () => { const on = sws.find(b => b.dataset.v === cur()); check(sws, on); shown = !inh ? (on ? on.title : '') : tr(cur() ? 'js-color-own' : 'js-color-inherited', { src: inh.text }); if (del) del.hidden = !cur(); name.textContent = shown; sq.style.background = shownHex(); pv.set(shownHex()); };
+    // the bin, pointed at or focused, shows what is left without the element's own colour
+    const peek = () => { name.textContent = tr('js-color-del-to', { src: inh.text }); pv.set(inh.hex); sq.style.background = inh.hex; }, unpeek = () => { name.textContent = shown; pv.set(shownHex()); sq.style.background = shownHex(); };
+    if (del) {
+      del.addEventListener('pointerenter', peek); del.addEventListener('focus', peek); del.addEventListener('pointerleave', unpeek); del.addEventListener('blur', unpeek);
+      del.addEventListener('click', () => { if (o.onDelete) { close(); if (anchor.isConnected) anchor.focus(); o.onDelete(); return; } o.value = ''; cache = null; sws.concat($('.cpk-add', pop))[0].focus(); mark(); o.onPick('', inh); });
+    }
+    pop.addEventListener('pointerover', e => { const b = e.target.closest('.cpk-sw'); if (!b) return; name.textContent = b.title; if (!b.hasAttribute('data-new')) pv.set(b.dataset.v); });
     pop.addEventListener('pointerout', e => { if (e.target.closest('.cpk-sw') && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.cpk-sw'))) { name.textContent = shown; pv.set(shownHex()); } });
     pop.addEventListener('click', e => {
       const b = e.target.closest('.cpk-sw'); if (!b) return;
       // ＋: the popover comes back after the save and any question the save asks
-      if (b.hasAttribute('data-new')) { openNew(o, pal, async v => { o.value = v; cache = null; await o.onPick(v); if (!o.once) open(anchor, o); }); return; }
-      if (b.dataset.v === cur()) return;
-      o.value = b.dataset.v; cache = null; mark(); o.onPick(o.value);
+      if (b.hasAttribute('data-new')) { openNew(o, pal, async v => { o.value = v; cache = null; await o.onPick(cur(), inh); if (!o.once) open(anchor, o); }); return; }
+      if (b.dataset.v === cur() || (inh && !inh.mixed && !cur() && b.dataset.v === inh.hex)) return;
+      o.value = b.dataset.v; cache = null; mark(); o.onPick(cur(), inh);
     });
     document.body.appendChild(pop); mark();
     // below the anchor, else above it; always inside the window. A list redrawn meanwhile (settings "Farben")
@@ -217,3 +229,4 @@
   }
 
   window.colorPicker = { open, toHex };
+  practical.colorsStale = () => { cache = null; }; // a category rule or its category changed (settings-pages.js)

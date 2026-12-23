@@ -1,6 +1,8 @@
 //! Every colour the user's data carries. The colour picker offers exactly these (a circle per colour,
 //! named by its sources); the settings page "Farben" lists them per element and changes them in place.
 //!
+//! - An entry's colour is inherited unless it has its own (`CalInfo::shown_color`): a category rule's, else the
+//!   calendar's. [`Source::parent`] names what an element falls back to; the picker's bin goes there.
 //! - `/api/colors` is one scan of the user's data. A colour the user picks becomes a source of its own.
 //! - A category's colour is its rule's `when.color.value` ([`crate::domain::catrules`]).
 //! - [`with_color`] sets COLOR on the master component only; [`category_objects`] finds what a category
@@ -34,22 +36,49 @@ pub struct Source {
     /// false for objects of a read-only calendar (`CalInfo::read_only`: a subscription's next refresh, an
     /// uploader's next upload would overwrite a change)
     pub editable: bool,
+    /// what shows without a colour of its own: an entry's category rule or calendar, for a share its owner's colour
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Parent>,
+    /// events and tasks others see too (a group's calendar, or one shared with someone)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub seen: bool,
     /// events and tasks: their CATEGORIES (the colour optimiser puts them with their category)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cats: Vec<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Parent {
+    /// category | calendar | owner
+    pub kind: &'static str,
+    pub name: String,
+    pub color: String,
+}
+
 fn src(kind: &'static str, name: &str, color: &str, key: String) -> Source {
-    Source { kind, name: name.to_string(), color: color.to_string(), key, cal: None, cal_color: None, editable: true, cats: vec![] }
+    Source { kind, name: name.to_string(), color: color.to_string(), key, cal: None, cal_color: None, editable: true, parent: None, seen: false, cats: vec![] }
 }
 
 /// Collections, holiday colours, category rules with a colour, then every event and task with a
-/// COLOR of its own (one scan of all objects, like `categories::index`).
+/// COLOR of its own that shows (one scan of all objects, like `categories::index`).
 pub async fn sources(state: &AppState, user: &Principal) -> AppResult<Vec<Source>> {
     let mut out = vec![];
     let cals = collections::calendars_for(state, user, false).await?;
-    out.extend(cals.iter().map(|c| src("calendar", &c.displayname, &c.color, format!("{}/{}", c.principal, c.id))));
-    out.extend(collections::addressbooks_for(state, user, false).await?.iter().map(|a| src("addressbook", &a.displayname, &a.color, format!("{}/{}", a.principal, a.id))));
+    let owner = |name: &Option<String>, color: Option<String>| color.filter(|c| collections::valid_color(c)).map(|color| Parent { kind: "owner", name: name.clone().unwrap_or_default(), color });
+    for c in &cals {
+        let parent = match c.view.is_copy() {
+            true => owner(&c.shared_by, state.collections().own_calendar(&c.owner, c.auth.id(), false).await?.1.meta.color),
+            false => None,
+        };
+        out.push(Source { parent, ..src("calendar", &c.displayname, &c.color, format!("{}/{}", c.principal, c.id)) });
+    }
+    for a in &collections::addressbooks_for(state, user, false).await? {
+        let parent = match a.view.is_copy() {
+            true => owner(&a.shared_by, collections::addressbook_color(state, &a.owner, a.auth.id()).await?),
+            false => None,
+        };
+        out.push(Source { parent, ..src("addressbook", &a.displayname, &a.color, format!("{}/{}", a.principal, a.id)) });
+    }
     let p = prefs::get(&state.db, &user.id).await?;
     out.push(src("holiday", "", p.holiday_color.as_deref().filter(|c| prefs::is_hex_color(c)).unwrap_or(""), String::new()));
     out.push(src("school", "", p.school_color.as_deref().filter(|c| prefs::is_hex_color(c)).unwrap_or(""), String::new()));
@@ -70,7 +99,17 @@ async fn object_sources(state: &AppState, cal: &CalInfo) -> AppResult<Vec<Source
     let mut out = vec![];
     for o in &events::object_meta(state, cal).await?.objs {
         let Some(color) = o.color.as_deref().map(|c| c.trim().to_string()).filter(|c| events::valid_color(c)) else { continue };
+        let rule = cal.rules.of(&o.categories, !o.event);
+        if rule.is_some_and(|r| r.2) {
+            continue; // a lock's colour shows instead: the entry's own is nowhere to be seen
+        }
+        let parent = match rule {
+            Some((name, color, _)) => Parent { kind: "category", name: name.into(), color: color.into() },
+            None => Parent { kind: "calendar", name: cal.displayname.clone(), color: cal.color.clone() },
+        };
         out.push(Source {
+            parent: Some(parent),
+            seen: cal.is_group || cal.vis.is_some(),
             kind: if o.event { "event" } else { "task" },
             name: o.summary.clone().unwrap_or_default(),
             color,
@@ -109,7 +148,7 @@ pub async fn category_objects(state: &AppState, user: &Principal, scope: &str, n
 }
 
 /// One change of the colour optimiser. `key` as in `Source`; `color` "#rrggbb", or "" where that means
-/// something: an event or task follows its calendar again, holidays/school holidays take the theme's.
+/// something: an event or task inherits again (its category's rule, else its calendar), holidays/school holidays take the theme's.
 #[derive(Debug, serde::Deserialize)]
 pub struct Change {
     pub kind: String,
@@ -178,7 +217,7 @@ pub async fn set_calendar_color(state: &AppState, user: &Principal, owner: &str,
     state.collections().update_calendar(&cal, None, Some(color.to_lowercase()), None).await
 }
 
-/// An event's or task's own colour: `color` "" removes it (the calendar's shows again). Only the
+/// An event's or task's own colour: `color` "" removes it (it inherits again). Only the
 /// COLOR line of the master component changes; every other line keeps its bytes.
 pub async fn set_object_color(state: &AppState, user: &Principal, principal: &str, cal_id: &str, object_id: &str, color: &str) -> AppResult<()> {
     let cal = collections::ensure_calendar(state, user, principal, cal_id, Need::Read).await?;

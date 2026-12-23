@@ -176,7 +176,7 @@ fn instance_with(ev: &IcalEvent, text: &MasterText, cal: &CalInfo, object_id: &s
         principal: cal.principal.clone(),
         cal_id: cal.id.clone(),
         cal_name: cal.displayname.clone(),
-        color: text.color.clone().unwrap_or_else(|| cal.color.clone()),
+        color: cal.shown_color(text.color.as_deref().unwrap_or_default(), &text.categories, false).to_string(),
         object_id: object_id.to_string(),
         uid: ev.get_uid().to_string(),
         summary: text.summary.clone(),
@@ -227,8 +227,8 @@ pub async fn instances(state: &AppState, cals: &[CalInfo], start: NaiveDate, end
         let part = match state.caches.instances.get(&key).filter(|_| cacheable) {
             Some(p) => p,
             None => {
-                // without the calendar's name and colour: those change without the synctoken (filled in below)
-                let bare = CalInfo { displayname: String::new(), color: String::new(), is_group: false, ..cal.clone() };
+                // without the calendar's name and colours: those change without the synctoken (filled in below)
+                let bare = cal.neutral();
                 // sorted alone: the merged list below then sorts as runs, with the same (stable) result
                 let mut p = expand(state, &bare, start, end, tz, false).await?.0;
                 sort_instances(&mut p);
@@ -244,10 +244,8 @@ pub async fn instances(state: &AppState, cals: &[CalInfo], start: NaiveDate, end
             let mut i = i.clone();
             i.cal_name.clone_from(&cal.displayname);
             i.is_group = cal.is_group;
-            // `instance_from` takes the event's own COLOR when valid (never empty), else the calendar's
-            if i.color.is_empty() {
-                i.color.clone_from(&cal.color);
-            }
+            // `instance_from` left the event's own COLOR (when valid; never empty) or nothing
+            i.color = cal.shown_color(&i.color, &i.categories, false).to_string();
             i
         }));
     }
@@ -506,12 +504,12 @@ pub async fn past(state: &AppState, cals: &[CalInfo], from: NaiveDate, split: Na
     for cal in cals.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
         let key: PastKey = (cal.synctoken, tz, from, split, to);
         if let Some(p) = state.caches.past.get(&cal.auth.cache_key(), &key) {
-            out.extend(p.iter().map(|p| Past { first: Instance { cal_name: cal.displayname.clone(), color: if p.first.color.is_empty() { cal.color.clone() } else { p.first.color.clone() }, is_group: cal.is_group, ..p.first.clone() }, ..p.clone() }));
+            out.extend(p.iter().map(|p| Past { first: Instance { cal_name: cal.displayname.clone(), color: cal.shown_color(&p.first.color, &p.first.categories, false).to_string(), is_group: cal.is_group, ..p.first.clone() }, ..p.clone() }));
             continue;
         }
         let objs = state.collections().query(&cal.auth, CalendarQuery { time_start: Some(from), time_end: Some(to) }).await?;
-        // without the calendar's name and colour: those change without the synctoken (filled in above and below)
-        let c = CalInfo { displayname: String::new(), color: String::new(), is_group: false, ..cal.clone() };
+        // without the calendar's name and colours: those change without the synctoken (filled in above and below)
+        let c = cal.neutral();
         let part = std::sync::Arc::new(if objs.is_empty() {
             vec![]
         } else {
@@ -521,7 +519,7 @@ pub async fn past(state: &AppState, cals: &[CalInfo], from: NaiveDate, split: Na
             }).collect::<Vec<_>>()).await?
         });
         state.caches.past.put(cal.auth.cache_key(), key, part.clone());
-        out.extend(part.iter().map(|p| Past { first: Instance { cal_name: cal.displayname.clone(), color: if p.first.color.is_empty() { cal.color.clone() } else { p.first.color.clone() }, is_group: cal.is_group, ..p.first.clone() }, ..p.clone() }));
+        out.extend(part.iter().map(|p| Past { first: Instance { cal_name: cal.displayname.clone(), color: cal.shown_color(&p.first.color, &p.first.categories, false).to_string(), is_group: cal.is_group, ..p.first.clone() }, ..p.clone() }));
     }
     out.sort_by(|a, b| a.first.start.cmp(&b.first.start).then(b.first.all_day.cmp(&a.first.all_day)).then(a.first.summary.cmp(&b.first.summary)));
     Ok(out)

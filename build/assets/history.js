@@ -66,6 +66,7 @@
     const l = c.label || '';
     if (l.startsWith('cat-rename:')) { const [name, to] = l.slice(11).split('\n'); return tr('bulk-cat-rename', { name, to: to || '…' }); }
     if (l.startsWith('cat-delete:')) return tr('bulk-cat-delete', { name: l.slice(11) });
+    if (l.startsWith('colors-rm:')) return tr('bulk-colors-rm', { name: l.slice(10) || '…' }).replace(` (${tr('quoted', { t: '…' })})`, '');
     if (l.startsWith('colors:')) return tr('bulk-colors', { name: l.slice(7) || '…' }).replace(` (${tr('quoted', { t: '…' })})`, '');
     if (c.src === 'import') return l ? tr('bulk-import-name', { name: l }) : S('bulk-import');
     return `${count(c)} ${kindName(kindOf(c), 2)}`;

@@ -1419,6 +1419,24 @@ js-color-in-rule = Set in the rule
 js-color-current = Current colour
 js-color-add = New colour …
 js-color-inherit-cal = Like the calendar – %cal
+js-color-inherited = Inherited: %src
+js-color-del = Delete own colour
+js-color-del-to = Delete own colour – then: %src
+js-color-edit = Change colour
+js-color-parents = colour of the category or calendar
+js-color-del-q-event = { $n ->
+    [one] Delete the own colour of “%name”?
+   *[other] Delete the own colour of %n events “%name”?
+}
+js-color-del-q-task = { $n ->
+    [one] Delete the own colour of “%name”?
+   *[other] Delete the own colour of %n tasks “%name”?
+}
+js-color-del-then = Then applies: %src.
+js-color-del-seen = Everyone else who uses this calendar sees the change too.
+js-color-del-yes = Delete
+js-color-q-event = event: %name
+js-color-q-task = task: %name
 js-color-pv-allday = All day
 js-color-on-light = on light %r : 1
 js-color-on-dark = on dark %r : 1
@@ -1976,6 +1994,7 @@ hxj-kp-event = events
 hxj-kp-task = tasks
 hxj-kp-contact = contacts
 hxj-bulk-colors = Colours applied (“%name”)
+hxj-bulk-colors-rm = Own colour deleted (“%name”)
 hxj-bulk-cat-rename = Category “%name” renamed to “%to”
 hxj-bulk-cat-delete = Category “%name” deleted
 hxj-bulk-import = Import

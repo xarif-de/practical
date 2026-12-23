@@ -133,7 +133,7 @@
         const cm = t.closest('[data-catm]');
         if (cm) { const r = c().rules[ruleOf(t)]; if (cm.dataset.catm === 'any') { r.categories = []; delete r._pc; } else r._pc = true; redraw(root, `.vw-ed [data-catm="${cm.dataset.catm}"]`); save(); return; }
         if (t.closest('[data-color]')) { const r = c().rules[ruleOf(t)], b = t.closest('[data-color]');
-          window.colorPicker.open(b, { title: label(r), sub: tr('js-vw-color'), value: r.color, onPick: x => { if (!x) return; r.color = x; b.style.setProperty('--c', x); const s = $(`[data-i="${ruleOf(b)}"] .vw-sw`, root); if (s) s.style.background = x; save(); } }); return; }
+          window.colorPicker.open(b, { title: label(r), sub: tr('js-vw-color'), value: r.color, inherit: null, onPick: x => { if (!x) return; r.color = x; b.style.setProperty('--c', x); const s = $(`[data-i="${ruleOf(b)}"] .vw-sw`, root); if (s) s.style.background = x; save(); } }); return; }
         if (t.closest('[data-icons]')) { const b = t.closest('[data-icons]'), cell = b.closest('.cell'), nx = cell.nextElementSibling;
           if (nx && nx.matches('.vw-icons')) { nx.remove(); b.setAttribute('aria-expanded', 'false'); return; }
           cell.insertAdjacentHTML('afterend', iconGrid(c().rules[ruleOf(t)].icon, v === 'year')); b.setAttribute('aria-expanded', 'true'); return; }
@@ -144,7 +144,8 @@
           const r = c().rules[ruleOf(row)]; r.icon = v === 'countdown' ? (val || 'star') : val; redraw(root, '.vw-ed [data-icons]'); save(); return;
         }
         if (t.closest('[data-acolor]')) { const b = t.closest('[data-acolor]'), row = b.closest('[data-p]'), m = (c().adopt[row.dataset.p] ||= {}), a = (m[row.dataset.r] ||= { on: false, color: null, icon: null });
-          window.colorPicker.open(b, { title: $('span', row.children[1]) ? row.children[1].firstChild.textContent : '', sub: tr('js-vw-color-mine'), value: b.style.getPropertyValue('--c'), onPick: x => { if (!x) return; a.color = x; redraw(root); save(); } }); return; }
+          const p = D.people.find(x => x.id === row.dataset.p), theirs = p && p.offer[v].find(x => x.id === row.dataset.r);
+          window.colorPicker.open(b, { title: $('span', row.children[1]) ? row.children[1].firstChild.textContent : '', sub: tr('js-vw-color-mine'), value: a.color || '', inherit: theirs ? { hex: window.colorPicker.toHex(theirs.color || '#32ade6'), text: p.label } : null, onPick: x => { a.color = x || null; redraw(root); save(); } }); return; }
         if (t.closest('[data-aicons]')) { const row = t.closest('[data-p]'), k = row.dataset.p + '/' + row.dataset.r; iconsFor = iconsFor === k ? null : k; redraw(root, `[data-p="${CSS.escape(row.dataset.p)}"][data-r="${CSS.escape(row.dataset.r)}"] [data-aicons]`); }
       });
       root.addEventListener('change', e => {

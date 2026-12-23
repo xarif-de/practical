@@ -11,16 +11,13 @@
 .cpk { position: fixed; z-index: 65; width: min(430px, calc(100vw - 16px)); background: var(--bg); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 18px 50px rgba(0,0,0,.25); overflow: hidden; }
 .cpk-h { display: flex; gap: 10px; align-items: center; padding: 12px 14px 0; font-size: 14px; min-width: 0; }
 .cpk-h b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.cpk-del { margin-left: auto; background: none; border: 0; padding: 6px; color: var(--fg-3); } .cpk-del:is(:hover, :focus-visible) { color: var(--today); background: color-mix(in srgb, var(--today) 12%, transparent); } .cpk-del .ico { width: 18px; height: 18px; }
 .cpk-sws { display: grid; grid-template-columns: repeat(auto-fill, 30px); gap: 10px; justify-content: center; padding: 14px 16px 6px; max-height: 200px; overflow-y: auto; }
 .cpk-sw { box-sizing: border-box; width: 30px; height: 30px; border-radius: 50%; border: 0; padding: 0; background: var(--c); cursor: pointer; display: grid; place-items: center; color: var(--ink, #fff); transition: transform .1s; }
 .cpk-sw:hover { transform: scale(1.1); }
 .cpk-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cpk-sw[aria-checked=true] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
 .cpk-sw[aria-checked=true]::after { content: ""; width: 11px; height: 6px; border: solid var(--ink, #fff); border-width: 0 0 2.5px 2.5px; transform: translateY(-2px) rotate(-45deg); }
-/* "like the calendar" / "standard": half the fallback colour, half empty */
-.cpk-sw.inh { background: conic-gradient(from 45deg, var(--c) 0 50%, transparent 0); box-shadow: inset 0 0 0 2px var(--c); }
-.cpk-sw.inh[aria-checked=true] { box-shadow: inset 0 0 0 2px var(--c), 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
-.cpk-sw.inh::after { border-color: var(--fg); }
 /* ＋ a new colour: a dashed empty circle (not `.add`, which is the calendar's day button) */
 .cpk-sw.cpk-add { background: var(--bg); border: 1.5px dashed var(--fg-3); color: var(--fg-2); }
 .cpk-sw.cpk-add:hover { border-color: var(--accent); color: var(--accent); }

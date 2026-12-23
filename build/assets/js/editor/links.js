@@ -75,17 +75,26 @@
     else if (a === 'rmrel') { LK.related.splice(i, 1); lkSync(); }
     else if (a === 'goto') { const t = LK.related[i].target; if (t.kind === 'task') location.href = '/tasks#' + t.key; else if (serialize() !== baseline) { $('#ed-error').textContent = LKT.tSaveFirst; } else openEditor(t.key); }
     else if (a === 'jitsi') { const slug = (ruleMode || f.summary.value || 'raum') /* a rule's room is named after the category */.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'raum'; lkAddUri(`https://meet.jit.si/${slug}-${Math.random().toString(36).slice(2, 8)}`, 'Jitsi'); } });
-  // colour: the colour picker; "like the calendar" means no COLOR property (color_cal ticked)
+  // colour: `ownColor` is the entry's COLOR as it is saved ('' = none); what shows is derived (domain::collections
+  // CalInfo::shown_color): a locking rule's, the own one, a template rule's, the calendar's. A rule's colour is never written
+  // into the entry, except in a share (rulesApply): the owner does not see this user's rules
+  let ownColor = '', ruleWrote = ''; // ruleWrote: the colour a rule wrote for a share
   const toHex = c => { if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase(); const el = document.createElement('i'); el.style.color = c; document.body.appendChild(el); const rgb = getComputedStyle(el).color.match(/\d+/g); el.remove(); return rgb && rgb.length >= 3 ? '#' + rgb.slice(0, 3).map(n => (+n).toString(16).padStart(2, '0')).join('') : '#3478f6'; };
   const colorBtn = $('#ed-color-btn'), colorLabel = colorBtn.getAttribute('aria-label'); // the template's label, before paintColor appends to it
   // hoisted: syncDot calls it. The name carries the shown text ("calendar colour") as well, because
   // that is what a voice-control user reads (WCAG 2.5.3; axe `label-content-name-mismatch` 4.14).
-  function paintColor() { const b = colorBtn; b.style.setProperty('--c', f.color.value); const shown = f.color_cal.checked ? b.dataset.tCal : ''; b.querySelector('span').textContent = shown; b.setAttribute('aria-label', shown ? `${colorLabel} ${shown}` : colorLabel); }
-  const setColor = c => { const own = !!c; f.color_cal.checked = !own; f.color.value = toHex(own ? c : (f.calendar.selectedOptions[0] || {}).dataset?.color || '#3478f6'); f.color.disabled = !own; paintColor(); };
+  function colorNow() {
+    const e = !ruleMode && personal() && RFX.color, o = f.calendar.selectedOptions[0], cal = o ? toHex(o.dataset.color) : '#3478f6';
+    const parent = e ? { hex: toHex(e.value), text: tr('js-color-src', { kind: tr('js-color-k-category'), name: e.cat }), label: e.cat } : { hex: cal, text: o ? tr('js-color-src', { kind: tr('js-color-k-calendar'), name: o.textContent }) : '', label: colorBtn.dataset.tCal };
+    const own = !!ownColor && !(e && e.mode === 'lock') && (!!ruleMode || ownColor !== parent.hex);
+    return { own, parent, hex: own ? ownColor : parent.hex };
+  }
+  function paintColor() { const b = colorBtn, c = colorNow(); b.style.setProperty('--c', c.hex); const shown = c.own ? '' : c.parent.label; b.querySelector('span').textContent = shown; b.setAttribute('aria-label', shown ? `${colorLabel} ${shown}` : colorLabel); }
+  const setColor = c => { ownColor = c ? toHex(c) : ''; ruleWrote = ''; paintColor(); };
   colorBtn.addEventListener('click', () => {
-    const o = f.calendar.selectedOptions[0], kind = ruleMode ? (TASK ? 'category-task' : 'category') : TASK ? 'task' : 'event', title = ruleMode || f.summary.value.trim() || (TASK ? T.newTask || '' : T.newEv || '');
-    window.colorPicker.open(colorBtn, { title, sub: tr('js-color-k-' + kind), value: colorOf(), inherit: o ? { hex: toHex(o.dataset.color), text: tr('js-color-inherit-cal', { cal: o.textContent }) } : null,
+    const c = colorNow(), kind = ruleMode ? (TASK ? 'category-task' : 'category') : TASK ? 'task' : 'event', title = ruleMode || f.summary.value.trim() || (TASK ? T.newTask || '' : T.newEv || '');
+    window.colorPicker.open(colorBtn, { title, sub: tr('js-color-k-' + kind), value: c.own ? ownColor : '', inherit: ruleMode ? null : c.parent, // a rule has nothing above it: its footer switches the colour off
       self: { kind, key: ruleMode || f.key.value }, onPick: v => { setColor(v); syncDot(); refresh(); } });
   });
-  const colorOf = () => f.color_cal.checked ? '' : f.color.value;
+  const colorOf = () => ownColor;
   const geoOf = () => { const a = f.lat.value.trim(), b = f.lon.value.trim(); return a !== '' && b !== '' && !isNaN(+a) && !isNaN(+b) ? [+a, +b] : null; };

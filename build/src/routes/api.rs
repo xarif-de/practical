@@ -288,6 +288,7 @@ pub fn router() -> Router<SharedState> {
         .route("/api/categories", get(categories))
         .route("/api/titles", get(titles))
         .route("/api/colors", get(colors_get))
+        .route("/api/search/objects", post(search_objects))
         .route("/api/colors/category", post(color_category))
         .route("/api/colors/batch", post(colors_batch))
         .route("/api/colors/{kind}/{*key}", axum::routing::put(color_put))
