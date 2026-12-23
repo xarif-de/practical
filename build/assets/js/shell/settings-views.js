@@ -104,6 +104,8 @@
       const seen = new Set();
       D = a.data; cats = b.ok ? b.data.filter(c => c.count).sort((x, y) => y.count - x.count).map(c => c.name).filter(n => !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase())) : []; drawAll(); counts();
     }));
+    // a category renamed or deleted (settings-pages.js) changed rules on the server: a save of the copy here would put them back
+    practical.viewsStale = () => { loading = null; open = null; load(); };
     const onShow = () => { if (/^#(views-|vacation$)/.test(location.hash)) load(); }; // #vacation: the former page's hash (settings-pages.js OLD)
     addEventListener('hashchange', onShow); onShow();
 

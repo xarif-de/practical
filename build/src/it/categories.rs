@@ -148,7 +148,7 @@ async fn undoing_the_undo_of_a_rename_moves_the_rules_forward_again() {
 }
 
 #[tokio::test]
-async fn a_whole_delete_takes_the_rule_and_leaves_the_view_rule_and_read_only_calendars_never_change() {
+async fn a_whole_delete_takes_the_rule_and_leaves_a_view_rule_not_chosen_and_read_only_calendars_never_change() {
     let w = world().await;
     let mut c = w.app.login("alice").await;
     c.json(Method::PUT, "/api/category-rules/Sport?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#ff0000" } } })).await.ok();
@@ -159,7 +159,7 @@ async fn a_whole_delete_takes_the_rule_and_leaves_the_view_rule_and_read_only_ca
     assert_eq!(c.json(Method::POST, "/api/categories/edit", json!({ "scope": "event", "name": "sport", "apply": true })).await.ok().json(), json!({ "count": 1, "skipped": 0, "failed": 0, "rest": 0 }));
     assert_eq!(cats_of(&w.app, "group.fam", &w.group, "g1").await, "CATEGORIES:ausflug");
     assert!(c.get_json("/api/category-rules?scope=event").await.ok().json().get("Sport").is_none());
-    // the view rule keeps the name (it matches nothing): emptied it would match every category in that calendar
+    // the view rule was not chosen (`views`): it keeps the name
     assert_eq!(crate::domain::views::load(&w.app.state.db, "alice").await.unwrap().year.rules[0].categories, ["Sport"]);
     // a read share chosen: nothing is written, the entry counts as skipped
     let r = c.json(Method::POST, "/api/categories/edit", json!({ "scope": "event", "name": "Lesen", "apply": true, "cals": [w.carol_copy] })).await.ok().json();
@@ -364,4 +364,46 @@ async fn spellings_with_at_most_one_rule_merge_at_start_and_differing_ones_wait_
     c.json(Method::PUT, "/api/category-rules/Rad?scope=event", json!({ "when": { "color": { "mode": "default", "value": "#0000ff" } } })).await.ok();
     let left: Vec<String> = sqlx::query_scalar("SELECT category FROM practical_category_rules WHERE principal = 'alice' ORDER BY category").fetch_all(db).await.unwrap();
     assert_eq!(left, ["Ausflug", "Rad"]);
+}
+
+/// The delete dialog's view rules: which name the category, which calendars they cover, and only the chosen ones lose
+/// it; a rule left without a category goes (with none it would match every event of its calendars). Undone as one.
+#[tokio::test]
+async fn a_delete_takes_the_category_out_of_the_chosen_view_rules_and_its_undo_puts_them_back() {
+    let w = world().await;
+    let mut c = w.app.login("alice").await;
+    let rule = |id: &str, cats: &[&str], cals: Option<Vec<String>>| crate::domain::views::Rule { id: id.into(), categories: cats.iter().map(|c| c.to_string()).collect(), cals, ..Default::default() };
+    let mut v = crate::domain::views::load(&w.app.state.db, "alice").await.unwrap();
+    v.year.rules = vec![rule("y1", &["ausflug"], None), rule("y2", &["Meins"], None)];
+    v.countdown.rules = vec![rule("c1", &["Ausflug", "Meins"], Some(vec![format!("bob/{}", w.bob)])), rule("c2", &["Ausflug"], None)];
+    v.vacation.rules = vec![rule("v1", &["Ausflug"], Some(vec![format!("alice/{}", w.own)]))];
+    crate::domain::views::save(&w.app.state.db, "alice", &v).await.unwrap();
+    // every rule naming it, any case; `at`: the user's own calendars for "all", the shared one by the path alice has it at
+    let at = c.get_json("/api/categories/views?scope=event&name=AUSFLUG").await.ok().json();
+    let got: Vec<(&str, &str, Value, usize)> = at.as_array().unwrap().iter().map(|r| (r["view"].as_str().unwrap(), r["id"].as_str().unwrap(), r["others"].clone(), r["at"].as_array().unwrap().len())).collect();
+    assert_eq!(got, [("year", "y1", json!([]), 2), ("countdown", "c1", json!(["Meins"]), 1), ("countdown", "c2", json!([]), 2), ("vacation", "v1", json!([]), 1)], "{at}");
+    assert_eq!((at[1]["at"].clone(), at[3]["at"].clone()), (json!([w.bob_copy]), json!([format!("alice/{}", w.own)])), "{at}");
+    assert_eq!(c.get_json("/api/categories/views?scope=task&name=Ausflug").await.ok().json(), json!([]), "tasks are in no such view");
+    // y1 and v1 go, c1 keeps its other category, c2 was not chosen; an id of a rule without the category changes nothing
+    c.json(Method::POST, "/api/categories/edit", json!({ "scope": "event", "name": "Ausflug", "apply": true, "views": ["y1", "y2", "c1", "v1", "nope"] })).await.ok();
+    let now = crate::domain::views::load(&w.app.state.db, "alice").await.unwrap();
+    let ids = |r: &[crate::domain::views::Rule]| r.iter().map(|r| format!("{}:{}", r.id, r.categories.join("+"))).collect::<Vec<_>>();
+    assert_eq!((ids(&now.year.rules), ids(&now.countdown.rules), ids(&now.vacation.rules)), (vec!["y2:Meins".into()], vec!["c1:Meins".into(), "c2:Ausflug".into()], vec![]));
+    // undo: events and view rules back together
+    let h = c.get_json("/api/history").await.ok().json();
+    let id = h["changes"].as_array().unwrap().last().unwrap()["id"].as_i64().unwrap();
+    c.json(Method::POST, &format!("/api/history/{id}/undo"), json!({})).await.ok();
+    assert_eq!(cats_of(&w.app, "alice", &w.own, "a2").await, "CATEGORIES:Ausflug,Meins");
+    assert_eq!(crate::domain::views::load(&w.app.state.db, "alice").await.unwrap(), v);
+}
+
+#[tokio::test]
+async fn a_rename_ignores_the_view_choice_and_moves_every_view_rule() {
+    let w = world().await;
+    let mut c = w.app.login("alice").await;
+    let mut v = crate::domain::views::load(&w.app.state.db, "alice").await.unwrap();
+    v.year.rules = vec![crate::domain::views::Rule { id: "y1".into(), categories: vec!["Meins".into()], ..Default::default() }];
+    crate::domain::views::save(&w.app.state.db, "alice", &v).await.unwrap();
+    c.json(Method::POST, "/api/categories/edit", json!({ "scope": "event", "name": "Meins", "to": "Mir", "apply": true, "views": ["y1"] })).await.ok();
+    assert_eq!(crate::domain::views::load(&w.app.state.db, "alice").await.unwrap().year.rules[0].categories, ["Mir"]);
 }

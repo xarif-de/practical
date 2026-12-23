@@ -91,6 +91,13 @@ pub(super) async fn category_where(State(state): State<SharedState>, user: Princ
     Ok(Json(crate::domain::categories::carriers(&state, &user, scope, &q.name).await?))
 }
 
+/// The user's view rules naming a category (`categories::view_rules`): the rename dialog names them, the delete dialog
+/// offers them as a choice.
+pub(super) async fn category_views(State(state): State<SharedState>, user: Principal, Query(q): Query<NameQ>) -> AppResult<Json<Vec<crate::domain::categories::ViewRule>>> {
+    let sq = ScopeQ { scope: q.scope };
+    Ok(Json(crate::domain::categories::view_rules(&state, &user, scope_of(&sq), &q.name).await?))
+}
+
 /// The rules other people keep for a category that differ from the user's (`categories::offers`; only for a category
 /// the user sees, only from people who share a calendar with the user and their rules).
 pub(super) async fn category_offers(State(state): State<SharedState>, user: Principal, Query(q): Query<NameQ>) -> AppResult<Json<Vec<crate::domain::categories::Offered>>> {
@@ -289,6 +296,9 @@ pub(super) struct CategoryEdit {
     /// the calendars to change ("principal/calendar id", `categories::carriers`); none: the user's own and their groups'
     #[serde(default)]
     cals: Option<Vec<String>>,
+    /// a delete: the view rules to take the category out of (ids, `categories::view_rules`); a rename moves them all
+    #[serde(default)]
+    views: std::collections::HashSet<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -333,6 +343,10 @@ pub(super) async fn category_edit(State(state): State<SharedState>, user: Princi
         }
         let change = g.commit().await;
         categories::edit_rules(&state, &user, scope, &c.name, &edit, rest + failed == 0).await?;
+        // after a failed object the category is still there: its view rules stay, and a second try offers them again
+        if matches!(edit, Edit::Delete) && scope == "event" && failed == 0 && !c.views.is_empty() {
+            categories::drop_from_views(&state, &user, &c.name, &c.views).await?;
+        }
         let after = categories::settings(&state, &user, scope).await?;
         if let Some(id) = change.filter(|_| before != after) {
             history::record_settings(&state, id, &user.id, scope, &before, &after).await?;

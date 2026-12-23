@@ -1664,6 +1664,17 @@ js-cp-affects-more = { $n ->
    *[other] Les règles ou vues de %n autres personnes peuvent être concernées.
 }
 js-cp-noundo = Les modifications dans les calendriers de %names ne peuvent pas être annulées depuis votre historique.
+js-cp-views = Règles des vues
+js-cp-view-year = Vue annuelle : %rule
+js-cp-view-countdown = Mur des comptes à rebours : %rule
+js-cp-view-vacation = Planning des congés : %rule
+js-cp-view-drop = la règle est supprimée
+js-cp-view-keep = seule « %cat » est retirée, la règle reste pour : %others
+js-cp-views-follow = Ces règles de vue suivent : %rules.
+js-cp-view-stay = la règle reste inchangée
+js-cp-views-noundo = La modification des règles des vues est irréversible.
+js-cat-gone = Catégorie supprimée.
+js-cat-renamed = Catégorie renommée.
 js-cat-rename-where = Renommer « %cat » – dans quels calendriers ?
 js-cat-delete-where = Retirer « %cat » – de quels calendriers ?
 js-cat-rename-to = Nouveau nom

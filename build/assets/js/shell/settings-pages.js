@@ -253,7 +253,7 @@
     let catsFirst = null; // (the categories page loads its list itself)
     /* categories: the index with counts, one block per section (where the category is used); each row's buttons: its
        hits in the search dialog (js/search.js `practical.searchAll`), rename and delete in a choice of calendars
-       (askCals over GET /api/categories/where, then POST /api/categories/edit; none for a read-only category), and its rule, opened in the editor over this page. The dialog (GET /editor?kind=, routes/editor.rs)
+       (askCals over GET /api/categories/where and /views, then POST /api/categories/edit; none for a read-only category), and its rule, opened in the editor over this page. The dialog (GET /editor?kind=, routes/editor.rs)
        is loaded on first use and again when the scope changes: one #ed per page (its ids and JSON islands are the
        editor's globals), the other kind's leaves the page first, hidden (its window listeners — Escape, the map's and
        the strip's keys, the kept work, the leave-page question — all ask `ed.hidden` and do nothing). The rule
@@ -291,24 +291,29 @@
       };
       // the calendars carrying a category (GET /api/categories/where) and the dialog's line on who else a choice touches
       const where = async name => { const r = practical.tell(await practical.req('/api/categories/where?scope=' + scope + '&name=' + encodeURIComponent(name))); return r.ok ? r.data : null; };
+      // the user's own view rules naming it (GET /api/categories/views): a delete offers them, a rename takes them along
+      const viewRules = async name => { const r = practical.tell(await practical.req('/api/categories/views?scope=' + scope + '&name=' + encodeURIComponent(name))); return r.ok ? r.data : null; };
       const affects = ts => { const names = [...new Set(ts.flatMap(r => r.affects || []))], more = new Set(ts.map(r => r.affects_hidden).filter(Boolean)).size; // people, not calendars
         return [names.length ? tr('js-cp-affects', { names: names.join(', ') }) : '', more ? tr('js-cp-affects-more', { n: more }) : ''].filter(Boolean).join(' '); };
       // rename (`to` undefined: asked here) or delete (`to` null): the calendars chosen, counted, asked where it destroys or merges, applied, reported
       const edit = async (name, del) => {
-        const post = (apply, to, cals) => practical.send('/api/categories/edit', 'POST', { scope, name, to, apply, cals }).then(r => practical.tell(r).ok ? r.data : null);
-        const rows = await where(name); if (!rows) return;
-        let to = null, cals = null;
-        if (rows.length) {
-          const got = await askCals({ text: tr(del ? 'js-cat-delete-where' : 'js-cat-rename-where', { cat: name }), rows, field: del ? null : { label: tr('js-cat-rename-to'), value: name }, yes: tr(del ? 'js-cat-delete' : 'js-cat-rename'), no: tr('js-cat-cancel'), danger: del ? 'trash' : null, note: affects });
-          if (!got) return; cals = got.cals; to = got.value;
+        const post = (apply, to, cals, views) => practical.send('/api/categories/edit', 'POST', { scope, name, to, apply, cals, views }).then(r => practical.tell(r).ok ? r.data : null);
+        const [rows, rules] = await Promise.all([where(name), viewRules(name)]); if (!rows || !rules) return;
+        let to = null, cals = null, views = [];
+        const follow = !del && rules.length ? tr('js-cp-views-follow', { rules: rules.map(practical.viewRule).join(', ') }) : '';
+        if (rows.length || (del && rules.length)) {
+          const got = await askCals({ text: tr(!del ? 'js-cat-rename-where' : rows.length ? 'js-cat-delete-where' : 'js-cat-delete-q-empty', { cat: name }), rows, views: del ? rules : [], cat: name, field: del ? null : { label: tr('js-cat-rename-to'), value: name }, yes: tr(del ? 'js-cat-delete' : 'js-cat-rename'), no: tr('js-cat-cancel'), danger: del ? 'trash' : null, note: ts => [follow, affects(ts)].filter(Boolean).join(' ') });
+          if (!got) return; cals = rows.length ? got.cals : null; views = got.views; to = got.value;
         } else if (del) { if (!await askDelete(tr('js-cat-delete-q-empty', { cat: name }))) return; }
-        else { to = await askText(tr('js-cat-rename-q', { cat: name }), name, tr('js-cat-rename'), tr('js-cat-cancel')); if (!to) return; }
+        else { to = await askText([follow, tr('js-cat-rename-q', { cat: name })].filter(Boolean).join(' '), name, tr('js-cat-rename'), tr('js-cat-cancel')); if (!to) return; }
         if (del) to = null;
         else if (cur.some(c => c.name.toLowerCase() === to.toLowerCase() && c.name.toLowerCase() !== name.toLowerCase()) && !await askYesNo(tr('js-cat-merge', { cat: name, to }), tr('js-cat-merge-yes'), tr('js-cat-cancel'))) return;
         // the focus: the renamed row's button, after a delete the next row's (or the previous one's)
         const names = cur.map(c => c.name), i = names.indexOf(name), want = to !== null ? [to, 'rename'] : [names[i + 1] ?? names[i - 1], 'delete'];
-        const r = await post(true, to, cals); if (!r) return;
-        toast([tr('js-cat-done-' + scope, { n: r.count }), r.skipped ? tr('js-cat-skipped', { n: r.skipped }) : '', r.rest && cals ? tr('js-cat-rest', { n: r.rest }) : '', r.failed ? tr('js-cat-failed', { n: r.failed }) : ''].filter(Boolean).join(' '), !!r.failed);
+        const r = await post(true, to, cals, views); if (!r) return;
+        if (scope === 'event' && practical.viewsStale) practical.viewsStale(); // settings-views.js holds a copy of the view rules
+        // nothing carried it: no change in the history, so no word of an undo
+        toast([r.count || r.skipped || r.failed ? tr('js-cat-done-' + scope, { n: r.count }) : tr(del ? 'js-cat-gone' : 'js-cat-renamed'), r.skipped ? tr('js-cat-skipped', { n: r.skipped }) : '', r.rest && cals ? tr('js-cat-rest', { n: r.rest }) : '', r.failed ? tr('js-cat-failed', { n: r.failed }) : ''].filter(Boolean).join(' '), !!r.failed);
         await load(want);
       };
       // a rule as lines for the comparison before taking another person's over (catrules::Rule; the calendar choice left out)

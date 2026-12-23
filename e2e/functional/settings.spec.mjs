@@ -39,6 +39,75 @@ test('language choice reloads the page in that language; none again via the seed
   await fresh.close();
 });
 
+test('deleting a category offers its view rules: ticked while nothing is left to match, a hand-made choice stays, undo brings all back', async ({ page }) => {
+  await page.goto('/settings');
+  const before = (await api(page, 'GET', '/api/views')).config, year = async () => (await api(page, 'GET', '/api/views')).config.year.rules.map(r => [r.name, r.categories]);
+  const rule = (id, name, categories) => ({ id, name, categories, cals: null, color: '#30b46c', icon: null });
+  const keys = [];
+  try {
+    await api(page, 'PUT', '/api/views', { ...before, year: { ...before.year, rules: [rule('f4aaaaa1', 'F4 allein', ['F4Kat']), rule('f4aaaaa2', 'F4 beide', ['F4Kat', 'Urlaub']), rule('f4aaaaa3', 'F4 bleibt', ['F4Kat'])] } });
+    for (const cal of [CAL.work, CAL.privat]) keys.push(await createApi(page, { cal, summary: 'F4 Kategorie', start: '2026-10-16T14:00:00', end: '2026-10-16T15:00:00', categories: ['F4Kat'] }));
+    await reloadAt(page, '#views-year');
+    await expect(page.locator('#views-year .vw-rule')).toHaveCount(3);
+    await go(page, '#categories');
+    const row = page.locator('#cat-list [data-name="F4Kat"]');
+    // a rename has no choice: it names the rules that follow
+    await row.locator('[data-act=rename]').click();
+    await expect(page.locator('.ask .cp-views')).toHaveCount(0);
+    await expect(page.locator('.ask .cp-note')).toContainText('Jahresansicht: F4 allein, Jahresansicht: F4 beide');
+    await page.keyboard.press('Escape');
+    await row.locator('[data-act=delete]').click();
+    const cals = page.locator('.ask .cp-list:not(.cp-views) input'), rules = page.locator('.ask .cp-views .cp-row');
+    const on = () => rules.locator('input').evaluateAll(l => l.map(i => i.checked));
+    await expect(cals).toHaveCount(2);
+    await expect(rules).toHaveText([/Jahresansicht: F4 allein.*Regel wird entfernt/, /F4 beide.*die Regel bleibt für: Urlaub/, /F4 bleibt/]);
+    expect(await on()).toEqual([true, true, true]);
+    await rules.nth(2).click(); // by hand: stays off whatever the calendars do
+    await cals.first().click();
+    expect(await on()).toEqual([false, false, false]);
+    await cals.first().click();
+    expect(await on()).toEqual([true, true, false]);
+    await expect(rules.nth(2)).toContainText('Regel bleibt unverändert');
+    await expect(page.locator('.ask .cp-note')).toHaveText('');
+    await page.locator('.ask [data-a="1"]').click();
+    await expect(page.locator('.toast')).toContainText('2 Termine geändert');
+    // the views page of the same load, opened before (its copy is from then): the rule stays gone, a save there too
+    await go(page, '#views-year');
+    await expect(page.locator('#views-year .vw-rule')).toHaveCount(2);
+    const share = page.locator('#views-year [data-share]');
+    // on and off again: an undo leaves settings changed since the delete alone
+    for (let i = 0; i < 2; i++) await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/views') && r.request().method() === 'PUT'), share.locator('xpath=..').click()]);
+    expect(await year()).toEqual([['F4 beide', ['Urlaub']], ['F4 bleibt', ['F4Kat']]]);
+    const id = (await api(page, 'GET', '/api/history')).changes.at(-1).id;
+    await api(page, 'POST', `/api/history/${id}/undo`, { confirm: true });
+    expect(await year()).toEqual([['F4 allein', ['F4Kat']], ['F4 beide', ['F4Kat', 'Urlaub']], ['F4 bleibt', ['F4Kat']]]);
+  } finally {
+    for (const k of keys) await api(page, 'DELETE', `/api/events/${k}`);
+    await api(page, 'PUT', '/api/views', before);
+  }
+});
+
+test('deleting a category no event carries: its view rules are offered without calendars, and no undo is promised', async ({ page }) => {
+  await page.goto('/settings');
+  const before = (await api(page, 'GET', '/api/views')).config;
+  try {
+    await api(page, 'PUT', '/api/views', { ...before, countdown: { ...before.countdown, rules: [{ id: 'f4bbbbb1', name: '', categories: ['F4Leer'], cals: null, color: null, icon: 'star' }] } });
+    await api(page, 'POST', '/api/categories/new', { scope: 'event', name: 'F4Leer' });
+    await reloadAt(page, '#categories');
+    const row = page.locator('#cat-list [data-name="F4Leer"]');
+    await row.locator('[data-act=rename]').click();
+    await expect(page.locator('.ask')).toContainText('Countdown-Wand: F4Leer');
+    await page.keyboard.press('Escape');
+    await row.locator('[data-act=delete]').click();
+    await expect(page.locator('.ask .cp-row')).toHaveText([/Countdown-Wand: F4Leer.*Regel wird entfernt/]);
+    await expect(page.locator('.ask .cp-note')).toContainText('nicht rückgängig');
+    await page.locator('.ask [data-a="1"]').click();
+    await expect(page.locator('.toast')).toHaveText(/^Kategorie gelöscht\./);
+    await expect(row).toHaveCount(0);
+    expect((await api(page, 'GET', '/api/views')).config.countdown.rules).toEqual([]);
+  } finally { await api(page, 'PUT', '/api/views', before); }
+});
+
 test('views: a year rule with colour, icon and calendars saves and marks the year view; the old hash lands on the planner page', async ({ page }) => {
   await page.goto('/settings');
   const before = (await api(page, 'GET', '/api/views')).config;

@@ -1658,6 +1658,17 @@ js-cp-affects-more = { $n ->
    *[other] Regeln oder Ansichten von %n weiteren Personen können betroffen sein.
 }
 js-cp-noundo = Änderungen in Kalendern von %names lassen sich nicht über deinen Verlauf rückgängig machen.
+js-cp-views = Ansichtsregeln
+js-cp-view-year = Jahresansicht: %rule
+js-cp-view-countdown = Countdown-Wand: %rule
+js-cp-view-vacation = Urlaubsplaner: %rule
+js-cp-view-drop = Regel wird entfernt
+js-cp-view-keep = nur „%cat“ wird entfernt, die Regel bleibt für: %others
+js-cp-views-follow = Diese Ansichtsregeln ziehen mit: %rules.
+js-cp-view-stay = Regel bleibt unverändert
+js-cp-views-noundo = Die Änderung an den Ansichtsregeln lässt sich nicht rückgängig machen.
+js-cat-gone = Kategorie gelöscht.
+js-cat-renamed = Kategorie umbenannt.
 js-cat-rename-where = „%cat“ umbenennen – in welchen Kalendern?
 js-cat-delete-where = „%cat“ entfernen – aus welchen Kalendern?
 js-cat-rename-to = Neuer Name

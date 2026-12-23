@@ -299,7 +299,15 @@ A category is its name. "Holiday" and "holiday" are the same category, wherever 
 When you rename or delete a category, PractiCal asks in which calendars. Your own and your groups' calendars are
 ticked, calendars shared with you for writing are not, and read-only calendars cannot be chosen. A category renamed
 in only some calendars keeps its old name in the others, so you then have two categories. The dialog also names the
-owner of a shared calendar when their rules or views use the category. You can undo a rename or delete in the
+owner of a shared calendar when their rules or views use the category.
+
+Your [view rules](#views) can use a category too. A rename changes them along with it. When you delete a category,
+the dialog lists the view rules that use it, and you choose which ones lose it. A rule is ticked when it would have
+nothing left to match. A rule with other categories keeps those; a rule with no other category is removed.
+If the category is in none of your own or your groups' calendars, you cannot undo the change to the view rules; the
+dialog says so.
+
+You can undo a rename or delete in the
 history, together with the rule and view changes it made. Changes in a calendar someone shares with you belong to
 that person's history, so you cannot undo them from yours; the dialog says so when you tick such a calendar.
 

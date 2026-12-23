@@ -58,28 +58,40 @@
   /* the yes/no box with markup under the question (`html`, escaped by the caller): a comparison to confirm */
   window.askRich = (text, html, yes, no) =>
     askBox(text, practical.dbtn('second', 'x', no, 'data-a="0"', 'Esc') + practical.dbtn('btn-primary', 'check', yes, 'data-a="1"', '↵'), true, html).then(v => v === '1');
+  // a view rule as the category dialogs name it: "Year view: Holiday"
+  practical.viewRule = v => tr('js-cp-view-' + v.view, { rule: v.label });
   /* a choice of calendars (settings "Kategorien": rename, delete; a category colour's recolour): `rows` [{key, name,
      by, color, section, count, affects, affects_hidden}] (GET /api/categories/where) as checkboxes — own ones (groups'
      included) ticked, write shares not, read-only ones shown dimmed and never ticked; `field` (a rename) adds the name field
      above; `note(rows ticked)` is the line under the list, followed by the warning that a ticked write share's change
-     cannot be undone. Resolves { cals, value } or null (cancel, Escape). "Yes"
-     stays off while nothing is ticked or the field is empty or unchanged. */
-  window.askCals = ({ text, rows, field, yes, no, danger, note }) => new Promise(done => {
+     cannot be undone. `views` (a delete) [{id, view, label, color, others, at}] (GET /api/categories/views) is a second
+     list: the view rules to take the category `cat` out of, ticked while no calendar the rule covers (`at`) keeps the
+     category, until the user ticks one by hand. Resolves { cals, views, value } or null (cancel, Escape). "Yes"
+     stays off while no calendar is ticked (unless there are only view rules to choose) or the field is empty or unchanged. */
+  window.askCals = ({ text, rows, field, yes, no, danger, note, views = [], cat }) => new Promise(done => {
     const h = practical.esc, d = document.createElement('div');
     d.className = 'ask'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', text);
     const row = r => { const ro = r.section === 'read'; return `<label class="cp-row${ro ? ' ro' : ''}"><input type="checkbox" value="${h(r.key)}"${!ro && r.section === 'own' ? ' checked' : ''}${ro ? ' disabled' : ''}><i class="cp-dot" style="background:${h(r.color)}"></i><span class="cp-name">${h(r.name)}<small>${h(r.section === 'own' && r.by ? tr('js-cp-group', { by: r.by }) : tr('js-cp-' + r.section, { by: r.by || '' }))}</small></span><span class="cp-n">${r.count}</span></label>`; };
-    d.innerHTML = `<form class="ask-box cp"><p class="cp-q"></p>${field ? `<label class="ask-type"><span>${h(field.label)}</span><input type="text" autocomplete="off" maxlength="80"></label>` : ''}<div class="cp-list" role="group" aria-label="${h(tr('js-cp-cals'))}">${rows.map(row).join('')}</div><div class="cp-note" aria-live="polite"></div><div class="ask-acts dlg-acts">${practical.dbtn('second', 'x', no, 'data-a="0"', 'Esc')}${practical.dbtn('btn-primary' + (danger ? ' danger' : ''), danger || 'check', yes, 'data-a="1"', '↵')}</div></form>`;
+    const vrow = v => `<label class="cp-row"><input type="checkbox" value="${h(v.id)}"><i class="cp-dot"${v.color ? ` style="background:${h(v.color)}"` : ''}></i><span class="cp-name">${h(practical.viewRule(v))}<small></small></span></label>`;
+    const vhint = (v, on) => !on ? tr('js-cp-view-stay') : v.others.length ? tr('js-cp-view-keep', { cat, others: v.others.join(', ') }) : tr('js-cp-view-drop');
+    d.innerHTML = `<form class="ask-box cp"><p class="cp-q"></p>${field ? `<label class="ask-type"><span>${h(field.label)}</span><input type="text" autocomplete="off" maxlength="80"></label>` : ''}<div class="cp-list" role="group" aria-label="${h(tr('js-cp-cals'))}">${rows.map(row).join('')}</div>${views.length ? `<p class="cp-h">${h(tr('js-cp-views'))}</p><div class="cp-list cp-views" role="group" aria-label="${h(tr('js-cp-views'))}">${views.map(vrow).join('')}</div>` : ''}<div class="cp-note" aria-live="polite"></div><div class="ask-acts dlg-acts">${practical.dbtn('second', 'x', no, 'data-a="0"', 'Esc')}${practical.dbtn('btn-primary' + (danger ? ' danger' : ''), danger || 'check', yes, 'data-a="1"', '↵')}</div></form>`;
     d.querySelector('.cp-q').textContent = text;
     const inp = d.querySelector('.ask-type input'), ok = d.querySelector('.btn-primary'), prev = document.activeElement;
-    const ticked = () => [...d.querySelectorAll('.cp-row input:checked')].map(i => rows.find(r => r.key === i.value));
+    const vlist = d.querySelector('.cp-views'), byHand = new Set();
+    const ticked = () => [...d.querySelector('.cp-list').querySelectorAll('input:checked')].map(i => rows.find(r => r.key === i.value));
     // a write share's change is its owner's: the user's history cannot undo it (history::undo acts on own and group collections)
     const noUndo = t => { const by = [...new Set(t.filter(r => r.section === 'write').map(r => r.by || ''))]; return by.length ? tr('js-cp-noundo', { names: by.join(', ') }) : ''; };
-    const sync = () => { const t = ticked(); ok.disabled = !t.length || (inp && (!inp.value.trim() || inp.value.trim() === field.value.trim())); d.querySelector('.cp-note').textContent = [note ? note(t) : '', noUndo(t)].filter(Boolean).join(' '); };
+    const sync = () => { const t = ticked(); let gone = false;
+      if (vlist) vlist.querySelectorAll('input').forEach((i, n) => { if (!byHand.has(i)) i.checked = views[n].at.every(k => t.some(r => r.key === k)); gone ||= i.checked; i.closest('label').querySelector('small').textContent = vhint(views[n], i.checked); });
+      // the user's history takes view rules back with the events of their own collections only
+      const viewsNoUndo = gone && !t.some(r => r.section === 'own') ? tr('js-cp-views-noundo') : '';
+      ok.disabled = (!t.length && !(views.length && !rows.length)) || (inp && (!inp.value.trim() || inp.value.trim() === field.value.trim())); d.querySelector('.cp-note').textContent = [note ? note(t) : '', noUndo(t), viewsNoUndo].filter(Boolean).join(' '); };
+    if (vlist) vlist.onchange = e => { byHand.add(e.target); sync(); };
     if (inp) { inp.value = field.value; inp.oninput = sync; }
     d.querySelector('.cp-list').onchange = sync; sync();
     const end = v => { removeEventListener('keydown', key, true); d.remove(); if (prev && prev.focus) prev.focus(); done(v); };
     const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(null); } };
-    const go = () => { if (!ok.disabled) end({ cals: ticked().map(r => r.key), value: inp ? inp.value.trim() : null }); };
+    const go = () => { if (!ok.disabled) end({ cals: ticked().map(r => r.key), views: vlist ? [...vlist.querySelectorAll('input:checked')].map(i => i.value) : [], value: inp ? inp.value.trim() : null }); };
     addEventListener('keydown', key, true);
     d.querySelector('form').onsubmit = e => { e.preventDefault(); go(); };
     d.addEventListener('click', e => { if (e.target.closest('[data-a="1"]')) go(); else if (e.target.closest('[data-a="0"]') || e.target === d) end(null); });

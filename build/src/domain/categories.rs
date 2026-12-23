@@ -7,10 +7,11 @@
 //! calendar with the old name is *whole*: the category rule moves with a rename (a rule the new name already has
 //! wins) or goes with a delete, and a renamed event category is renamed in the view rules (`domain::views`). A
 //! *partial* rename copies the rule to the new name (unless that has one) and adds the new name next to the old one
-//! in the view rules, so both keep matching what they matched; a partial delete leaves rules and views alone. A
-//! deleted category stays in the view rules (it matches nothing): taking it out could leave a rule without
-//! categories, which matches every category. [`edit_rules`] returns what it changed for the history
-//! (`history::settings`), so undoing the edit puts rules and views back too.
+//! in the view rules, so both keep matching what they matched; a partial delete leaves the category rule alone. A
+//! delete takes the category out of the view rules the user chose in the dialog ([`view_rules`], [`drop_from_views`]),
+//! no others; a rule left without a category goes as a whole (with none it would match every category). The history
+//! records what an edit changed ([`settings`], `history::settings`), so undoing it puts rules and views back too;
+//! an edit that changes no object makes no history entry and cannot be undone (the dialog says so for view rules).
 
 use crate::domain::collections::{CalInfo, View};
 use crate::domain::{catrules, collections, events, ical, views};
@@ -272,6 +273,76 @@ pub async fn edit_rules(state: &AppState, user: &Principal, scope: &str, from: &
         if changed {
             views::save(&state.db, &user.id, &c).await?;
         }
+    }
+    Ok(())
+}
+
+/// A view rule of the user naming a category: a row of the rename and delete dialogs.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ViewRule {
+    pub id: String,
+    /// "year", "countdown" or "vacation"
+    pub view: &'static str,
+    /// the rule's own name, else its categories
+    pub label: String,
+    /// the year view's colour
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// the rule's other categories; none: a delete takes the whole rule
+    pub others: Vec<String>,
+    /// the calendars carrying the category that the rule covers ([`Carrier::key`]): once none of them keeps it, the
+    /// rule has nothing left to match for it
+    pub at: Vec<String>,
+}
+
+/// The user's view rules naming category `name`, in view and list order (events only: tasks are in no such view).
+pub async fn view_rules(state: &AppState, user: &Principal, scope: &str, name: &str) -> AppResult<Vec<ViewRule>> {
+    let k = key(name);
+    if scope != "event" {
+        return Ok(vec![]);
+    }
+    let c = views::load(&state.db, &user.id).await?;
+    let named: Vec<(&'static str, &views::Rule)> = [("year", &c.year.rules), ("countdown", &c.countdown.rules), ("vacation", &c.vacation.rules)].into_iter().flat_map(|(v, rules)| rules.iter().map(move |r| (v, r))).filter(|(_, r)| r.categories.iter().any(|n| key(n) == k)).collect();
+    if named.is_empty() {
+        return Ok(vec![]);
+    }
+    // the carrying calendars: path, canonical key, the user's own (what `views::Rule::cals` names or, unset, means)
+    let mut at: Vec<(String, String, bool)> = vec![];
+    for cal in events::visible_calendars(state, user, None).await? {
+        if events::object_meta(state, &cal).await?.objs.iter().any(|o| o.event && o.categories.iter().any(|c| key(c) == k)) {
+            at.push((format!("{}/{}", cal.principal, cal.id), views::canonical(&cal), !cal.view.is_copy()));
+        }
+    }
+    Ok(named
+        .into_iter()
+        .map(|(view, r)| ViewRule {
+            id: r.id.clone(),
+            view,
+            label: if r.name.is_empty() { r.categories.join(", ") } else { r.name.clone() },
+            color: r.color.clone(),
+            others: r.categories.iter().filter(|n| key(n) != k).cloned().collect(),
+            at: at.iter().filter(|(path, canon, own)| r.cals.as_ref().map_or(*own, |l| l.contains(canon) || l.contains(path))).map(|(path, ..)| path.clone()).collect(),
+        })
+        .collect())
+}
+
+/// Takes category `name` out of the user's view rules `ids`; a rule left without a category goes as a whole.
+pub async fn drop_from_views(state: &AppState, user: &Principal, name: &str, ids: &HashSet<String>) -> AppResult<()> {
+    let k = key(name);
+    let mut c = views::load(&state.db, &user.id).await?;
+    let mut changed = false;
+    for rules in [&mut c.year.rules, &mut c.countdown.rules, &mut c.vacation.rules] {
+        rules.retain_mut(|r| {
+            let n = r.categories.len();
+            if ids.contains(&r.id) {
+                r.categories.retain(|c| key(c) != k);
+            }
+            changed |= r.categories.len() != n;
+            r.categories.len() == n || !r.categories.is_empty()
+        });
+    }
+    if changed {
+        views::save(&state.db, &user.id, &c).await?;
     }
     Ok(())
 }

@@ -294,6 +294,7 @@ pub fn router() -> Router<SharedState> {
         .route("/api/categories/edit", post(category_edit))
         .route("/api/categories/new", post(category_new))
         .route("/api/categories/where", get(category_where))
+        .route("/api/categories/views", get(category_views))
         .route("/api/category-rules", get(category_rules_get))
         .route("/api/category-offers", get(category_offers))
         .route("/api/category-offers/adopt", post(category_adopt))
