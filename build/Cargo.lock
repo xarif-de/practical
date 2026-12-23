@@ -3311,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "practical"
-version = "0.39.13"
+version = "0.40.0"
 dependencies = [
  "ammonia",
  "askama",
