@@ -23,10 +23,12 @@
 //! - [`IndexCache`] is per user and dropped after 30 min idle; a change rebuilds only the parts it touched.
 //! - Kind prefixes (query.rs): `termin:`/`event:`, `kontakt:`/`contact:`, `aufgabe:`/`task:`, plus French and
 //!   Spanish.
-//! - Category filters (query.rs `split_cats`): `category:Geschäftlich`, `kategorie:"Team Ost"` keep the documents
+//! - Category filters (query.rs `split_filters`): `category:Geschäftlich`, `kategorie:"Team Ost"` keep the documents
 //!   carrying that category (whole name, folded); alone they list every such document. They search events of
 //!   all years, as does the "all results" dialog's switch (`Index::all_years`: the documents beyond the window are
 //!   built on the first such search).
+//! - Source filters (same function): `source:Privat`, `quelle:"Familie (Gruppe)"` keep what lies in a calendar or address
+//!   book of that name, several name alternatives; [`values`] is what the search field completes both filters with.
 //! - Answer sizes: the drop-down asks for 5 per kind, the "all results" dialog for 200 per kind
 //!   (`/api/search`, [`crate::routes::api`]).
 //! - Title templates ([`suggest`]): past events offered while a new event's title is typed; at least 2
@@ -75,6 +77,9 @@ pub struct TaskHit {
     pub completed: bool,
     pub cal_name: String,
     pub color: String,
+    /// the user may only read its collection ([`mark_read_only`])
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub why: Vec<Why>,
 }
@@ -119,6 +124,9 @@ pub struct EventHit {
     /// occurrences in the searched window (±2 years) with the document's texts (one changed on its own has its own
     /// hit, `search::index` `alt_doc`); > 1 for a series
     pub count: usize,
+    /// the user may only read its collection ([`mark_read_only`])
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub why: Vec<Why>,
 }

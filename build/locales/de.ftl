@@ -2317,3 +2317,191 @@ vis-l4 = Alles
 vis-apps-hint = Vertrauliche Termine zeigen nie mehr als private. Geräte, die einen Termin schon geladen haben, behalten ihn, bis sie neu abgleichen.
 flash-shared = Geteilt.
 flash-unshared = Freigaben beendet.
+
+# one change to many entries (js/bulk.js), the search field's filters (js/search-fill.js)
+err-bulk-field = Dieses Feld lässt sich nicht für mehrere Einträge ändern.
+err-bulk-allday = Ganztägig: Für eine Uhrzeit bitte auch „Von“ angeben.
+err-bulk-alarm-date = Ohne Datum ist keine Erinnerung möglich.
+js-search-ins = Suchfilter einfügen
+js-search-ins-event = Nur Termine
+js-search-ins-task = Nur Aufgaben
+js-search-ins-contact = Nur Kontakte
+js-search-ins-cat = Kategorie
+js-search-ins-src = Quelle
+js-search-ins-src-sub = Kalender oder Adressbuch
+js-search-w-event = { search-scope-ev }
+js-search-w-contact = { search-scope-ct }
+js-search-w-task = { search-scope-tk }
+js-search-v-cat = Kategorien
+js-search-v-cal = Kalender
+js-search-v-ab = Adressbücher
+js-search-v-none = Kein passender Eintrag
+js-search-v-ro = nur lesen
+js-bulk-all = Alle auswählen
+js-bulk-none = Nichts auswählen
+js-bulk-edit = Bearbeiten
+js-bulk-pick = %t auswählen
+js-bulk-ro = Nur lesen: kann nicht geändert werden
+js-bulk-keys = Klick auf die Zeile öffnet · Kästchen wählt aus · Umschalt+Klick wählt bis hier
+js-bulk-h-event = { $n ->
+    [one] %n Termin bearbeiten
+   *[other] %n Termine bearbeiten
+}
+js-bulk-h-contact = { $n ->
+    [one] %n Kontakt bearbeiten
+   *[other] %n Kontakte bearbeiten
+}
+js-bulk-h-task = { $n ->
+    [one] %n Aufgabe bearbeiten
+   *[other] %n Aufgaben bearbeiten
+}
+js-bulk-hint = „verschieden“ heißt: Die Werte unterscheiden sich und bleiben so. Was du änderst, gilt für alle.
+js-bulk-series = { $n ->
+    [one] Ein Eintrag ist eine Serie: Die Änderung gilt für die ganze Serie.
+   *[other] %n Einträge sind Serien: Die Änderung gilt für die ganze Serie.
+}
+js-bulk-skipped = { $n ->
+    [one] Ein gewählter Eintrag ist schreibgeschützt und bleibt, wie er ist.
+   *[other] %n gewählte Einträge sind schreibgeschützt und bleiben, wie sie sind.
+}
+js-bulk-mixed = verschieden
+js-bulk-revert = Änderung zurücknehmen
+js-bulk-clear = Bei allen leeren
+js-bulk-changes = { $n ->
+    [one] %n Änderung
+   *[other] %n Änderungen
+}
+js-bulk-nochange = Noch nichts geändert
+js-bulk-cat-add = Kategorie für alle hinzufügen
+js-bulk-cat-part = bei %n von %total
+js-bulk-cat-new = neu
+js-bulk-cat-give = %c allen geben
+js-bulk-cat-rm = %c bei allen entfernen
+js-bulk-cat-keep = %c: Änderung zurücknehmen
+js-bulk-cat-hint = Gestrichelt: nur ein Teil hat sie. Ohne Klick bleibt das so.
+js-bulk-ask-event = { $n ->
+    [one] %n Termin ändern?
+   *[other] %n Termine ändern?
+}
+js-bulk-ask-contact = { $n ->
+    [one] %n Kontakt ändern?
+   *[other] %n Kontakte ändern?
+}
+js-bulk-ask-task = { $n ->
+    [one] %n Aufgabe ändern?
+   *[other] %n Aufgaben ändern?
+}
+js-bulk-ask-add = Kategorie hinzufügen
+js-bulk-ask-rm = Kategorie entfernen
+js-bulk-empty = leer
+js-bulk-save = { save }
+js-bulk-yes = Ändern
+js-bulk-back = Zurück
+js-bulk-done-event = { $n ->
+    [one] %n Termin geändert.
+   *[other] %n Termine geändert.
+}
+js-bulk-done-contact = { $n ->
+    [one] %n Kontakt geändert.
+   *[other] %n Kontakte geändert.
+}
+js-bulk-done-task = { $n ->
+    [one] %n Aufgabe geändert.
+   *[other] %n Aufgaben geändert.
+}
+js-bulk-failed = { $n ->
+    [one] %n Eintrag blieb unverändert:
+   *[other] %n Einträge blieben unverändert:
+}
+js-bulk-share = { $n ->
+    [one] %n Eintrag liegt danach in einer Freigabe, in der du ihn nur gekürzt oder gar nicht siehst. Trotzdem ändern?
+   *[other] %n Einträge liegen danach in einer Freigabe, in der du sie nur gekürzt oder gar nicht siehst. Trotzdem ändern?
+}
+js-bulk-share-alarm = { $n ->
+    [one] %n Eintrag liegt in einer Freigabe: Sie behält nur die Erinnerungen des Besitzers. Trotzdem ändern?
+   *[other] %n Einträge liegen in einer Freigabe: Sie behält nur die Erinnerungen des Besitzers. Trotzdem ändern?
+}
+js-bulk-del-event = { $n ->
+    [one] %n Termin löschen? Serien werden ganz gelöscht.
+   *[other] %n Termine löschen? Serien werden ganz gelöscht.
+}
+js-bulk-del-contact = { $n ->
+    [one] %n Kontakt löschen?
+   *[other] %n Kontakte löschen?
+}
+js-bulk-del-task = { $n ->
+    [one] %n Aufgabe löschen?
+   *[other] %n Aufgaben löschen?
+}
+js-bulk-gone-event = { $n ->
+    [one] %n Termin gelöscht.
+   *[other] %n Termine gelöscht.
+}
+js-bulk-gone-contact = { $n ->
+    [one] %n Kontakt gelöscht.
+   *[other] %n Kontakte gelöscht.
+}
+js-bulk-gone-task = { $n ->
+    [one] %n Aufgabe gelöscht.
+   *[other] %n Aufgaben gelöscht.
+}
+js-bulk-undone = Rückgängig gemacht.
+js-bulk-undo-no = Seitdem hat sich etwas geändert. Unter „Änderungen“ kannst du es prüfen und rückgängig machen.
+js-bulk-al-before = %t vorher
+js-bulk-al-own = eigene Einstellung
+js-bulk-color-std = vom Kalender geerbt
+js-bulk-f-title = { ed-title-label }
+js-bulk-f-date = { ed-date }
+js-bulk-f-due = { ed-due }
+js-bulk-f-from = { ed-from }
+js-bulk-f-to = { ed-to }
+js-bulk-f-cal = { ed-calendar }
+js-bulk-f-color = { ed-color }
+js-bulk-f-location = { ed-address }
+js-bulk-f-status = { ed-status }
+js-bulk-f-transp = { ed-transp }
+js-bulk-f-priority = { ed-priority }
+js-bulk-f-alarm = { ed-card-alarm }
+js-bulk-f-note = { ed-card-note }
+js-bulk-f-org = { ct-org }
+js-bulk-f-department = { ct-dept }
+js-bulk-f-job = { ct-title }
+js-bulk-f-street = { ct-street }
+js-bulk-f-code = { ct-code }
+js-bulk-f-city = { ct-city }
+js-bulk-f-class = { ed-class }
+js-bulk-f-ab = Adressbuch
+js-bulk-f-web = Webseite
+js-bulk-c-general = { ed-card-general }
+js-bulk-c-when = { ed-card-when }
+js-bulk-c-where = { ed-card-where }
+js-bulk-c-alarm = { ed-card-alarm }
+js-bulk-c-mark = { ed-card-status }
+js-bulk-c-note = { ed-card-note }
+js-bulk-c-cats = { ed-card-cats }
+js-bulk-c-work = { ct-card-work }
+js-bulk-c-adr = { ct-card-adr }
+js-bulk-c-web = { ct-card-web }
+js-bulk-o-status-none = { ed-unset }
+js-bulk-o-status-CONFIRMED = { ed-st-confirmed }
+js-bulk-o-status-TENTATIVE = { ed-st-tentative }
+js-bulk-o-status-CANCELLED = { ed-st-cancelled }
+js-bulk-o-tstatus-NEEDS-ACTION = { ed-tst-open }
+js-bulk-o-tstatus-IN-PROCESS = { ed-tst-doing }
+js-bulk-o-tstatus-COMPLETED = { ed-tst-done }
+js-bulk-o-tstatus-CANCELLED = { ed-tst-cancelled }
+js-bulk-o-transp-none = { ed-transp-default }
+js-bulk-o-transp-OPAQUE = { ed-transp-opaque }
+js-bulk-o-transp-TRANSPARENT = { ed-transp-transparent }
+js-bulk-o-priority-none = { ed-prio-none }
+js-bulk-o-priority-1 = { ed-prio-high }
+js-bulk-o-priority-5 = { ed-prio-medium }
+js-bulk-o-priority-9 = { ed-prio-low }
+js-bulk-o-class-none = { ed-class-default }
+js-bulk-o-class-PUBLIC = { ed-class-public }
+js-bulk-o-class-PRIVATE = { ed-class-private }
+js-bulk-o-class-CONFIDENTIAL = { ed-class-confidential }
+js-bulk-o-alarm-none = { ed-prio-none }
+js-bulk-o-alarm-0 = { ed-reminder-0 }
+search-help-src = Nur in einem Kalender oder Adressbuch suchen:
+search-help-ins = Der Knopf + im Suchfeld fügt diese Filter ein und schlägt ihre Werte vor.

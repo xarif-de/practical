@@ -261,6 +261,21 @@ pub async fn create_task(state: &AppState, user: &Principal, mut i: TaskInput, t
     Ok(uid)
 }
 
+/// The stored task rewritten from the input, its fields made consistent first ([`normalize`]).
+fn rewritten(existing: &CalendarObject, i: &mut TaskInput, tz: chrono_tz::Tz) -> AppResult<CalendarObject> {
+    let CalendarInnerData::Todo(t, _) = existing.get_inner().get_inner() else {
+        return Err(AppError::NotFound);
+    };
+    normalize(i, crate::clock::now().with_timezone(&tz).naive_local());
+    let uid = t.get_uid().to_string();
+    let stored = existing.get_ics();
+    let sequence = ical::prop(t, "SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0) + 1;
+    let (raw, extra) = events::split_component(&stored, "VTODO");
+    let lines = build_vtodo(&uid, sequence, i, tz, Some(&raw))?;
+    // one VTIMEZONE per TZID the lines and the carried-over components name (`events::vtimezones_for`)
+    Ok(CalendarObject::import(&ical::assemble(events::vtimezones_for(&lines, &extra, Some(&stored)), "VTODO", lines, &extra), None)?)
+}
+
 /// Rewrites the task from the input. Everything this editor does not model — recurrence,
 /// attendees, foreign X-properties — is carried over from the stored object.
 pub async fn update_task(state: &AppState, user: &Principal, object_id: &str, mut i: TaskInput, expected_etag: Option<&str>, tz: chrono_tz::Tz) -> AppResult<()> {
@@ -275,40 +290,28 @@ pub async fn update_task(state: &AppState, user: &Principal, object_id: &str, mu
         return Err(AppError::conflict("err-changed-task"));
     }
     events::confirm_alarms(&cal, !i.alarms.is_empty(), i.confirm_alarms)?;
-    let CalendarInnerData::Todo(t, _) = existing.get_inner().get_inner() else {
-        return Err(AppError::NotFound);
-    };
-    normalize(&mut i, crate::clock::now().with_timezone(&tz).naive_local());
-    let uid = t.get_uid().to_string();
-    let stored = existing.get_ics();
-    let sequence = ical::prop(t, "SEQUENCE").and_then(|p| p.value.parse::<i64>().ok()).unwrap_or(0) + 1;
-    let (raw, extra) = events::split_component(&stored, "VTODO");
-    let lines = build_vtodo(&uid, sequence, &i, tz, Some(&raw))?;
-    // one VTIMEZONE per TZID the lines and the carried-over components name (`events::vtimezones_for`)
-    let obj = CalendarObject::import(&ical::assemble(events::vtimezones_for(&lines, &extra, Some(&stored)), "VTODO", lines, &extra), None)?;
+    let obj = rewritten(&existing, &mut i, tz)?;
     events::confirm_visibility(&cal, &obj, i.confirm_visibility)?;
     state.collections().put_object(&cal, object_id, obj, true, Some(&existing.get_etag())).await?;
     Ok(())
 }
 
-/// Ticking a task off (or on again) without touching anything else.
-pub async fn set_completed(state: &AppState, user: &Principal, principal: &str, cal_id: &str, object_id: &str, done: bool, tz: chrono_tz::Tz) -> AppResult<()> {
-    let d = get_task(state, user, principal, cal_id, object_id, tz).await?;
-    let etag = d.etag.clone();
-    let i = TaskInput {
+/// The task as a save input: what the editor would send for it unchanged (the note untouched: its stored copies stay).
+fn input_of(d: TaskDetail) -> TaskInput {
+    TaskInput {
         principal: d.principal,
         cal_id: d.cal_id,
         summary: d.summary,
         description: d.description,
-        description_html: None, // the note untouched: its stored copies stay
+        description_html: None,
         location: d.location,
         start: d.start,
         start_all_day: d.start_all_day,
         due: d.due,
         due_all_day: d.due_all_day,
-        status: if done { "COMPLETED".into() } else { "NEEDS-ACTION".into() },
-        percent: if done { Some(100) } else { Some(0) },
-        completed_at: if done { d.completed_at } else { None },
+        status: d.status,
+        percent: d.percent,
+        completed_at: d.completed_at,
         priority: d.priority,
         class: d.class,
         categories: d.categories,
@@ -319,6 +322,54 @@ pub async fn set_completed(state: &AppState, user: &Principal, principal: &str, 
         confirm_visibility: false,
         confirm_alarms: false,
         related: d.related,
+    }
+}
+
+/// One task of a change to many (`bulk::edit`), as `events::patch_event`: `change` alters it, `target` moves it into that
+/// calendar. The key it has afterwards; None: it already was as asked, nothing written.
+#[allow(clippy::too_many_arguments)]
+pub async fn patch_task(state: &AppState, user: &Principal, (p, c, object_id): (&str, &str, &str), etag: &str, target: Option<(&str, &str)>, confirmed: bool, tz: chrono_tz::Tz, change: impl FnOnce(&TaskDetail, &mut TaskInput) -> AppResult<bool>) -> AppResult<Option<(String, String, String)>> {
+    let cal = collections::ensure_calendar(state, user, p, c, Need::Read).await?;
+    collections::ensure_writable(state, &cal).await?;
+    let existing = state.collections().object(&cal, object_id).await?;
+    cal.ensure_seen_whole(&existing)?;
+    if existing.get_etag() != etag {
+        return Err(AppError::conflict("err-changed-task"));
+    }
+    let d = get_task(state, user, p, c, object_id, tz).await?;
+    let mut i = TaskInput { confirm_visibility: confirmed, confirm_alarms: confirmed, ..input_of(d.clone()) };
+    let edited = change(&d, &mut i)?;
+    let to = match target {
+        Some((tp, tc)) => Some(collections::ensure_calendar(state, user, tp, tc, Need::Read).await?).filter(|t| (t.owner(), t.id()) != (cal.owner(), cal.id())),
+        None => None,
+    };
+    if let Some(t) = &to {
+        collections::ensure_writable(state, t).await?;
+    }
+    if !edited && to.is_none() {
+        return Ok(None);
+    }
+    let obj = if edited { rewritten(&existing, &mut i, tz)? } else { CalendarObject::import(&existing.get_ics(), None)? };
+    let dest = to.as_ref().unwrap_or(&cal);
+    events::confirm_alarms(dest, !i.alarms.is_empty(), confirmed)?;
+    events::confirm_visibility(dest, &obj, confirmed)?;
+    let Some(to) = to else {
+        state.collections().put_object(&cal, object_id, obj, true, Some(etag)).await?;
+        return Ok(Some((p.to_string(), c.to_string(), object_id.to_string())));
+    };
+    let id = events::transfer(state, (&cal, object_id, &existing), &to, obj, chrono::Duration::zero(), tz).await?;
+    Ok(Some((to.home().to_string(), to.name().to_string(), id)))
+}
+
+/// Ticking a task off (or on again) without touching anything else.
+pub async fn set_completed(state: &AppState, user: &Principal, principal: &str, cal_id: &str, object_id: &str, done: bool, tz: chrono_tz::Tz) -> AppResult<()> {
+    let d = get_task(state, user, principal, cal_id, object_id, tz).await?;
+    let etag = d.etag.clone();
+    let i = TaskInput {
+        status: if done { "COMPLETED".into() } else { "NEEDS-ACTION".into() },
+        percent: if done { Some(100) } else { Some(0) },
+        completed_at: if done { d.completed_at } else { None },
+        ..input_of(d)
     };
     update_task(state, user, object_id, i, Some(&etag), tz).await
 }

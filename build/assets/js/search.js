@@ -8,17 +8,18 @@
 (function () {
   const q = document.getElementById('q'), box = document.getElementById('sres'), ghost = document.getElementById('q-ghost');
   if (!q) return;
-  const { $, ico } = practical, csrf = practical.csrf();
+  const { $, $$, ico } = practical, csrf = practical.csrf();
   const T = trs('js-search-', ['jump', 'ev', 'ct', 'tk', 'none', 'all', 'of', 'hist', 'histRm', 'dlg', 'tabAll', 'close', 'keys', 'only', 'series', 'why', 'span', 'span2', 'spanAll']);
+  const B = trs('js-bulk-', ['all', 'none', 'edit', 'ro', 'keys']);
   const esc = practical.escQ;
   // the server's fold (domain::search::fold): case and diacritics off, for highlighting and history matches
   const FOLD = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'ł': 'l' };
   const foldc = c => FOLD[c] ?? c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const fold = s => [...String(s).toLowerCase()].map(foldc).join('');
   const SCOPE = /^\s*[^\s:]+:\s*/;
-  // a category filter (domain::search::split_cats: `category:Name`, `kategorie:"Team Ost"`) names no word to mark
-  const CATQ = /(^|\s)(?:categor(?:y|ies|ie|ia|ias)|kategorien?):\s*(?:"[^"]*"?|\S*)/giu;
-  const hasCats = v => fold(v).search(CATQ) >= 0;
+  // a category or source filter (domain::search::split_filters: `category:Name`, `quelle:"Team Ost"`) names no word to mark
+  const CATQ = /(^|\s)(?:categor(?:y|ies|ie|ia|ias)|kategorien?|sources?|quellen?|origen(?:es)?):\s*(?:"[^"]*"?|\S*)/giu;
+  const hasCats = v => /(^|\s)(?:categor(?:y|ies|ie|ia|ias)|kategorien?):/u.test(fold(v));
   const wordsOf = (v, scoped) => fold(scoped ? v.replace(SCOPE, '') : v).replace(CATQ, ' ').split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2);
   function marksOf(text, ws) { // which characters of `text` the query's words match (typos are not marked)
     const on = new Array(text.length).fill(false); if (!ws.length) return on;
@@ -56,7 +57,7 @@
   function calmScroll(list) { let t; list.addEventListener('scroll', () => { list.classList.add('scrolling'); clearTimeout(t); t = setTimeout(() => list.classList.remove('scrolling'), 150); }, { passive: true }); }
   // the pick moves between two rows only; the keyboard's pick scrolls it into view, the pointer's does not. The field keeps
   // the focus (a combobox): the pick is its aria-activedescendant, the row aria-selected
-  function movePick(list, i, scroll, field) { const old = $('.r.on', list); if (old) { old.classList.remove('on'); old.removeAttribute('aria-selected'); } const el = $(`[data-i="${i}"]`, list); if (el) { el.classList.add('on'); el.setAttribute('aria-selected', 'true'); if (scroll) el.scrollIntoView({ block: 'nearest' }); } pickOf(field, el); }
+  function movePick(list, i, scroll, field) { const old = $('.r.on', list); if (old) { old.classList.remove('on'); old.removeAttribute('aria-selected'); } const el = $(`[data-i="${i}"]`, list); if (el) { el.classList.add('on'); if (el.getAttribute('role') === 'option') el.setAttribute('aria-selected', 'true'); if (scroll) el.scrollIntoView({ block: 'nearest' }); } pickOf(field, el); }
   const pickOf = (field, el) => { if (el) field.setAttribute('aria-activedescendant', el.id); else field.removeAttribute('aria-activedescendant'); };
   // a listbox holds options and groups only: a category's rows are a group named by its heading (no heading of the page)
   const group = (id, head, rows) => `<div role="group" aria-labelledby="${id}"><h5 role="presentation" id="${id}">${head}</h5>${rows}</div>`;
@@ -67,10 +68,11 @@
   let ctl = null;
   // `span` "all": events of every year (the dialog's switch), else ±2 years around today
   async function fetchKeys(keys, signal) { const r = await practical.req('/api/search/objects', { method: 'POST', json: { keys }, signal }); if (!r.ok) throw r; return r.data; }
+  // `all`: '1' the dialog's hits, 'max' as many as one selection holds
   async function fetchQ(v, all, signal, span) {
-    const k = (all ? '1' : '0') + (span || '') + v, c = cache.get(k);
+    const k = (all || '0') + (span || '') + v, c = cache.get(k);
     if (c && Date.now() - c.t < 30000) return c.d;
-    const r = await practical.req('/api/search?q=' + encodeURIComponent(v) + (all ? '&all=1' : '') + (span ? '&span=' + span : ''), { signal }); if (!r.ok) throw r; // the callers keep what is shown
+    const r = await practical.req('/api/search?q=' + encodeURIComponent(v) + (all ? '&all=' + all : '') + (span ? '&span=' + span : ''), { signal }); if (!r.ok) throw r; // the callers keep what is shown
     const d = r.data; cache.set(k, { t: Date.now(), d }); if (cache.size > 40) cache.delete(cache.keys().next().value);
     return d;
   }
@@ -132,9 +134,13 @@
 
   // ---- the drop-down ----
   let items = [], sel = -1, last = null, data = null;
+  // the filter button and the values of `category:` / `source:`; its list takes the drop-down's place while open
+  const fill = practical.searchFill(q, { change: () => { drawGhost(); clearTimeout(t); refresh(); }, shown: on => { if (on) { clearTimeout(t); close(); } else if (document.activeElement === q) refresh(); } });
+  let t;
   const setSel = (i, scroll = true) => { sel = i; movePick(box, i, scroll, q); };
   calmScroll(box);
   function draw() {
+    if (fill.open) return;
     const v = q.value, d = data, ws = d ? wordsOf(v, d.scope) : [];
     items = []; let h = '', allSum = null;
     const add = (it, inner, cls = '') => { items.push(it); return `<a class="r${cls}" href="${esc(it.href || '#')}" data-i="${items.length - 1}" id="sres-o${items.length - 1}" role="option" tabindex="-1">${inner}</a>`; };
@@ -180,7 +186,6 @@
     record(from, it.t); close(); open(it.t);
   }
   const close = () => { box.hidden = true; ghost.innerHTML = ''; q.setAttribute('aria-expanded', 'false'); pickOf(q, null); };
-  let t;
   q.addEventListener('input', () => { drawGhost(); clearTimeout(t); t = setTimeout(refresh, 180); });
   q.addEventListener('focus', () => { refresh(); });
   box.addEventListener('mousedown', e => e.preventDefault()); // a click keeps the focus in the field
@@ -208,10 +213,11 @@
   function openAll(v, back, keys) {
     close();
     const w = document.createElement('div'); w.className = 'ask sdlg-wrap';
-    w.innerHTML = `<div class="ask-box sdlg" role="dialog" aria-modal="true" aria-label="${esc(T.dlg)}"><div class="sd-head"><div class="sfield"><input type="search" role="combobox" aria-expanded="true" aria-controls="sd-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" aria-label="${esc(T.dlg)}"></div><button class="btn icon-btn" type="button" data-x title="${esc(T.close)}" aria-label="${esc(T.close)}">${ico('x')}</button></div><div class="sd-bar"><div class="seg sd-tabs" role="group"></div><span class="seg sd-span" role="group" aria-label="${esc(T.span)}"><button type="button" data-span="" aria-pressed="true">${esc(T.span2)}</button><button type="button" data-span="all" aria-pressed="false">${esc(T.spanAll)}</button></span></div><div class="sres sd-list" id="sd-list" role="listbox" aria-label="${esc(T.dlg)}"></div><p class="sd-foot">${esc(T.keys)}</p></div>`;
+    w.innerHTML = `<div class="ask-box sdlg" role="dialog" aria-modal="true" aria-label="${esc(T.dlg)}"><div class="sd-head"><div class="sfield"><input type="search" role="combobox" aria-expanded="true" aria-controls="sd-list" aria-haspopup="grid" aria-autocomplete="list" autocomplete="off" spellcheck="false" aria-label="${esc(T.dlg)}"></div><button class="btn icon-btn" type="button" data-x title="${esc(T.close)}" aria-label="${esc(T.close)}">${ico('x')}</button></div><div class="sd-bar"><div class="seg sd-tabs" role="group"></div><span class="seg sd-span" role="group" aria-label="${esc(T.span)}"><button type="button" data-span="" aria-pressed="true">${esc(T.span2)}</button><button type="button" data-span="all" aria-pressed="false">${esc(T.spanAll)}</button></span></div><div class="sres sd-list" id="sd-list" role="grid" aria-label="${esc(T.dlg)}"></div><p class="sd-foot">${esc(T.keys)} · ${esc(B.keys)}</p></div>`;
     document.body.appendChild(w);
     const inp = $('input', w), tabs = $('.sd-tabs', w), list = $('.sd-list', w), spanBox = $('.sd-span', w);
-    let d = null, cat = 'all', its = [], s = -1, t2, c2 = null, span = '';
+    let d = null, cat = 'all', its = [], s = -1, t2, c2 = null, span = '', much = false;
+    const picked = new Set(); let lastPick = null; // the ticked entries' keys (one kind's or several); a series and its changed occurrence are one entry
     const only = () => keys && inp.value === v;
     const spanShow = () => { const c = hasCats(inp.value) || only(); for (const b of spanBox.children) { b.setAttribute('aria-pressed', String((c ? 'all' : span) === b.dataset.span)); b.disabled = c && !b.dataset.span; } };
     inp.value = v; v = inp.value; // as the field keeps it (no line breaks): `only`
@@ -219,35 +225,62 @@
     calmScroll(list);
     function paint() {
       if (!d) return; const ws = wordsOf(inp.value, d.scope); its = []; let h = '';
-      const add = (it, inner, cls = '') => { its.push(it); return `<a class="r${cls}" href="${esc(it.href)}" data-i="${its.length - 1}" id="sd-o${its.length - 1}" role="option" tabindex="-1">${inner}</a>`; };
+      const add = (it, inner, cls = '') => { its.push(it); return `<a class="r${cls}" href="${esc(it.href)}" data-i="${its.length - 1}" id="sd-o${its.length - 1}" tabindex="-1">${inner}</a>`; };
+      const there = new Set(CATS.flatMap(([, k]) => d[k].map(x => x.key))); picked.forEach(k => { if (!there.has(k)) picked.delete(k); }); // gone from the hits: no longer chosen unseen
       const sum = CATS.reduce((a, [, k]) => a + d.totals[k], 0);
       tabs.innerHTML = `<button type="button" data-cat="all" aria-pressed="${cat === 'all'}">${esc(T.tabAll)} <span class="n">${sum}</span></button>` + CATS.map(([kind, k, label]) => `<button type="button" data-cat="${kind}" aria-pressed="${cat === kind}"${d.totals[k] ? '' : ' disabled'}>${esc(label)} <span class="n">${d.totals[k]}</span></button>`).join('');
-      if (d.jump && cat === 'all') { const t = targetOf('jump', d.jump); h += add({ t, href: HREF(t) }, row('jump', d.jump, ws), ' jump'); }
+      if (d.jump && cat === 'all') { const t = targetOf('jump', d.jump); h += `<div role="row"><div role="gridcell">${add({ t, href: HREF(t) }, row('jump', d.jump, ws), ' jump')}</div></div>`; }
       for (const [kind, k, label] of CATS) {
         if ((cat !== 'all' && cat !== kind) || !d[k].length) continue;
-        let rows = ''; d[k].forEach(x => { const t = targetOf(kind, x); rows += add({ t, href: HREF(t) }, row(kind, x, ws.concat(typos(x))) + why(x, ws), x.completed ? ' done' : ''); });
-        h += group('sd-g-' + k, `${esc(label)}<span>${d[k].length < d.totals[k] ? esc(tr('js-search-of', { n: d[k].length, total: d.totals[k] })) : d.totals[k]}</span>`, rows);
+        let rows = ''; d[k].forEach(x => { const t = targetOf(kind, x), on = picked.has(x.key);
+          rows += `<div class="pk${on ? ' sel' : ''}" role="row"><div role="gridcell">${add({ t, href: HREF(t), kind, key: x.key }, row(kind, x, ws.concat(typos(x))) + why(x, ws), x.completed ? ' done' : '')}</div>${x.read_only ? `<span class="cb" role="gridcell" title="${esc(B.ro)}" aria-label="${esc(B.ro)}">${ico('lock')}</span>` : `<span class="cb" role="gridcell"><label><input type="checkbox" data-pick="${its.length - 1}" aria-label="${esc(tr('js-bulk-pick', { t: t.label }))}"${on ? ' checked' : ''}></label></span>`}</div>`; });
+        const n = chosen(k).length, can = new Set(d[k].filter(x => !x.read_only).map(x => x.key)).size, more = d[k].length < d.totals[k];
+        const btn = (a, icon, text, off, cls = '') => `<button type="button"${cls} data-${a}="${kind}" title="${esc(text)}"${off ? ' disabled' : ''}>${ico(icon)}<span>${esc(text)}</span></button>`;
+        h += `<div role="rowgroup" aria-label="${esc(label)}"><div class="gh" role="row"><span class="gh-t" role="gridcell">${esc(label)} <span>${n ? esc(tr('js-search-of', { n, total: d.totals[k] })) : more ? esc(tr('js-search-of', { n: d[k].length, total: d.totals[k] })) : d.totals[k]}</span></span><span class="gh-b" role="gridcell">${btn('all', 'check', B.all, !can || (n === can && (!more || much)))}${btn('none', 'x', B.none, !n)}${btn('edit', 'pencil', B.edit + (n ? ` (${n})` : ''), !n, ' class="go"')}</span></div>${rows}</div>`;
       }
+      list.setAttribute('role', h ? 'grid' : 'group'); // a grid holds rows only
       list.innerHTML = h || `<div class="none">${esc(T.none)}</div>`; s = -1; pickOf(inp, null);
     }
+    const chosen = k => [...new Set(d[k].map(x => x.key))].filter(x => picked.has(x));
     async function load() {
       const v2 = inp.value.trim(); if (!v2) { d = { totals: { events: 0, contacts: 0, tasks: 0 }, events: [], contacts: [], tasks: [] }; paint(); return; }
       if (c2) c2.abort(); c2 = new AbortController(); const mine = c2;
       spanShow();
-      try { const r = only() ? await fetchKeys(keys, mine.signal) : await fetchQ(v2, true, mine.signal, span); if (mine !== c2) return; d = r; if (cat !== 'all' && !d.totals[CATS.find(c => c[0] === cat)[1]]) cat = 'all'; paint(); } catch (_) {}
+      try { const r = only() ? await fetchKeys(keys, mine.signal) : await fetchQ(v2, much ? 'max' : '1', mine.signal, span); if (mine !== c2) return; d = r; if (cat !== 'all' && !d.totals[CATS.find(c => c[0] === cat)[1]]) cat = 'all'; paint(); } catch (_) {}
     }
     const end = () => { removeEventListener('keydown', key, true); w.remove(); (back && back.isConnected ? back : q).focus(); };
     const choose = it => { if (!it) return; record(inp.value, it.t); end(); q.value = inp.value; close(); open(it.t); };
     const key = e => {
+      // a dialog over this one (the form for many entries, a question) and the filter list take the keys themselves
+      if (document.querySelector('.ed.bulk') || $$('.ask').pop() !== w || fill2.open) return;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = its.length; if (n) mark(e.key === 'ArrowDown' ? (s + 1) % n : (s <= 0 ? n : s) - 1); }
       else if (e.key === 'Enter' && document.activeElement === inp) { e.preventDefault(); choose(its[s >= 0 ? s : 0]); }
     };
     addEventListener('keydown', key, true);
-    inp.addEventListener('input', () => { clearTimeout(t2); t2 = setTimeout(load, 180); });
-    spanBox.addEventListener('click', e => { const b = e.target.closest('[data-span]'); if (!b || b.disabled) return; span = b.dataset.span; load(); inp.focus(); });
+    const fill2 = practical.searchFill(inp, { change: () => { much = false; clearTimeout(t2); load(); } });
+    inp.addEventListener('input', () => { much = false; clearTimeout(t2); t2 = setTimeout(load, 180); });
+    spanBox.addEventListener('click', e => { const b = e.target.closest('[data-span]'); if (!b || b.disabled) return; span = b.dataset.span; much = false; load(); inp.focus(); });
     tabs.addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b || b.disabled) return; cat = b.dataset.cat; paint(); inp.focus(); });
-    list.addEventListener('mousedown', e => e.preventDefault());
+    list.addEventListener('mousedown', e => { if (!e.target.closest('.cb, .gh')) e.preventDefault(); });
+    const again = () => { cache.clear(); load(); };
+    // the ticks: one, up to here with Shift (within the kind), a kind's all or none; the focus stays where it was
+    const refocus = sel => { const x = $(sel, list); (x && !x.disabled ? x : inp).focus({ preventScroll: true }); };
+    list.addEventListener('click', async e => {
+      const c = e.target.closest('[data-pick]');
+      if (c) {
+        const i = +c.dataset.pick, on = c.checked, from = e.shiftKey && lastPick != null && its[lastPick] && its[lastPick].kind === its[i].kind ? lastPick : i;
+        for (let k = Math.min(from, i); k <= Math.max(from, i); k++) if ($(`[data-pick="${k}"]`, list)) { if (on) picked.add(its[k].key); else picked.delete(its[k].key); }
+        lastPick = i; keepScroll(); refocus(`[data-pick="${i}"]`); return;
+      }
+      const b = e.target.closest('.gh button'); if (!b) return;
+      const [act, kind] = Object.entries(b.dataset)[0], k = CATS.find(x => x[0] === kind)[1];
+      if (act === 'edit') { practical.bulkEdit(kind, chosen(k), again); return; }
+      if (act === 'none') chosen(k).forEach(x => picked.delete(x));
+      else { if (d[k].length < d.totals[k] && !much && !only()) { much = true; b.disabled = true; await load(); if (!list.isConnected) return; } d[k].forEach(x => { if (!x.read_only) picked.add(x.key); }); }
+      keepScroll(); refocus(`[data-edit="${kind}"]`);
+    });
+    const keepScroll = () => { const st = list.scrollTop; paint(); list.scrollTop = st; };
     list.addEventListener('click', e => { const a = e.target.closest('[data-i]'); if (!a) return; e.preventDefault(); choose(its[+a.dataset.i]); });
     list.addEventListener('mousemove', e => { const a = e.target.closest('[data-i]'); if (a && +a.dataset.i !== s) mark(+a.dataset.i, false); });
     w.addEventListener('click', e => { if (e.target === w || e.target.closest('[data-x]')) end(); });

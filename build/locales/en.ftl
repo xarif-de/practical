@@ -2320,3 +2320,191 @@ vis-l4 = Everything
 vis-apps-hint = Confidential events never show more than private ones. Devices that already loaded an event keep it until they sync again.
 flash-shared = Shared.
 flash-unshared = Shares ended.
+
+# one change to many entries (js/bulk.js), the search field's filters (js/search-fill.js)
+err-bulk-field = this field cannot be changed for several entries
+err-bulk-allday = all day: a time needs its beginning too
+err-bulk-alarm-date = no reminder without a date
+js-search-ins = Insert a search filter
+js-search-ins-event = Events only
+js-search-ins-task = Tasks only
+js-search-ins-contact = Contacts only
+js-search-ins-cat = Category
+js-search-ins-src = Source
+js-search-ins-src-sub = Calendar or address book
+js-search-w-event = { search-scope-ev }
+js-search-w-contact = { search-scope-ct }
+js-search-w-task = { search-scope-tk }
+js-search-v-cat = Categories
+js-search-v-cal = Calendars
+js-search-v-ab = Address books
+js-search-v-none = No match
+js-search-v-ro = read only
+js-bulk-all = Select all
+js-bulk-none = Select none
+js-bulk-edit = Edit
+js-bulk-pick = Select %t
+js-bulk-ro = Read only: cannot be changed
+js-bulk-keys = Click a row to open · tick the box to select · Shift+click selects up to here
+js-bulk-h-event = { $n ->
+    [one] Edit %n event
+   *[other] Edit %n events
+}
+js-bulk-h-contact = { $n ->
+    [one] Edit %n contact
+   *[other] Edit %n contacts
+}
+js-bulk-h-task = { $n ->
+    [one] Edit %n task
+   *[other] Edit %n tasks
+}
+js-bulk-hint = “various” means: the values differ and stay as they are. What you change applies to all.
+js-bulk-series = { $n ->
+    [one] One entry is a series: the change applies to the whole series.
+   *[other] %n entries are series: the change applies to the whole series.
+}
+js-bulk-skipped = { $n ->
+    [one] One selected entry is read-only and stays as it is.
+   *[other] %n selected entries are read-only and stay as they are.
+}
+js-bulk-mixed = various
+js-bulk-revert = Take the change back
+js-bulk-clear = Empty for all
+js-bulk-changes = { $n ->
+    [one] %n change
+   *[other] %n changes
+}
+js-bulk-nochange = Nothing changed yet
+js-bulk-cat-add = Add a category to all
+js-bulk-cat-part = %n of %total
+js-bulk-cat-new = new
+js-bulk-cat-give = Give %c to all
+js-bulk-cat-rm = Remove %c from all
+js-bulk-cat-keep = %c: take the change back
+js-bulk-cat-hint = Dashed: only some have it. Without a click that stays.
+js-bulk-ask-event = { $n ->
+    [one] Change %n event?
+   *[other] Change %n events?
+}
+js-bulk-ask-contact = { $n ->
+    [one] Change %n contact?
+   *[other] Change %n contacts?
+}
+js-bulk-ask-task = { $n ->
+    [one] Change %n task?
+   *[other] Change %n tasks?
+}
+js-bulk-ask-add = Add category
+js-bulk-ask-rm = Remove category
+js-bulk-empty = empty
+js-bulk-save = { save }
+js-bulk-yes = Change
+js-bulk-back = Back
+js-bulk-done-event = { $n ->
+    [one] %n event changed.
+   *[other] %n events changed.
+}
+js-bulk-done-contact = { $n ->
+    [one] %n contact changed.
+   *[other] %n contacts changed.
+}
+js-bulk-done-task = { $n ->
+    [one] %n task changed.
+   *[other] %n tasks changed.
+}
+js-bulk-failed = { $n ->
+    [one] %n entry was left unchanged:
+   *[other] %n entries were left unchanged:
+}
+js-bulk-share = { $n ->
+    [one] %n entry will then be in a share where you see it shortened or not at all. Change it anyway?
+   *[other] %n entries will then be in a share where you see them shortened or not at all. Change them anyway?
+}
+js-bulk-share-alarm = { $n ->
+    [one] %n entry is in a share, which keeps only its owner’s reminders. Change it anyway?
+   *[other] %n entries are in a share, which keeps only its owner’s reminders. Change them anyway?
+}
+js-bulk-del-event = { $n ->
+    [one] Delete %n event? A series is deleted whole.
+   *[other] Delete %n events? A series is deleted whole.
+}
+js-bulk-del-contact = { $n ->
+    [one] Delete %n contact?
+   *[other] Delete %n contacts?
+}
+js-bulk-del-task = { $n ->
+    [one] Delete %n task?
+   *[other] Delete %n tasks?
+}
+js-bulk-gone-event = { $n ->
+    [one] %n event deleted.
+   *[other] %n events deleted.
+}
+js-bulk-gone-contact = { $n ->
+    [one] %n contact deleted.
+   *[other] %n contacts deleted.
+}
+js-bulk-gone-task = { $n ->
+    [one] %n task deleted.
+   *[other] %n tasks deleted.
+}
+js-bulk-undone = Undone.
+js-bulk-undo-no = Something has changed since. Check and undo it under “Changes”.
+js-bulk-al-before = %t before
+js-bulk-al-own = own setting
+js-bulk-color-std = inherited
+js-bulk-f-title = { ed-title-label }
+js-bulk-f-date = { ed-date }
+js-bulk-f-due = { ed-due }
+js-bulk-f-from = { ed-from }
+js-bulk-f-to = { ed-to }
+js-bulk-f-cal = { ed-calendar }
+js-bulk-f-color = { ed-color }
+js-bulk-f-location = { ed-address }
+js-bulk-f-status = { ed-status }
+js-bulk-f-transp = { ed-transp }
+js-bulk-f-priority = { ed-priority }
+js-bulk-f-alarm = { ed-card-alarm }
+js-bulk-f-note = { ed-card-note }
+js-bulk-f-org = { ct-org }
+js-bulk-f-department = { ct-dept }
+js-bulk-f-job = { ct-title }
+js-bulk-f-street = { ct-street }
+js-bulk-f-code = { ct-code }
+js-bulk-f-city = { ct-city }
+js-bulk-f-class = { ed-class }
+js-bulk-f-ab = Address book
+js-bulk-f-web = Web site
+js-bulk-c-general = { ed-card-general }
+js-bulk-c-when = { ed-card-when }
+js-bulk-c-where = { ed-card-where }
+js-bulk-c-alarm = { ed-card-alarm }
+js-bulk-c-mark = { ed-card-status }
+js-bulk-c-note = { ed-card-note }
+js-bulk-c-cats = { ed-card-cats }
+js-bulk-c-work = { ct-card-work }
+js-bulk-c-adr = { ct-card-adr }
+js-bulk-c-web = { ct-card-web }
+js-bulk-o-status-none = { ed-unset }
+js-bulk-o-status-CONFIRMED = { ed-st-confirmed }
+js-bulk-o-status-TENTATIVE = { ed-st-tentative }
+js-bulk-o-status-CANCELLED = { ed-st-cancelled }
+js-bulk-o-tstatus-NEEDS-ACTION = { ed-tst-open }
+js-bulk-o-tstatus-IN-PROCESS = { ed-tst-doing }
+js-bulk-o-tstatus-COMPLETED = { ed-tst-done }
+js-bulk-o-tstatus-CANCELLED = { ed-tst-cancelled }
+js-bulk-o-transp-none = { ed-transp-default }
+js-bulk-o-transp-OPAQUE = { ed-transp-opaque }
+js-bulk-o-transp-TRANSPARENT = { ed-transp-transparent }
+js-bulk-o-priority-none = { ed-prio-none }
+js-bulk-o-priority-1 = { ed-prio-high }
+js-bulk-o-priority-5 = { ed-prio-medium }
+js-bulk-o-priority-9 = { ed-prio-low }
+js-bulk-o-class-none = { ed-class-default }
+js-bulk-o-class-PUBLIC = { ed-class-public }
+js-bulk-o-class-PRIVATE = { ed-class-private }
+js-bulk-o-class-CONFIDENTIAL = { ed-class-confidential }
+js-bulk-o-alarm-none = { ed-prio-none }
+js-bulk-o-alarm-0 = { ed-reminder-0 }
+search-help-src = Search in one calendar or address book only:
+search-help-ins = The + button in the search field inserts these filters and suggests their values.

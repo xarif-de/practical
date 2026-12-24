@@ -297,7 +297,7 @@ async fn development_mode_joins_bundles_from_their_parts() {
     assert!(js.contains(&format!("{}(function () {{\n{}", part("js/filter-pins.js"), part("js/onboarding/steps.js"))));
     // the editor's parts: one function, run at load and callable again (bundle.rs ED_OPEN/ED_END)
     assert!(js.contains(&format!("{}practical.editorInit = function () {{\n{}", part("js/calendar.js"), part("js/editor/setup.js"))));
-    assert!(js.contains(&format!("{}}};\npractical.editorInit();\n{}", part("js/editor/wiring.js"), part("js/search.js"))));
+    assert!(js.contains(&format!("{}}};\npractical.editorInit();\n{}", part("js/editor/wiring.js"), part("js/search-fill.js"))));
     let css = String::from_utf8(crate::bundle::read(&assets_dir(), "style.css").unwrap()).unwrap();
     assert!(css.starts_with(&part("css/base.css")) && css.ends_with(&part("css/dialog-buttons.css")));
 }

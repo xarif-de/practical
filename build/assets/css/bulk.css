@@ -1,0 +1,32 @@
+/* css/bulk.css — the search field's filter button and value list (js/search-fill.js), the ticks and buttons of the "all
+   results" dialog (js/search.js), the form for many entries (js/bulk.js; its look is the editor's: card-form.css, editor-cards.css) */
+.sfield .kwb { all: unset; box-sizing: border-box; position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; cursor: pointer; color: var(--fg-2); z-index: 2; }
+.sfield .kwb:hover, .sfield .kwb[aria-expanded=true] { background: var(--bg-3); color: var(--accent); } .sfield .kwb:focus-visible { outline: 2px solid var(--accent); } .sfield .kwb .ico { width: 16px; height: 16px; }
+.usearch .sfield input, .sdlg .sd-head .sfield input { padding-right: 38px; } .usearch .sfield .ghost { padding-right: 38px; }
+.sfield input[type=search]::-webkit-search-cancel-button { display: none; } /* its × would lie under the button; Escape and the keys empty the field */
+.kwpop { z-index: 31; } .ask-box.sdlg { overflow: visible; } .sdlg .sd-list { min-height: 0; } .sdlg .sd-foot { border-radius: 0 0 14px 14px; } /* the list opens over the dialog's edge */
+.kwpop .r { cursor: pointer; grid-template-columns: 28px 1fr auto; } .kwpop .r.one { grid-template-rows: auto; } .kwpop .r.one > * { grid-row: 1; } .kwpop .r .ic .ico { color: var(--fg-2); }
+.kwpop .r code { grid-row: 1 / span 2; grid-column: 3; font: 12px ui-monospace, monospace; color: var(--fg-3); } .kwpop .r .cnt { grid-column: 3; color: var(--fg-3); font-size: 12px; } .kwpop .r b small { font-weight: 400; margin-left: 4px; } .kwpop .r b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* .r.on is the accent on --bg: the greys need the tint's twin (axe) */ .kwpop .r.on :is(code, .cnt, small) { color: var(--fg-2-tint); }
+/* ticks: the row stays a link, the box sits beside it */
+.sd-list .gh { position: sticky; top: -6px; z-index: 3; background: var(--bg); display: flex; align-items: center; gap: 4px; padding: 6px 4px 6px 10px; font-size: 11px; color: var(--fg-3); }
+.sd-list .gh-t { flex: 1; min-width: 0; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; } .sd-list .gh-t span { font-weight: 500; letter-spacing: 0; text-transform: none; margin-left: 6px; }
+.sd-list .gh button { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--accent); padding: 4px 8px; min-height: 28px; border-radius: 7px; white-space: nowrap; } .sd-list .gh button .ico { width: 14px; height: 14px; }
+.sd-list .gh button:hover:not(:disabled) { background: var(--tile); } .sd-list .gh button:disabled { opacity: .4; cursor: default; } .sd-list .gh button:focus-visible { outline: 2px solid var(--accent); }
+.sd-list .gh button.go:not(:disabled) { background: var(--accent); color: var(--accent-fg); }
+.sd-list .pk { display: grid; grid-template-columns: minmax(0, 1fr) 38px; border-radius: 8px; } .sd-list .pk.sel { background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+.sd-list .gh-b { display: flex; gap: 4px; } .sd-list .pk .cb { display: grid; place-items: center; } .sd-list .pk .cb label { display: grid; place-items: center; width: 100%; height: 100%; min-height: 28px; cursor: pointer; } .sd-list .pk .cb input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); cursor: pointer; } .sd-list .pk .cb .ico { width: 15px; height: 15px; color: var(--fg-3); }
+.sd-list.scrolling .pk .cb { pointer-events: none; }
+@media (max-width: 560px) { .sd-list .gh button:not(.go) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .sd-list .gh button { padding: 4px 7px; } }
+/* the form for many entries: over the dialog it was opened from (.ask, 60), under a question */
+.ed.bulk { z-index: 60; } .ed.bulk .box { container-type: inline-size; }
+.bulk .bk-h { margin: 0; font: 600 20px/1.2 var(--font-display); } .bulk .bk-p { margin: 4px 0 12px; font-size: 13px; color: var(--fg-2); } .bulk .bk-title { margin-bottom: 12px; }
+.bulk .cardform .field > textarea { min-height: 60px; } .bulk .cardform .field .fa { grid-area: acts; display: inline-flex; }
+.bulk .cardform .mix::placeholder { color: var(--fg-3); font-style: italic; opacity: 1; } .bulk .cardform select.mix { color: var(--fg-3); font-style: italic; } .bulk .cardform select.mix option { font-style: normal; color: var(--fg); }
+.bulk .cardform input.mix:not(:focus)::-webkit-datetime-edit { color: transparent; } .bulk .cardform .mixl { grid-area: v; z-index: 1; justify-self: start; pointer-events: none; color: var(--fg-3); font-size: 15px; }
+.bulk .cardform .chg > span:first-child { color: var(--accent-chip); } .bulk .cardform .chg > span:first-child::before { content: "● "; font-size: 9px; vertical-align: 1px; }
+.bulk .cardform .tgs { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 26px; } .bulk .tg { display: inline-flex; align-items: center; gap: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; } .bulk .tg small { color: var(--fg-3); font-size: 11px; white-space: nowrap; }
+.bulk .tg button { all: unset; box-sizing: border-box; cursor: pointer; color: var(--fg-2); min-width: 24px; height: 24px; text-align: center; border-radius: 50%; font-size: 14px; } .bulk .tg button:hover { color: var(--accent); background: var(--tile); } .bulk .tg button:focus-visible { outline: 2px solid var(--accent); }
+.bulk .tg.part { border-style: dashed; } .bulk .tg.add { border-color: var(--accent); color: var(--accent-chip); } .bulk .tg.del { color: var(--err); border-color: var(--err); }
+.bulk .cardform .hint { margin: 0; padding: 6px 0 0 26px; font-size: 11.5px; color: var(--fg-3); }
+.bk-list { margin: 0 0 16px; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; max-height: 50vh; overflow-y: auto; } .bk-list li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; background: var(--tile); border-radius: 8px; } .bk-list span { color: var(--fg-2); } .bk-list b { font-weight: 600; text-align: right; overflow-wrap: anywhere; } .bk-list .ct-sw { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }

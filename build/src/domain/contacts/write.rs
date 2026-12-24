@@ -335,3 +335,44 @@ pub async fn update_contact(state: &AppState, user: &Principal, object_id: &str,
     state.collections().put_address_object(&ab, object_id, obj, true, Some(&etag)).await?;
     Ok(())
 }
+
+/// Saves contact `(p, a, id)` from the editor's input; an input naming another address book moves it there. Its key
+/// afterwards (home, address book, object id).
+pub async fn save_contact(state: &AppState, user: &Principal, (p, a, id): (&str, &str, &str), input: ContactInput, etag: &str) -> AppResult<(String, String, String)> {
+    let here = || (p.to_string(), a.to_string(), id.to_string());
+    if input.principal == p && input.ab_id == a {
+        update_contact(state, user, id, input, Some(etag)).await?;
+        return Ok(here());
+    }
+    let source = collections::ensure_addressbook(state, user, p, a, Need::Read).await?;
+    collections::ensure_ab_writable(&source)?;
+    let (tp, ta) = (input.principal.clone(), input.ab_id.clone());
+    let (old, old_etag) = stored_card(state, &source, id).await?;
+    if old_etag != etag {
+        return Err(AppError::conflict("err-changed-contact"));
+    }
+    let uid = parse_vcf(&old)?.get_uid().unwrap_or(id).to_string();
+    // every refusal the target can be known for comes before anything is deleted: a refusal after the deletion
+    // would delete and restore the source, and a sync round between the two would delete it remotely
+    let target = collections::ensure_addressbook(state, user, &tp, &ta, Need::Read).await?;
+    collections::ensure_ab_writable(&target)?;
+    // the same address book under another path (a share's copy and the owner's own): nothing moves, the card is saved
+    // where it is, through the path the editor read it from (test `it::sharing::a_move_within_one_book_or_calendar_saves_in_place`)
+    if (source.owner(), source.id()) == (target.owner(), target.id()) {
+        update_contact(state, user, id, ContactInput { principal: p.to_string(), ab_id: a.to_string(), ..input }, Some(etag)).await?;
+        return Ok(here());
+    }
+    let name = move_name(state, &target, &uid).await?;
+    // a card the form refuses (no name, a bad date) is refused before the source goes too
+    build_vcf(&uid, &input, &Kept::of(&old))?;
+    // the source goes first, in the version the editor showed (checked in the deletion's transaction): changed
+    // meanwhile, the move is refused with nothing written (as `events::move_to_calendar`; test
+    // `it::api_more::a_contact_move_refused_after_its_source_changed_writes_nothing`)
+    collections::delete_object(state, user, crate::domain::history_text::Store::Ab, p, a, id, Some(etag)).await?;
+    // the card goes along whole: photo and every line the form does not model (`create_contact_from`)
+    match create_contact_from(state, user, input, Some(&name), Some(&old)).await {
+        Ok(n) => Ok((tp, ta, n)),
+        // the copy refused (only a race is left after the checks above): the source back from the trash as it was
+        Err(e) => Err(crate::domain::events::restore_or_say(state, &source, id, (&target, e), true).await),
+    }
+}

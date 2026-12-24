@@ -109,12 +109,20 @@ pub fn split_scope(q: &str) -> (Option<&'static str>, &str) {
     (Some(scope), &t[i + 1..])
 }
 
-/// The category filters of a query and the rest: `category:Geschäftlich`, `kategorie:"Team Ost"` (any UI
-/// language's word, singular or plural) name a category whole; a document must carry every one named. Folded
-/// like the documents' (`Doc::cats`).
-pub fn split_cats(q: &str) -> (Vec<String>, String) {
-    let key = |k: &str| matches!(fold(k).as_str(), "category" | "categories" | "kategorie" | "kategorien" | "categorie" | "categoria" | "categorias");
-    let (mut cats, mut rest) = (vec![], String::new());
+/// A query's filters: every category and source it names, folded, and the words left.
+#[derive(Debug, Default, PartialEq)]
+pub struct Filters {
+    /// a document must carry every one (`Doc::cats`)
+    pub cats: Vec<String>,
+    /// calendars and address books by name: a document must be in one of them (`rank::in_sources`)
+    pub sources: Vec<String>,
+    pub rest: String,
+}
+
+/// `category:Geschäftlich`, `kategorie:"Team Ost"`, `source:Privat`, `quelle:"Familie (Gruppe)"`: any UI language's word,
+/// singular or plural; the value names a category or a collection whole.
+pub fn split_filters(q: &str) -> Filters {
+    let mut f = Filters::default();
     let mut s = q;
     loop {
         let t = s.trim_start();
@@ -122,7 +130,14 @@ pub fn split_cats(q: &str) -> (Vec<String>, String) {
             break;
         }
         let end = t.find(char::is_whitespace).unwrap_or(t.len());
-        if let Some(i) = t[..end].find(':').filter(|&i| key(&t[..i])) {
+        let list = t[..end].find(':').and_then(|i| {
+            Some((i, match fold(&t[..i]).as_str() {
+                "category" | "categories" | "kategorie" | "kategorien" | "categorie" | "categoria" | "categorias" => &mut f.cats,
+                "source" | "sources" | "quelle" | "quellen" | "origen" | "origenes" => &mut f.sources,
+                _ => return None,
+            }))
+        });
+        if let Some((i, list)) = list {
             let after = t[i + 1..].trim_start();
             let (v, next) = match after.strip_prefix('"') {
                 Some(a) => a.find('"').map_or((a, ""), |j| (&a[..j], &a[j + 1..])),
@@ -130,14 +145,15 @@ pub fn split_cats(q: &str) -> (Vec<String>, String) {
             };
             let v = fold(v.trim());
             if !v.is_empty() {
-                cats.push(v);
+                list.push(v);
             }
             s = next;
             continue;
         }
-        rest.push_str(&t[..end]);
-        rest.push(' ');
+        f.rest.push_str(&t[..end]);
+        f.rest.push(' ');
         s = &t[end..];
     }
-    (cats, rest.trim_end().to_string())
+    f.rest.truncate(f.rest.trim_end().len());
+    f
 }

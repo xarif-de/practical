@@ -35,14 +35,15 @@ pub(super) fn best<'a, D>(docs: &'a [D], kept: Vec<(usize, Match)>, doc: impl Fn
     (total, v.into_iter().map(|(_, d, m)| { let w = reasons(doc(d), &m, q); (d, m, w) }).collect())
 }
 
-/// Every matching document of the wanted kinds carrying every category of `cats`: (kind 0 events / 1 contacts /
+/// Every matching document of the wanted kinds carrying every category of `cats`, in one of the collections `within`
+/// (key prefixes; None: any): (kind 0 events / 1 contacts /
 /// 2 tasks, index, match). `evs`: the event documents searched (the index's, or those of all years).
-fn gather(ix: &Index, evs: &[Arc<EvDoc>], mode: &Mode, scope: Option<&'static str>, cats: &[String]) -> Vec<(u8, usize, Match)> {
+fn gather(ix: &Index, evs: &[Arc<EvDoc>], mode: &Mode, scope: Option<&'static str>, cats: &[String], within: Option<&[String]>) -> Vec<(u8, usize, Match)> {
     let want = |k: &str| scope.is_none_or(|s| s == k);
     let mut out = vec![];
-    let mut add = |cat: u8, docs: &mut dyn Iterator<Item = &Doc>| {
-        for (i, d) in docs.enumerate() {
-            if !cats.iter().all(|c| d.cats.contains(c)) {
+    let mut add = |cat: u8, docs: &mut dyn Iterator<Item = (&str, &Doc)>| {
+        for (i, (key, d)) in docs.enumerate() {
+            if !cats.iter().all(|c| d.cats.contains(c)) || !within.is_none_or(|w| w.iter().any(|p| key.starts_with(p.as_str()))) {
                 continue;
             }
             let m = mode.score(d);
@@ -52,13 +53,13 @@ fn gather(ix: &Index, evs: &[Arc<EvDoc>], mode: &Mode, scope: Option<&'static st
         }
     };
     if want("event") {
-        add(0, &mut evs.iter().map(|e| &e.doc));
+        add(0, &mut evs.iter().map(|e| (e.key.as_str(), &e.doc)));
     }
     if want("contact") {
-        add(1, &mut ix.contacts.iter().map(|c| &c.doc));
+        add(1, &mut ix.contacts.iter().map(|c| (c.hit.key.as_str(), &c.doc)));
     }
     if want("task") {
-        add(2, &mut ix.tasks.iter().map(|t| &t.doc));
+        add(2, &mut ix.tasks.iter().map(|t| (t.hit.key.as_str(), &t.doc)));
     }
     out
 }
@@ -100,7 +101,7 @@ pub(super) fn rank(ix: &Index, evs: &[Arc<EvDoc>], all: Vec<(u8, usize, Match)>,
         .map(|(e, _, mut why)| {
             why.iter_mut().filter(|w| w.f == "date").for_each(|w| w.shown = true); // the row shows the occurrence's day
             let (start, time) = occ(e);
-            EventHit { key: e.key.clone(), uid: e.uid.clone(), summary: e.summary.clone(), date: start.date(), time, color: e.color.clone(), cal_name: e.cal_name.clone(), count: e.occ.len(), why }
+            EventHit { key: e.key.clone(), uid: e.uid.clone(), summary: e.summary.clone(), date: start.date(), time, color: e.color.clone(), cal_name: e.cal_name.clone(), count: e.occ.len(), read_only: false, why }
         })
         .collect();
     let (total, hits) = best(&ix.contacts, cts, |c| &c.doc, |_, _| 0.0, q, limit);
@@ -113,30 +114,33 @@ pub(super) fn rank(ix: &Index, evs: &[Arc<EvDoc>], all: Vec<(u8, usize, Match)>,
 
 /// `limit`: hits per kind (the drop-down asks for 5, the "all results" dialog for 200); every hit carries why it
 /// was found. A query that is a day (`17.11.`, `17.11.1987`) searches the dates. Events are searched in the
-/// index's window (±2 years) unless `all_years` or the query filters by category (`split_cats`): a category's
+/// index's window (±2 years) unless `all_years` or the query filters by category (`split_filters`): a category's
 /// events are all of them, as the settings page counts them.
 #[allow(clippy::too_many_arguments)]
 pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDate, tz: chrono_tz::Tz, lang: &str, limit: usize, all_years: bool) -> AppResult<SearchResult> {
     let (scope, rest) = split_scope(q);
-    let (cats, rest) = split_cats(rest);
+    let Filters { cats, sources, rest } = split_filters(rest);
     let rest = rest.as_str();
-    let jump = if scope.is_none() && cats.is_empty() { parse_date_query(rest, today) } else { None };
+    let filtered = !cats.is_empty() || !sources.is_empty();
+    let jump = if scope.is_none() && !filtered { parse_date_query(rest, today) } else { None };
     let mut query = Query::new(rest);
     let mut res = SearchResult { jump, scope, events: vec![], contacts: vec![], tasks: vec![], totals: Totals::default() };
-    let only_cats = !cats.is_empty() && query.phrase.is_empty();
-    if query.phrase.chars().count() < 2 && !only_cats {
+    let only_filters = filtered && query.phrase.is_empty();
+    if query.phrase.chars().count() < 2 && !only_filters {
         return Ok(res);
     }
+    let within = if sources.is_empty() { None } else { Some(in_sources(state, user, &sources).await?) };
+    let within = within.as_deref();
     let ix = index(state, user, today, tz, lang).await?;
     let evs = if all_years || !cats.is_empty() { ix.all_years(state, user).await? } else { ix.events.clone() };
-    if only_cats {
-        let all = gather(&ix, &evs, &Mode::All, scope, &cats);
+    if only_filters {
+        let all = gather(&ix, &evs, &Mode::All, scope, &cats, within);
         rank(&ix, &evs, all, &Mode::All, &query, today, limit, &mut res);
         return Ok(res);
     }
     if let Some((y, Some(m), Some(d))) = date_parts(rest) {
         let mode = Mode::Date((y, m, d));
-        let all = gather(&ix, &evs, &mode, scope, &cats);
+        let all = gather(&ix, &evs, &mode, scope, &cats, within);
         rank(&ix, &evs, all, &mode, &query, today, limit, &mut res);
         return Ok(res);
     }
@@ -144,7 +148,7 @@ pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDat
     let mut all = vec![];
     for tier in 0..=2 {
         query.tier = tier;
-        all = gather(&ix, &evs, &Mode::Text(&query), scope, &cats);
+        all = gather(&ix, &evs, &Mode::Text(&query), scope, &cats, within);
         if all.iter().any(|x| !x.2.partial) {
             all.retain(|x| !x.2.partial); // documents with every word make those with half of them moot
         }
@@ -156,6 +160,108 @@ pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDat
     }
     rank(&ix, &evs, all, &Mode::Text(&query), &query, today, limit, &mut res);
     Ok(res)
+}
+
+/// The collections a `source:` filter names (`Filters::sources`), as key prefixes ("home/collection/"): by name, or by
+/// name and owner as the search field completes it where two have one name (`Source::full`).
+async fn in_sources(state: &AppState, user: &Principal, names: &[String]) -> AppResult<Vec<String>> {
+    let hit = |name: &str, label: Option<&str>| names.contains(&fold(name.trim())) || label.is_some_and(|l| names.contains(&fold(&format!("{} ({l})", name.trim()))));
+    let cals = events::visible_calendars(state, user, None).await?;
+    let abs = collections::addressbooks_for(state, user, false).await?;
+    let c = cals.iter().filter(|c| hit(&c.displayname, c.label())).map(|c| format!("{}/{}/", c.principal, c.id));
+    Ok(c.chain(abs.iter().filter(|a| hit(&a.displayname, a.label())).map(|a| format!("{}/{}/", a.principal, a.id))).collect())
+}
+
+/// Marks the hits of collections the user may only read: the "all results" dialog offers no tick box there.
+pub async fn mark_read_only(state: &AppState, user: &Principal, r: &mut SearchResult) -> AppResult<()> {
+    let cals = events::visible_calendars(state, user, None).await?;
+    let abs = collections::addressbooks_for(state, user, false).await?;
+    let ro: Vec<String> = cals.iter().filter(|c| c.read_only).map(|c| format!("{}/{}/", c.principal, c.id)).chain(abs.iter().filter(|a| a.read_only).map(|a| format!("{}/{}/", a.principal, a.id))).collect();
+    if ro.is_empty() {
+        return Ok(());
+    }
+    let is = |k: &str| ro.iter().any(|p| k.starts_with(p.as_str()));
+    r.events.iter_mut().for_each(|h| h.read_only = is(&h.key));
+    r.tasks.iter_mut().for_each(|h| h.read_only = is(&h.key));
+    r.contacts.iter_mut().for_each(|h| h.read_only = is(&h.key));
+    Ok(())
+}
+
+/// What the search field completes a filter's value with (js/search.js, after `category:` and `source:`).
+#[derive(Debug, serde::Serialize)]
+pub struct Values {
+    pub categories: Vec<CategoryValue>,
+    pub sources: Vec<Source>,
+}
+
+/// A category and how many events, tasks and contacts carry it.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct CategoryValue {
+    pub name: String,
+    pub event: usize,
+    pub task: usize,
+    pub contact: usize,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Source {
+    /// "home/collection": the target of a move (js/bulk.js)
+    pub key: String,
+    /// what a calendar takes (VEVENT, VTODO)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<String>,
+    pub name: String,
+    /// the group's or the sharer's name
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// what the filter is written with: the name, with the label where another source has the same name
+    pub full: String,
+    pub color: String,
+    pub book: bool,
+    pub read_only: bool,
+    pub event: usize,
+    pub task: usize,
+    pub contact: usize,
+}
+
+pub async fn values(state: &AppState, user: &Principal) -> AppResult<Values> {
+    use crate::domain::categories::{index, key};
+    let mut cats: std::collections::BTreeMap<String, CategoryValue> = Default::default();
+    for scope in ["event", "task"] {
+        for u in index(state, user, scope).await? {
+            let c = cats.entry(key(&u.name)).or_insert_with(|| CategoryValue { name: u.name.clone(), ..Default::default() });
+            *(if scope == "event" { &mut c.event } else { &mut c.task }) = u.count;
+        }
+    }
+    let mut sources = vec![];
+    for c in events::visible_calendars(state, user, None).await? {
+        let meta = events::object_meta(state, &c).await?;
+        let event = meta.objs.iter().filter(|o| o.event).count();
+        sources.push(Source { key: format!("{}/{}", c.principal, c.id), components: c.components.clone(), name: c.displayname.trim().into(), label: c.label().map(str::to_string), full: String::new(), color: c.color.clone(), book: false, read_only: c.read_only, event, task: meta.objs.len() - event, contact: 0 });
+    }
+    let abs = collections::addressbooks_for(state, user, false).await?;
+    let people = contacts::contacts_for(state, &abs).await?;
+    for a in &abs {
+        sources.push(Source { key: format!("{}/{}", a.principal, a.id), components: vec![], name: a.displayname.trim().into(), label: a.label().map(str::to_string), full: String::new(), color: a.color.clone(), book: true, read_only: a.read_only, event: 0, task: 0, contact: people.iter().filter(|p| p.principal == a.principal && p.ab_id == a.id).count() });
+    }
+    for p in people.iter() {
+        let own: std::collections::HashSet<String> = p.categories.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).map(key).collect();
+        for k in own {
+            let c = cats.entry(k.clone()).or_insert_with(|| CategoryValue { name: p.categories.iter().find(|c| key(c) == k).map(|c| c.trim().to_string()).unwrap_or_default(), ..Default::default() });
+            c.contact += 1;
+        }
+    }
+    let mut names: HashMap<String, usize> = HashMap::new();
+    for s in &sources {
+        *names.entry(fold(&s.name)).or_default() += 1;
+    }
+    for s in &mut sources {
+        s.full = match &s.label { Some(l) if names[&fold(&s.name)] > 1 => format!("{} ({l})", s.name), _ => s.name.clone() };
+    }
+    sources.retain(|s| !s.name.is_empty());
+    let mut categories: Vec<CategoryValue> = cats.into_values().collect();
+    categories.sort_by(|a, b| (b.event + b.task + b.contact).cmp(&(a.event + a.task + a.contact)).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    Ok(Values { categories, sources })
 }
 
 /// The events and tasks `keys` name, of all years, each once. Only these objects are read, not the whole corpus.

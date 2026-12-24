@@ -345,7 +345,7 @@ impl Index {
 }
 
 fn task_hit(t: &tasks::Task) -> TaskHit {
-    TaskHit { key: t.key(), uid: t.uid.clone(), summary: t.summary.clone(), due: t.due.map(|d| d.date()), completed: t.completed(), cal_name: t.cal_name.clone(), color: t.color.clone(), why: vec![] }
+    TaskHit { key: t.key(), uid: t.uid.clone(), summary: t.summary.clone(), due: t.due.map(|d| d.date()), completed: t.completed(), cal_name: t.cal_name.clone(), color: t.color.clone(), read_only: false, why: vec![] }
 }
 
 /// A calendar's part read whole: every object's instances in the window and its search extras.

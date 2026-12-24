@@ -199,15 +199,23 @@ pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_
     let tz = user_tz(&input, default_tz);
     let obj = rewritten(&source, object_id, &existing, &input, tz)?;
     confirm_visibility(&target, &obj, input.confirm_visibility)?;
+    let shift = input.start - detail_of(&existing, &source, object_id, tz, false)?.start;
+    transfer(state, (&source, object_id, &existing), &target, obj, shift, tz).await
+}
+
+/// The second half of a move, for an event and a task alike (`move_to_calendar`, `patch_event`, `tasks::patch_task`):
+/// `obj` stored in `target`, the source deleted first. `shift`: how much later the moved object starts (its
+/// overrides' reminders follow). Everything that refuses the copy is asked before the source is touched.
+pub(crate) async fn transfer(state: &AppState, (source, object_id, existing): (&crate::state::Authorized, &str, &CalendarObject), target: &crate::state::Authorized, obj: CalendarObject, shift: Duration, tz: chrono_tz::Tz) -> AppResult<String> {
     let uid = existing.get_uid().to_string();
     // a live object with the UID there, under any name: the same event already is in the target
-    if state.collections().objects(&target).await?.iter().any(|(_, o)| o.get_uid() == uid) {
+    if state.collections().objects(target).await?.iter().any(|(_, o)| o.get_uid() == uid) {
         return Err(AppError::conflict("err-move-uid"));
     }
     // through a share, what the share would refuse the copy for (`CopyRule`), before the source is touched: a refusal
     // after its deletion would delete and restore it, and a sync round between the two would delete it remotely
     if !target.is_own() {
-        match state.collections().uid_holder(&target, &uid).await? {
+        match state.collections().uid_holder(target, &uid).await? {
             // the owner keeps the UID in the trash, which a sharee never revives
             Some((_, true)) => return Err(AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-move-owner-trash", args: vec![] })),
             // live, but hidden from the sharee (the scan above saw every object it shows)
@@ -218,12 +226,12 @@ pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_
     // a trashed one holds the UID too (`Collections::id_of_uid`, own calendars): overwritten under its id, so it comes back
     // as this event; else a name no object of the target has, live or trashed, parseable or not (as the uploader names
     // one: `uploader::free_id`): a write under the name of another UID's object would replace it
-    let id = match state.collections().id_of_uid(&target, &uid).await? {
+    let id = match state.collections().id_of_uid(target, &uid).await? {
         Some((id, _)) => id,
         None => {
             let mut free = None;
             for c in crate::domain::uploader::id_candidates(&uid).take(100) {
-                if !state.collections().id_taken(&target, &c).await? {
+                if !state.collections().id_taken(target, &c).await? {
                     free = Some(c);
                     break;
                 }
@@ -232,21 +240,21 @@ pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_
         }
     };
     // the owner's reminders as stored before anything is written (the sharee's view has none)
-    let (owner_text, shift) = (state.collections().owner_text(&source, object_id).await?, input.start - detail_of(&existing, &source, object_id, tz, false)?.start);
+    let owner_text = state.collections().owner_text(source, object_id).await?;
     // the source goes first, in the version the editor showed (checked in the deletion's transaction): changed or gone
     // meanwhile, the move is refused with nothing written
-    state.collections().delete_object(&source, object_id, Some(&existing.get_etag())).await?;
+    state.collections().delete_object(source, object_id, Some(&existing.get_etag())).await?;
     // the copy refused (only a race is left after the checks above): the source back from the trash as it was
-    if let Err(e) = state.collections().put_object(&target, &id, obj, true, None).await {
+    if let Err(e) = state.collections().put_object(target, &id, obj, true, None).await {
         let e = match e {
             AppError::Store(rustical_store::Error::AlreadyExists | rustical_store::Error::UidConflict(_)) => AppError::conflict("err-move-uid"),
             e => e,
         };
-        return Err(restore_or_say(state, &source, object_id, (&target, e), false).await);
+        return Err(restore_or_say(state, source, object_id, (target, e), false).await);
     }
     // through a share the moved event keeps none of the owner's reminders (`carry_owner_alarms`); the copy is stored,
     // so a failure is logged and the move completes
-    if let Err(e) = state.collections().carry_owner_alarms((&source, owner_text.as_deref()), (&target, &id), shift, tz).await {
+    if let Err(e) = state.collections().carry_owner_alarms((source, owner_text.as_deref()), (target, &id), shift, tz).await {
         tracing::warn!("move of {}/{}/{object_id}: the owner's reminders not carried onto {id}: {e}", source.owner(), source.id());
     }
     Ok(id)
@@ -264,6 +272,51 @@ pub(crate) async fn restore_or_say(state: &AppState, source: &crate::state::Auth
             AppError::Rejected(axum::http::StatusCode::INTERNAL_SERVER_ERROR, crate::error::Msg { key: "err-move-restore-failed", args: vec![] })
         }
     }
+}
+
+/// One entry of a change to many (`bulk::edit`): `date` moves the whole event to that start day as the views' drag and
+/// drop does (`shift_ics`: rule, exceptions and overrides follow), then `change` alters the event as the editor reads it
+/// (false: nothing else to change), then `target` moves it into that calendar. Written once, in the version `etag`
+/// names. The key it has afterwards (home, calendar, object id); None: it already was as asked, nothing written.
+#[allow(clippy::too_many_arguments)]
+pub async fn patch_event(state: &AppState, user: &Principal, (p, c, object_id): (&str, &str, &str), etag: &str, date: Option<NaiveDate>, target: Option<(&str, &str)>, confirmed: bool, tz: chrono_tz::Tz, change: impl FnOnce(&EventDetail, &mut EventInput) -> AppResult<bool>) -> AppResult<Option<(String, String, String)>> {
+    let cal = collections::ensure_calendar(state, user, p, c, Need::Read).await?;
+    collections::ensure_writable(state, &cal).await?;
+    let existing = state.collections().object(&cal, object_id).await?;
+    cal.ensure_seen_whole(&existing)?;
+    if existing.get_etag() != etag {
+        return Err(AppError::conflict("err-changed-event"));
+    }
+    let old = detail_of(&existing, &cal, object_id, tz, false)?;
+    let days = date.map_or(0, |d| (d - old.start.date()).num_days());
+    if date.is_some_and(|d| !ical::write_date_ok(d)) {
+        return Err(AppError::bad("err-date-range"));
+    }
+    let moved = if days == 0 { None } else { Some(CalendarObject::import(&shift_ics(&existing.get_ics(), days, None, tz)?, None)?) };
+    let now = moved.as_ref().unwrap_or(&existing);
+    let d = detail_of(now, &cal, object_id, tz, false)?;
+    let mut input = EventInput { rrule: d.rrule.clone(), exdates: d.exdates.clone(), rdates: d.rdates.clone(), confirm_series: confirmed, confirm_visibility: confirmed, confirm_alarms: confirmed, ..input_of(&d, tz) };
+    let edited = change(&d, &mut input)?;
+    let to = match target {
+        Some((tp, tc)) => Some(collections::ensure_calendar(state, user, tp, tc, Need::Read).await?).filter(|t| (t.owner(), t.id()) != (cal.owner(), cal.id())),
+        None => None,
+    };
+    if let Some(t) = &to {
+        collections::ensure_writable(state, t).await?;
+    }
+    if !edited && days == 0 && to.is_none() {
+        return Ok(None);
+    }
+    let obj = if edited { rewritten(&cal, object_id, now, &input, tz)? } else { CalendarObject::import(&now.get_ics(), None)? };
+    let dest = to.as_ref().unwrap_or(&cal);
+    confirm_alarms(dest, !input.alarms.is_empty(), confirmed)?;
+    confirm_visibility(dest, &obj, confirmed)?;
+    let Some(to) = to else {
+        state.collections().put_object(&cal, object_id, obj, true, Some(etag)).await?;
+        return Ok(Some((p.to_string(), c.to_string(), object_id.to_string())));
+    };
+    let id = transfer(state, (&cal, object_id, &existing), &to, obj, input.start - old.start, tz).await?;
+    Ok(Some((to.home().to_string(), to.name().to_string(), id)))
 }
 
 /// One occurrence of a series saved on its own (`input.occurrence`, its local start): its override is written from the

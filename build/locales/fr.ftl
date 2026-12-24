@@ -2324,3 +2324,191 @@ vis-l4 = Tout
 vis-apps-hint = Les événements confidentiels n'en montrent jamais plus que les privés. Les appareils qui ont déjà chargé un événement le gardent jusqu'à leur prochaine synchronisation.
 flash-shared = Partagé.
 flash-unshared = Partages terminés.
+
+# one change to many entries (js/bulk.js), the search field's filters (js/search-fill.js)
+err-bulk-field = Ce champ ne peut pas être modifié pour plusieurs entrées.
+err-bulk-allday = Toute la journée : une heure demande aussi le début.
+err-bulk-alarm-date = Pas de rappel sans date.
+js-search-ins = Insérer un filtre de recherche
+js-search-ins-event = Événements seulement
+js-search-ins-task = Tâches seulement
+js-search-ins-contact = Contacts seulement
+js-search-ins-cat = Catégorie
+js-search-ins-src = Source
+js-search-ins-src-sub = Calendrier ou carnet d’adresses
+js-search-w-event = { search-scope-ev }
+js-search-w-contact = { search-scope-ct }
+js-search-w-task = { search-scope-tk }
+js-search-v-cat = Catégories
+js-search-v-cal = Calendriers
+js-search-v-ab = Carnets d’adresses
+js-search-v-none = Aucune correspondance
+js-search-v-ro = lecture seule
+js-bulk-all = Tout sélectionner
+js-bulk-none = Ne rien sélectionner
+js-bulk-edit = Modifier
+js-bulk-pick = Sélectionner %t
+js-bulk-ro = Lecture seule : ne peut pas être modifié
+js-bulk-keys = Clic sur la ligne pour ouvrir · case pour sélectionner · Maj+clic sélectionne jusqu’ici
+js-bulk-h-event = { $n ->
+    [one] Modifier %n événement
+   *[other] Modifier %n événements
+}
+js-bulk-h-contact = { $n ->
+    [one] Modifier %n contact
+   *[other] Modifier %n contacts
+}
+js-bulk-h-task = { $n ->
+    [one] Modifier %n tâche
+   *[other] Modifier %n tâches
+}
+js-bulk-hint = « divers » signifie : les valeurs diffèrent et restent ainsi. Ce que vous modifiez vaut pour tous.
+js-bulk-series = { $n ->
+    [one] Une entrée est une série : la modification vaut pour toute la série.
+   *[other] %n entrées sont des séries : la modification vaut pour toute la série.
+}
+js-bulk-skipped = { $n ->
+    [one] Une entrée sélectionnée est en lecture seule et reste telle quelle.
+   *[other] %n entrées sélectionnées sont en lecture seule et restent telles quelles.
+}
+js-bulk-mixed = divers
+js-bulk-revert = Annuler la modification
+js-bulk-clear = Vider pour tous
+js-bulk-changes = { $n ->
+    [one] %n modification
+   *[other] %n modifications
+}
+js-bulk-nochange = Rien de modifié
+js-bulk-cat-add = Ajouter une catégorie à tous
+js-bulk-cat-part = %n sur %total
+js-bulk-cat-new = nouveau
+js-bulk-cat-give = Donner %c à tous
+js-bulk-cat-rm = Retirer %c de tous
+js-bulk-cat-keep = %c : annuler la modification
+js-bulk-cat-hint = Pointillé : seule une partie l’a. Sans clic, cela reste ainsi.
+js-bulk-ask-event = { $n ->
+    [one] Modifier %n événement ?
+   *[other] Modifier %n événements ?
+}
+js-bulk-ask-contact = { $n ->
+    [one] Modifier %n contact ?
+   *[other] Modifier %n contacts ?
+}
+js-bulk-ask-task = { $n ->
+    [one] Modifier %n tâche ?
+   *[other] Modifier %n tâches ?
+}
+js-bulk-ask-add = Ajouter la catégorie
+js-bulk-ask-rm = Retirer la catégorie
+js-bulk-empty = vide
+js-bulk-save = { save }
+js-bulk-yes = Modifier
+js-bulk-back = Retour
+js-bulk-done-event = { $n ->
+    [one] %n événement modifié.
+   *[other] %n événements modifiés.
+}
+js-bulk-done-contact = { $n ->
+    [one] %n contact modifié.
+   *[other] %n contacts modifiés.
+}
+js-bulk-done-task = { $n ->
+    [one] %n tâche modifiée.
+   *[other] %n tâches modifiées.
+}
+js-bulk-failed = { $n ->
+    [one] %n entrée est restée inchangée :
+   *[other] %n entrées sont restées inchangées :
+}
+js-bulk-share = { $n ->
+    [one] %n entrée sera alors dans un partage où vous la verrez abrégée ou pas du tout. Modifier quand même ?
+   *[other] %n entrées seront alors dans un partage où vous les verrez abrégées ou pas du tout. Modifier quand même ?
+}
+js-bulk-share-alarm = { $n ->
+    [one] %n entrée est dans un partage, qui ne garde que les rappels du propriétaire. Modifier quand même ?
+   *[other] %n entrées sont dans un partage, qui ne garde que les rappels du propriétaire. Modifier quand même ?
+}
+js-bulk-del-event = { $n ->
+    [one] Supprimer %n événement ? Une série est supprimée en entier.
+   *[other] Supprimer %n événements ? Une série est supprimée en entier.
+}
+js-bulk-del-contact = { $n ->
+    [one] Supprimer %n contact ?
+   *[other] Supprimer %n contacts ?
+}
+js-bulk-del-task = { $n ->
+    [one] Supprimer %n tâche ?
+   *[other] Supprimer %n tâches ?
+}
+js-bulk-gone-event = { $n ->
+    [one] %n événement supprimé.
+   *[other] %n événements supprimés.
+}
+js-bulk-gone-contact = { $n ->
+    [one] %n contact supprimé.
+   *[other] %n contacts supprimés.
+}
+js-bulk-gone-task = { $n ->
+    [one] %n tâche supprimée.
+   *[other] %n tâches supprimées.
+}
+js-bulk-undone = Annulé.
+js-bulk-undo-no = Quelque chose a changé depuis. Vérifiez et annulez sous « Modifications ».
+js-bulk-al-before = %t avant
+js-bulk-al-own = réglage personnalisé
+js-bulk-color-std = hérité
+js-bulk-f-title = { ed-title-label }
+js-bulk-f-date = { ed-date }
+js-bulk-f-due = { ed-due }
+js-bulk-f-from = { ed-from }
+js-bulk-f-to = { ed-to }
+js-bulk-f-cal = { ed-calendar }
+js-bulk-f-color = { ed-color }
+js-bulk-f-location = { ed-address }
+js-bulk-f-status = { ed-status }
+js-bulk-f-transp = { ed-transp }
+js-bulk-f-priority = { ed-priority }
+js-bulk-f-alarm = { ed-card-alarm }
+js-bulk-f-note = { ed-card-note }
+js-bulk-f-org = { ct-org }
+js-bulk-f-department = { ct-dept }
+js-bulk-f-job = { ct-title }
+js-bulk-f-street = { ct-street }
+js-bulk-f-code = { ct-code }
+js-bulk-f-city = { ct-city }
+js-bulk-f-class = { ed-class }
+js-bulk-f-ab = Carnet d’adresses
+js-bulk-f-web = Site web
+js-bulk-c-general = { ed-card-general }
+js-bulk-c-when = { ed-card-when }
+js-bulk-c-where = { ed-card-where }
+js-bulk-c-alarm = { ed-card-alarm }
+js-bulk-c-mark = { ed-card-status }
+js-bulk-c-note = { ed-card-note }
+js-bulk-c-cats = { ed-card-cats }
+js-bulk-c-work = { ct-card-work }
+js-bulk-c-adr = { ct-card-adr }
+js-bulk-c-web = { ct-card-web }
+js-bulk-o-status-none = { ed-unset }
+js-bulk-o-status-CONFIRMED = { ed-st-confirmed }
+js-bulk-o-status-TENTATIVE = { ed-st-tentative }
+js-bulk-o-status-CANCELLED = { ed-st-cancelled }
+js-bulk-o-tstatus-NEEDS-ACTION = { ed-tst-open }
+js-bulk-o-tstatus-IN-PROCESS = { ed-tst-doing }
+js-bulk-o-tstatus-COMPLETED = { ed-tst-done }
+js-bulk-o-tstatus-CANCELLED = { ed-tst-cancelled }
+js-bulk-o-transp-none = { ed-transp-default }
+js-bulk-o-transp-OPAQUE = { ed-transp-opaque }
+js-bulk-o-transp-TRANSPARENT = { ed-transp-transparent }
+js-bulk-o-priority-none = { ed-prio-none }
+js-bulk-o-priority-1 = { ed-prio-high }
+js-bulk-o-priority-5 = { ed-prio-medium }
+js-bulk-o-priority-9 = { ed-prio-low }
+js-bulk-o-class-none = { ed-class-default }
+js-bulk-o-class-PUBLIC = { ed-class-public }
+js-bulk-o-class-PRIVATE = { ed-class-private }
+js-bulk-o-class-CONFIDENTIAL = { ed-class-confidential }
+js-bulk-o-alarm-none = { ed-prio-none }
+js-bulk-o-alarm-0 = { ed-reminder-0 }
+search-help-src = Chercher dans un seul calendrier ou carnet d’adresses :
+search-help-ins = Le bouton + du champ de recherche insère ces filtres et propose leurs valeurs.

@@ -4,6 +4,7 @@
 mod api_events;
 mod api_more;
 mod assets;
+mod bulk;
 mod auth;
 mod caches;
 mod categories;

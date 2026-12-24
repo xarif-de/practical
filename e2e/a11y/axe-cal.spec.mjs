@@ -45,4 +45,12 @@ a11y('search: drop-down and all results', async (page, check) => {
   await page.locator('#sres .r.more').click();
   await page.locator('.sdlg .sd-list .r').first().waitFor();
   await check('search-all');
+  await page.locator('.sdlg .kwb').click();
+  await page.locator('.sdlg .kwpop .r').first().waitFor();
+  await check('search-filters');
+  await page.keyboard.press('Escape');
+  await page.locator('.sdlg [data-all=contact]').click();
+  await page.locator('.sdlg [data-edit=contact]').click();
+  await page.locator('.ed.bulk .cards').waitFor();
+  await check('bulk-contacts');
 });

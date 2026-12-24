@@ -124,9 +124,11 @@ fn suggestions_take_the_latest_occurrence_and_drop_typos_beside_clear_matches() 
 
 #[test]
 fn category_filters_split_off() {
-    assert_eq!(split_cats("category:Geschäftlich"), (vec!["geschaftlich".to_string()], String::new()));
-    assert_eq!(split_cats("zahn Kategorie:\"Team Ost\" arzt catégorie: Privat"), (vec!["team ost".to_string(), "privat".to_string()], "zahn arzt".to_string()));
-    assert_eq!(split_cats("uhrzeit:10 category:"), (vec![], "uhrzeit:10".to_string()), "other words with a colon stay");
+    let f = |c: &[&str], s: &[&str], r: &str| Filters { cats: c.iter().map(|x| x.to_string()).collect(), sources: s.iter().map(|x| x.to_string()).collect(), rest: r.into() };
+    assert_eq!(split_filters("category:Geschäftlich"), f(&["geschaftlich"], &[], ""));
+    assert_eq!(split_filters("zahn Kategorie:\"Team Ost\" arzt catégorie: Privat"), f(&["team ost", "privat"], &[], "zahn arzt"));
+    assert_eq!(split_filters("uhrzeit:10 category:"), f(&[], &[], "uhrzeit:10"), "other words with a colon stay");
+    assert_eq!(split_filters("source:Privat zahn Quelle:\"Familie (Gruppe)\" category:Rad"), f(&["rad"], &["privat", "familie (gruppe)"], "zahn"));
 }
 
 /// An occurrence changed on its own (RECURRENCE-ID) is found by its own title and place, and its hit is that

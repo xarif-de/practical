@@ -591,7 +591,7 @@ fn js<T: serde::Serialize + ?Sized>(v: &T) -> serde_json::Value {
 }
 
 /// A standalone event as a save input: what the editor would send for it unchanged (no rule, note untouched).
-fn input_of(d: &EventDetail, tz: chrono_tz::Tz) -> EventInput {
+pub(super) fn input_of(d: &EventDetail, tz: chrono_tz::Tz) -> EventInput {
     EventInput {
         principal: d.principal.clone(),
         cal_id: d.cal_id.clone(),

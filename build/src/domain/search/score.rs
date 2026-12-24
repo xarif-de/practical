@@ -120,7 +120,7 @@ pub(super) struct Doc {
     /// phone numbers: their digits, and the numbers as written (for "why found")
     pub(super) digits: Vec<String>,
     pub(super) phones: String,
-    /// the categories, folded: what a `category:` filter compares whole (query.rs `split_cats`)
+    /// the categories, folded: what a `category:` filter compares whole (query.rs `split_filters`)
     pub(super) cats: Vec<String>,
 }
 

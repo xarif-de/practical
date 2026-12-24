@@ -50,6 +50,90 @@ de hxj-w-later 0: „%title“ wird gelöscht. Die %n späteren Änderungen (%re
 de hxj-w-later 1: „%title“ wird gelöscht. Die spätere Änderung (%refs) wird damit inaktiv.
 de hxj-w-later 2: „%title“ wird gelöscht. Die %n späteren Änderungen (%refs) werden damit inaktiv.
 de hxj-w-later 5: „%title“ wird gelöscht. Die %n späteren Änderungen (%refs) werden damit inaktiv.
+de js-bulk-ask-contact 0: %n Kontakte ändern?
+de js-bulk-ask-contact 1: %n Kontakt ändern?
+de js-bulk-ask-contact 2: %n Kontakte ändern?
+de js-bulk-ask-contact 5: %n Kontakte ändern?
+de js-bulk-ask-event 0: %n Termine ändern?
+de js-bulk-ask-event 1: %n Termin ändern?
+de js-bulk-ask-event 2: %n Termine ändern?
+de js-bulk-ask-event 5: %n Termine ändern?
+de js-bulk-ask-task 0: %n Aufgaben ändern?
+de js-bulk-ask-task 1: %n Aufgabe ändern?
+de js-bulk-ask-task 2: %n Aufgaben ändern?
+de js-bulk-ask-task 5: %n Aufgaben ändern?
+de js-bulk-changes 0: %n Änderungen
+de js-bulk-changes 1: %n Änderung
+de js-bulk-changes 2: %n Änderungen
+de js-bulk-changes 5: %n Änderungen
+de js-bulk-del-contact 0: %n Kontakte löschen?
+de js-bulk-del-contact 1: %n Kontakt löschen?
+de js-bulk-del-contact 2: %n Kontakte löschen?
+de js-bulk-del-contact 5: %n Kontakte löschen?
+de js-bulk-del-event 0: %n Termine löschen? Serien werden ganz gelöscht.
+de js-bulk-del-event 1: %n Termin löschen? Serien werden ganz gelöscht.
+de js-bulk-del-event 2: %n Termine löschen? Serien werden ganz gelöscht.
+de js-bulk-del-event 5: %n Termine löschen? Serien werden ganz gelöscht.
+de js-bulk-del-task 0: %n Aufgaben löschen?
+de js-bulk-del-task 1: %n Aufgabe löschen?
+de js-bulk-del-task 2: %n Aufgaben löschen?
+de js-bulk-del-task 5: %n Aufgaben löschen?
+de js-bulk-done-contact 0: %n Kontakte geändert.
+de js-bulk-done-contact 1: %n Kontakt geändert.
+de js-bulk-done-contact 2: %n Kontakte geändert.
+de js-bulk-done-contact 5: %n Kontakte geändert.
+de js-bulk-done-event 0: %n Termine geändert.
+de js-bulk-done-event 1: %n Termin geändert.
+de js-bulk-done-event 2: %n Termine geändert.
+de js-bulk-done-event 5: %n Termine geändert.
+de js-bulk-done-task 0: %n Aufgaben geändert.
+de js-bulk-done-task 1: %n Aufgabe geändert.
+de js-bulk-done-task 2: %n Aufgaben geändert.
+de js-bulk-done-task 5: %n Aufgaben geändert.
+de js-bulk-failed 0: %n Einträge blieben unverändert:
+de js-bulk-failed 1: %n Eintrag blieb unverändert:
+de js-bulk-failed 2: %n Einträge blieben unverändert:
+de js-bulk-failed 5: %n Einträge blieben unverändert:
+de js-bulk-gone-contact 0: %n Kontakte gelöscht.
+de js-bulk-gone-contact 1: %n Kontakt gelöscht.
+de js-bulk-gone-contact 2: %n Kontakte gelöscht.
+de js-bulk-gone-contact 5: %n Kontakte gelöscht.
+de js-bulk-gone-event 0: %n Termine gelöscht.
+de js-bulk-gone-event 1: %n Termin gelöscht.
+de js-bulk-gone-event 2: %n Termine gelöscht.
+de js-bulk-gone-event 5: %n Termine gelöscht.
+de js-bulk-gone-task 0: %n Aufgaben gelöscht.
+de js-bulk-gone-task 1: %n Aufgabe gelöscht.
+de js-bulk-gone-task 2: %n Aufgaben gelöscht.
+de js-bulk-gone-task 5: %n Aufgaben gelöscht.
+de js-bulk-h-contact 0: %n Kontakte bearbeiten
+de js-bulk-h-contact 1: %n Kontakt bearbeiten
+de js-bulk-h-contact 2: %n Kontakte bearbeiten
+de js-bulk-h-contact 5: %n Kontakte bearbeiten
+de js-bulk-h-event 0: %n Termine bearbeiten
+de js-bulk-h-event 1: %n Termin bearbeiten
+de js-bulk-h-event 2: %n Termine bearbeiten
+de js-bulk-h-event 5: %n Termine bearbeiten
+de js-bulk-h-task 0: %n Aufgaben bearbeiten
+de js-bulk-h-task 1: %n Aufgabe bearbeiten
+de js-bulk-h-task 2: %n Aufgaben bearbeiten
+de js-bulk-h-task 5: %n Aufgaben bearbeiten
+de js-bulk-series 0: %n Einträge sind Serien: Die Änderung gilt für die ganze Serie.
+de js-bulk-series 1: Ein Eintrag ist eine Serie: Die Änderung gilt für die ganze Serie.
+de js-bulk-series 2: %n Einträge sind Serien: Die Änderung gilt für die ganze Serie.
+de js-bulk-series 5: %n Einträge sind Serien: Die Änderung gilt für die ganze Serie.
+de js-bulk-share 0: %n Einträge liegen danach in einer Freigabe, in der du sie nur gekürzt oder gar nicht siehst. Trotzdem ändern?
+de js-bulk-share 1: %n Eintrag liegt danach in einer Freigabe, in der du ihn nur gekürzt oder gar nicht siehst. Trotzdem ändern?
+de js-bulk-share 2: %n Einträge liegen danach in einer Freigabe, in der du sie nur gekürzt oder gar nicht siehst. Trotzdem ändern?
+de js-bulk-share 5: %n Einträge liegen danach in einer Freigabe, in der du sie nur gekürzt oder gar nicht siehst. Trotzdem ändern?
+de js-bulk-share-alarm 0: %n Einträge liegen in einer Freigabe: Sie behält nur die Erinnerungen des Besitzers. Trotzdem ändern?
+de js-bulk-share-alarm 1: %n Eintrag liegt in einer Freigabe: Sie behält nur die Erinnerungen des Besitzers. Trotzdem ändern?
+de js-bulk-share-alarm 2: %n Einträge liegen in einer Freigabe: Sie behält nur die Erinnerungen des Besitzers. Trotzdem ändern?
+de js-bulk-share-alarm 5: %n Einträge liegen in einer Freigabe: Sie behält nur die Erinnerungen des Besitzers. Trotzdem ändern?
+de js-bulk-skipped 0: %n gewählte Einträge sind schreibgeschützt und bleiben, wie sie sind.
+de js-bulk-skipped 1: Ein gewählter Eintrag ist schreibgeschützt und bleibt, wie er ist.
+de js-bulk-skipped 2: %n gewählte Einträge sind schreibgeschützt und bleiben, wie sie sind.
+de js-bulk-skipped 5: %n gewählte Einträge sind schreibgeschützt und bleiben, wie sie sind.
 de js-cat-delete-q-event 0: Kategorie „%cat“ löschen und von %n Terminen entfernen?
 de js-cat-delete-q-event 1: Kategorie „%cat“ löschen und von %n Termin entfernen?
 de js-cat-delete-q-event 2: Kategorie „%cat“ löschen und von %n Terminen entfernen?
@@ -330,6 +414,90 @@ en hxj-w-later 0: “%title” gets deleted. The %n later changes (%refs) go ina
 en hxj-w-later 1: “%title” gets deleted. The later change (%refs) goes inactive with it.
 en hxj-w-later 2: “%title” gets deleted. The %n later changes (%refs) go inactive with it.
 en hxj-w-later 5: “%title” gets deleted. The %n later changes (%refs) go inactive with it.
+en js-bulk-ask-contact 0: Change %n contacts?
+en js-bulk-ask-contact 1: Change %n contact?
+en js-bulk-ask-contact 2: Change %n contacts?
+en js-bulk-ask-contact 5: Change %n contacts?
+en js-bulk-ask-event 0: Change %n events?
+en js-bulk-ask-event 1: Change %n event?
+en js-bulk-ask-event 2: Change %n events?
+en js-bulk-ask-event 5: Change %n events?
+en js-bulk-ask-task 0: Change %n tasks?
+en js-bulk-ask-task 1: Change %n task?
+en js-bulk-ask-task 2: Change %n tasks?
+en js-bulk-ask-task 5: Change %n tasks?
+en js-bulk-changes 0: %n changes
+en js-bulk-changes 1: %n change
+en js-bulk-changes 2: %n changes
+en js-bulk-changes 5: %n changes
+en js-bulk-del-contact 0: Delete %n contacts?
+en js-bulk-del-contact 1: Delete %n contact?
+en js-bulk-del-contact 2: Delete %n contacts?
+en js-bulk-del-contact 5: Delete %n contacts?
+en js-bulk-del-event 0: Delete %n events? A series is deleted whole.
+en js-bulk-del-event 1: Delete %n event? A series is deleted whole.
+en js-bulk-del-event 2: Delete %n events? A series is deleted whole.
+en js-bulk-del-event 5: Delete %n events? A series is deleted whole.
+en js-bulk-del-task 0: Delete %n tasks?
+en js-bulk-del-task 1: Delete %n task?
+en js-bulk-del-task 2: Delete %n tasks?
+en js-bulk-del-task 5: Delete %n tasks?
+en js-bulk-done-contact 0: %n contacts changed.
+en js-bulk-done-contact 1: %n contact changed.
+en js-bulk-done-contact 2: %n contacts changed.
+en js-bulk-done-contact 5: %n contacts changed.
+en js-bulk-done-event 0: %n events changed.
+en js-bulk-done-event 1: %n event changed.
+en js-bulk-done-event 2: %n events changed.
+en js-bulk-done-event 5: %n events changed.
+en js-bulk-done-task 0: %n tasks changed.
+en js-bulk-done-task 1: %n task changed.
+en js-bulk-done-task 2: %n tasks changed.
+en js-bulk-done-task 5: %n tasks changed.
+en js-bulk-failed 0: %n entries were left unchanged:
+en js-bulk-failed 1: %n entry was left unchanged:
+en js-bulk-failed 2: %n entries were left unchanged:
+en js-bulk-failed 5: %n entries were left unchanged:
+en js-bulk-gone-contact 0: %n contacts deleted.
+en js-bulk-gone-contact 1: %n contact deleted.
+en js-bulk-gone-contact 2: %n contacts deleted.
+en js-bulk-gone-contact 5: %n contacts deleted.
+en js-bulk-gone-event 0: %n events deleted.
+en js-bulk-gone-event 1: %n event deleted.
+en js-bulk-gone-event 2: %n events deleted.
+en js-bulk-gone-event 5: %n events deleted.
+en js-bulk-gone-task 0: %n tasks deleted.
+en js-bulk-gone-task 1: %n task deleted.
+en js-bulk-gone-task 2: %n tasks deleted.
+en js-bulk-gone-task 5: %n tasks deleted.
+en js-bulk-h-contact 0: Edit %n contacts
+en js-bulk-h-contact 1: Edit %n contact
+en js-bulk-h-contact 2: Edit %n contacts
+en js-bulk-h-contact 5: Edit %n contacts
+en js-bulk-h-event 0: Edit %n events
+en js-bulk-h-event 1: Edit %n event
+en js-bulk-h-event 2: Edit %n events
+en js-bulk-h-event 5: Edit %n events
+en js-bulk-h-task 0: Edit %n tasks
+en js-bulk-h-task 1: Edit %n task
+en js-bulk-h-task 2: Edit %n tasks
+en js-bulk-h-task 5: Edit %n tasks
+en js-bulk-series 0: %n entries are series: the change applies to the whole series.
+en js-bulk-series 1: One entry is a series: the change applies to the whole series.
+en js-bulk-series 2: %n entries are series: the change applies to the whole series.
+en js-bulk-series 5: %n entries are series: the change applies to the whole series.
+en js-bulk-share 0: %n entries will then be in a share where you see them shortened or not at all. Change them anyway?
+en js-bulk-share 1: %n entry will then be in a share where you see it shortened or not at all. Change it anyway?
+en js-bulk-share 2: %n entries will then be in a share where you see them shortened or not at all. Change them anyway?
+en js-bulk-share 5: %n entries will then be in a share where you see them shortened or not at all. Change them anyway?
+en js-bulk-share-alarm 0: %n entries are in a share, which keeps only its owner’s reminders. Change them anyway?
+en js-bulk-share-alarm 1: %n entry is in a share, which keeps only its owner’s reminders. Change it anyway?
+en js-bulk-share-alarm 2: %n entries are in a share, which keeps only its owner’s reminders. Change them anyway?
+en js-bulk-share-alarm 5: %n entries are in a share, which keeps only its owner’s reminders. Change them anyway?
+en js-bulk-skipped 0: %n selected entries are read-only and stay as they are.
+en js-bulk-skipped 1: One selected entry is read-only and stays as it is.
+en js-bulk-skipped 2: %n selected entries are read-only and stay as they are.
+en js-bulk-skipped 5: %n selected entries are read-only and stay as they are.
 en js-cat-delete-q-event 0: Delete category “%cat” and remove it from %n events?
 en js-cat-delete-q-event 1: Delete category “%cat” and remove it from %n event?
 en js-cat-delete-q-event 2: Delete category “%cat” and remove it from %n events?
@@ -606,6 +774,90 @@ fr hxj-w-later 0: « %title » sera supprimé. La modification ultérieure (%ref
 fr hxj-w-later 1: « %title » sera supprimé. La modification ultérieure (%refs) devient inactive.
 fr hxj-w-later 2: « %title » sera supprimé. Les %n modifications ultérieures (%refs) deviennent inactives.
 fr hxj-w-later 5: « %title » sera supprimé. Les %n modifications ultérieures (%refs) deviennent inactives.
+fr js-bulk-ask-contact 0: Modifier %n contact ?
+fr js-bulk-ask-contact 1: Modifier %n contact ?
+fr js-bulk-ask-contact 2: Modifier %n contacts ?
+fr js-bulk-ask-contact 5: Modifier %n contacts ?
+fr js-bulk-ask-event 0: Modifier %n événement ?
+fr js-bulk-ask-event 1: Modifier %n événement ?
+fr js-bulk-ask-event 2: Modifier %n événements ?
+fr js-bulk-ask-event 5: Modifier %n événements ?
+fr js-bulk-ask-task 0: Modifier %n tâche ?
+fr js-bulk-ask-task 1: Modifier %n tâche ?
+fr js-bulk-ask-task 2: Modifier %n tâches ?
+fr js-bulk-ask-task 5: Modifier %n tâches ?
+fr js-bulk-changes 0: %n modification
+fr js-bulk-changes 1: %n modification
+fr js-bulk-changes 2: %n modifications
+fr js-bulk-changes 5: %n modifications
+fr js-bulk-del-contact 0: Supprimer %n contact ?
+fr js-bulk-del-contact 1: Supprimer %n contact ?
+fr js-bulk-del-contact 2: Supprimer %n contacts ?
+fr js-bulk-del-contact 5: Supprimer %n contacts ?
+fr js-bulk-del-event 0: Supprimer %n événement ? Une série est supprimée en entier.
+fr js-bulk-del-event 1: Supprimer %n événement ? Une série est supprimée en entier.
+fr js-bulk-del-event 2: Supprimer %n événements ? Une série est supprimée en entier.
+fr js-bulk-del-event 5: Supprimer %n événements ? Une série est supprimée en entier.
+fr js-bulk-del-task 0: Supprimer %n tâche ?
+fr js-bulk-del-task 1: Supprimer %n tâche ?
+fr js-bulk-del-task 2: Supprimer %n tâches ?
+fr js-bulk-del-task 5: Supprimer %n tâches ?
+fr js-bulk-done-contact 0: %n contact modifié.
+fr js-bulk-done-contact 1: %n contact modifié.
+fr js-bulk-done-contact 2: %n contacts modifiés.
+fr js-bulk-done-contact 5: %n contacts modifiés.
+fr js-bulk-done-event 0: %n événement modifié.
+fr js-bulk-done-event 1: %n événement modifié.
+fr js-bulk-done-event 2: %n événements modifiés.
+fr js-bulk-done-event 5: %n événements modifiés.
+fr js-bulk-done-task 0: %n tâche modifiée.
+fr js-bulk-done-task 1: %n tâche modifiée.
+fr js-bulk-done-task 2: %n tâches modifiées.
+fr js-bulk-done-task 5: %n tâches modifiées.
+fr js-bulk-failed 0: %n entrée est restée inchangée :
+fr js-bulk-failed 1: %n entrée est restée inchangée :
+fr js-bulk-failed 2: %n entrées sont restées inchangées :
+fr js-bulk-failed 5: %n entrées sont restées inchangées :
+fr js-bulk-gone-contact 0: %n contact supprimé.
+fr js-bulk-gone-contact 1: %n contact supprimé.
+fr js-bulk-gone-contact 2: %n contacts supprimés.
+fr js-bulk-gone-contact 5: %n contacts supprimés.
+fr js-bulk-gone-event 0: %n événement supprimé.
+fr js-bulk-gone-event 1: %n événement supprimé.
+fr js-bulk-gone-event 2: %n événements supprimés.
+fr js-bulk-gone-event 5: %n événements supprimés.
+fr js-bulk-gone-task 0: %n tâche supprimée.
+fr js-bulk-gone-task 1: %n tâche supprimée.
+fr js-bulk-gone-task 2: %n tâches supprimées.
+fr js-bulk-gone-task 5: %n tâches supprimées.
+fr js-bulk-h-contact 0: Modifier %n contact
+fr js-bulk-h-contact 1: Modifier %n contact
+fr js-bulk-h-contact 2: Modifier %n contacts
+fr js-bulk-h-contact 5: Modifier %n contacts
+fr js-bulk-h-event 0: Modifier %n événement
+fr js-bulk-h-event 1: Modifier %n événement
+fr js-bulk-h-event 2: Modifier %n événements
+fr js-bulk-h-event 5: Modifier %n événements
+fr js-bulk-h-task 0: Modifier %n tâche
+fr js-bulk-h-task 1: Modifier %n tâche
+fr js-bulk-h-task 2: Modifier %n tâches
+fr js-bulk-h-task 5: Modifier %n tâches
+fr js-bulk-series 0: Une entrée est une série : la modification vaut pour toute la série.
+fr js-bulk-series 1: Une entrée est une série : la modification vaut pour toute la série.
+fr js-bulk-series 2: %n entrées sont des séries : la modification vaut pour toute la série.
+fr js-bulk-series 5: %n entrées sont des séries : la modification vaut pour toute la série.
+fr js-bulk-share 0: %n entrée sera alors dans un partage où vous la verrez abrégée ou pas du tout. Modifier quand même ?
+fr js-bulk-share 1: %n entrée sera alors dans un partage où vous la verrez abrégée ou pas du tout. Modifier quand même ?
+fr js-bulk-share 2: %n entrées seront alors dans un partage où vous les verrez abrégées ou pas du tout. Modifier quand même ?
+fr js-bulk-share 5: %n entrées seront alors dans un partage où vous les verrez abrégées ou pas du tout. Modifier quand même ?
+fr js-bulk-share-alarm 0: %n entrée est dans un partage, qui ne garde que les rappels du propriétaire. Modifier quand même ?
+fr js-bulk-share-alarm 1: %n entrée est dans un partage, qui ne garde que les rappels du propriétaire. Modifier quand même ?
+fr js-bulk-share-alarm 2: %n entrées sont dans un partage, qui ne garde que les rappels du propriétaire. Modifier quand même ?
+fr js-bulk-share-alarm 5: %n entrées sont dans un partage, qui ne garde que les rappels du propriétaire. Modifier quand même ?
+fr js-bulk-skipped 0: Une entrée sélectionnée est en lecture seule et reste telle quelle.
+fr js-bulk-skipped 1: Une entrée sélectionnée est en lecture seule et reste telle quelle.
+fr js-bulk-skipped 2: %n entrées sélectionnées sont en lecture seule et restent telles quelles.
+fr js-bulk-skipped 5: %n entrées sélectionnées sont en lecture seule et restent telles quelles.
 fr js-cat-delete-q-event 0: Supprimer la catégorie « %cat » et la retirer de %n événement ?
 fr js-cat-delete-q-event 1: Supprimer la catégorie « %cat » et la retirer de %n événement ?
 fr js-cat-delete-q-event 2: Supprimer la catégorie « %cat » et la retirer de %n événements ?
@@ -890,6 +1142,90 @@ es hxj-w-later 0: «%title» se borrará. Los %n cambios posteriores (%refs) que
 es hxj-w-later 1: «%title» se borrará. El cambio posterior (%refs) queda inactivo.
 es hxj-w-later 2: «%title» se borrará. Los %n cambios posteriores (%refs) quedan inactivos.
 es hxj-w-later 5: «%title» se borrará. Los %n cambios posteriores (%refs) quedan inactivos.
+es js-bulk-ask-contact 0: ¿Cambiar %n contactos?
+es js-bulk-ask-contact 1: ¿Cambiar %n contacto?
+es js-bulk-ask-contact 2: ¿Cambiar %n contactos?
+es js-bulk-ask-contact 5: ¿Cambiar %n contactos?
+es js-bulk-ask-event 0: ¿Cambiar %n eventos?
+es js-bulk-ask-event 1: ¿Cambiar %n evento?
+es js-bulk-ask-event 2: ¿Cambiar %n eventos?
+es js-bulk-ask-event 5: ¿Cambiar %n eventos?
+es js-bulk-ask-task 0: ¿Cambiar %n tareas?
+es js-bulk-ask-task 1: ¿Cambiar %n tarea?
+es js-bulk-ask-task 2: ¿Cambiar %n tareas?
+es js-bulk-ask-task 5: ¿Cambiar %n tareas?
+es js-bulk-changes 0: %n cambios
+es js-bulk-changes 1: %n cambio
+es js-bulk-changes 2: %n cambios
+es js-bulk-changes 5: %n cambios
+es js-bulk-del-contact 0: ¿Eliminar %n contactos?
+es js-bulk-del-contact 1: ¿Eliminar %n contacto?
+es js-bulk-del-contact 2: ¿Eliminar %n contactos?
+es js-bulk-del-contact 5: ¿Eliminar %n contactos?
+es js-bulk-del-event 0: ¿Eliminar %n eventos? Una serie se elimina entera.
+es js-bulk-del-event 1: ¿Eliminar %n evento? Una serie se elimina entera.
+es js-bulk-del-event 2: ¿Eliminar %n eventos? Una serie se elimina entera.
+es js-bulk-del-event 5: ¿Eliminar %n eventos? Una serie se elimina entera.
+es js-bulk-del-task 0: ¿Eliminar %n tareas?
+es js-bulk-del-task 1: ¿Eliminar %n tarea?
+es js-bulk-del-task 2: ¿Eliminar %n tareas?
+es js-bulk-del-task 5: ¿Eliminar %n tareas?
+es js-bulk-done-contact 0: %n contactos cambiados.
+es js-bulk-done-contact 1: %n contacto cambiado.
+es js-bulk-done-contact 2: %n contactos cambiados.
+es js-bulk-done-contact 5: %n contactos cambiados.
+es js-bulk-done-event 0: %n eventos cambiados.
+es js-bulk-done-event 1: %n evento cambiado.
+es js-bulk-done-event 2: %n eventos cambiados.
+es js-bulk-done-event 5: %n eventos cambiados.
+es js-bulk-done-task 0: %n tareas cambiadas.
+es js-bulk-done-task 1: %n tarea cambiada.
+es js-bulk-done-task 2: %n tareas cambiadas.
+es js-bulk-done-task 5: %n tareas cambiadas.
+es js-bulk-failed 0: %n entradas quedaron sin cambios:
+es js-bulk-failed 1: %n entrada quedó sin cambios:
+es js-bulk-failed 2: %n entradas quedaron sin cambios:
+es js-bulk-failed 5: %n entradas quedaron sin cambios:
+es js-bulk-gone-contact 0: %n contactos eliminados.
+es js-bulk-gone-contact 1: %n contacto eliminado.
+es js-bulk-gone-contact 2: %n contactos eliminados.
+es js-bulk-gone-contact 5: %n contactos eliminados.
+es js-bulk-gone-event 0: %n eventos eliminados.
+es js-bulk-gone-event 1: %n evento eliminado.
+es js-bulk-gone-event 2: %n eventos eliminados.
+es js-bulk-gone-event 5: %n eventos eliminados.
+es js-bulk-gone-task 0: %n tareas eliminadas.
+es js-bulk-gone-task 1: %n tarea eliminada.
+es js-bulk-gone-task 2: %n tareas eliminadas.
+es js-bulk-gone-task 5: %n tareas eliminadas.
+es js-bulk-h-contact 0: Editar %n contactos
+es js-bulk-h-contact 1: Editar %n contacto
+es js-bulk-h-contact 2: Editar %n contactos
+es js-bulk-h-contact 5: Editar %n contactos
+es js-bulk-h-event 0: Editar %n eventos
+es js-bulk-h-event 1: Editar %n evento
+es js-bulk-h-event 2: Editar %n eventos
+es js-bulk-h-event 5: Editar %n eventos
+es js-bulk-h-task 0: Editar %n tareas
+es js-bulk-h-task 1: Editar %n tarea
+es js-bulk-h-task 2: Editar %n tareas
+es js-bulk-h-task 5: Editar %n tareas
+es js-bulk-series 0: %n entradas son series: el cambio vale para toda la serie.
+es js-bulk-series 1: Una entrada es una serie: el cambio vale para toda la serie.
+es js-bulk-series 2: %n entradas son series: el cambio vale para toda la serie.
+es js-bulk-series 5: %n entradas son series: el cambio vale para toda la serie.
+es js-bulk-share 0: %n entradas quedarán en un recurso compartido donde las verás abreviadas o no las verás. ¿Cambiarlas igualmente?
+es js-bulk-share 1: %n entrada quedará en un recurso compartido donde la verás abreviada o no la verás. ¿Cambiarla igualmente?
+es js-bulk-share 2: %n entradas quedarán en un recurso compartido donde las verás abreviadas o no las verás. ¿Cambiarlas igualmente?
+es js-bulk-share 5: %n entradas quedarán en un recurso compartido donde las verás abreviadas o no las verás. ¿Cambiarlas igualmente?
+es js-bulk-share-alarm 0: %n entradas están en un recurso compartido, que solo conserva los avisos del propietario. ¿Cambiarlas igualmente?
+es js-bulk-share-alarm 1: %n entrada está en un recurso compartido, que solo conserva los avisos del propietario. ¿Cambiarla igualmente?
+es js-bulk-share-alarm 2: %n entradas están en un recurso compartido, que solo conserva los avisos del propietario. ¿Cambiarlas igualmente?
+es js-bulk-share-alarm 5: %n entradas están en un recurso compartido, que solo conserva los avisos del propietario. ¿Cambiarlas igualmente?
+es js-bulk-skipped 0: %n entradas seleccionadas son de solo lectura y se quedan como están.
+es js-bulk-skipped 1: Una entrada seleccionada es de solo lectura y se queda como está.
+es js-bulk-skipped 2: %n entradas seleccionadas son de solo lectura y se quedan como están.
+es js-bulk-skipped 5: %n entradas seleccionadas son de solo lectura y se quedan como están.
 es js-cat-delete-q-event 0: ¿Eliminar la categoría «%cat» y quitarla de %n eventos?
 es js-cat-delete-q-event 1: ¿Eliminar la categoría «%cat» y quitarla de %n evento?
 es js-cat-delete-q-event 2: ¿Eliminar la categoría «%cat» y quitarla de %n eventos?

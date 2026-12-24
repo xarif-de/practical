@@ -2322,3 +2322,191 @@ vis-l4 = Todo
 vis-apps-hint = Los eventos confidenciales nunca muestran más que los privados. Los dispositivos que ya cargaron un evento lo conservan hasta su próxima sincronización.
 flash-shared = Compartido.
 flash-unshared = Compartidos terminados.
+
+# one change to many entries (js/bulk.js), the search field's filters (js/search-fill.js)
+err-bulk-field = Este campo no se puede cambiar en varias entradas.
+err-bulk-allday = Todo el día: una hora necesita también el inicio.
+err-bulk-alarm-date = Sin fecha no es posible un aviso.
+js-search-ins = Insertar un filtro de búsqueda
+js-search-ins-event = Solo eventos
+js-search-ins-task = Solo tareas
+js-search-ins-contact = Solo contactos
+js-search-ins-cat = Categoría
+js-search-ins-src = Origen
+js-search-ins-src-sub = Calendario o libreta de direcciones
+js-search-w-event = { search-scope-ev }
+js-search-w-contact = { search-scope-ct }
+js-search-w-task = { search-scope-tk }
+js-search-v-cat = Categorías
+js-search-v-cal = Calendarios
+js-search-v-ab = Libretas de direcciones
+js-search-v-none = Sin coincidencias
+js-search-v-ro = solo lectura
+js-bulk-all = Seleccionar todo
+js-bulk-none = No seleccionar nada
+js-bulk-edit = Editar
+js-bulk-pick = Seleccionar %t
+js-bulk-ro = Solo lectura: no se puede cambiar
+js-bulk-keys = Clic en la fila para abrir · casilla para seleccionar · Mayús+clic selecciona hasta aquí
+js-bulk-h-event = { $n ->
+    [one] Editar %n evento
+   *[other] Editar %n eventos
+}
+js-bulk-h-contact = { $n ->
+    [one] Editar %n contacto
+   *[other] Editar %n contactos
+}
+js-bulk-h-task = { $n ->
+    [one] Editar %n tarea
+   *[other] Editar %n tareas
+}
+js-bulk-hint = «varios» significa: los valores difieren y se quedan así. Lo que cambies vale para todos.
+js-bulk-series = { $n ->
+    [one] Una entrada es una serie: el cambio vale para toda la serie.
+   *[other] %n entradas son series: el cambio vale para toda la serie.
+}
+js-bulk-skipped = { $n ->
+    [one] Una entrada seleccionada es de solo lectura y se queda como está.
+   *[other] %n entradas seleccionadas son de solo lectura y se quedan como están.
+}
+js-bulk-mixed = varios
+js-bulk-revert = Deshacer el cambio
+js-bulk-clear = Vaciar en todos
+js-bulk-changes = { $n ->
+    [one] %n cambio
+   *[other] %n cambios
+}
+js-bulk-nochange = Nada cambiado aún
+js-bulk-cat-add = Añadir una categoría a todos
+js-bulk-cat-part = %n de %total
+js-bulk-cat-new = nuevo
+js-bulk-cat-give = Dar %c a todos
+js-bulk-cat-rm = Quitar %c de todos
+js-bulk-cat-keep = %c: deshacer el cambio
+js-bulk-cat-hint = Discontinuo: solo una parte la tiene. Sin clic se queda así.
+js-bulk-ask-event = { $n ->
+    [one] ¿Cambiar %n evento?
+   *[other] ¿Cambiar %n eventos?
+}
+js-bulk-ask-contact = { $n ->
+    [one] ¿Cambiar %n contacto?
+   *[other] ¿Cambiar %n contactos?
+}
+js-bulk-ask-task = { $n ->
+    [one] ¿Cambiar %n tarea?
+   *[other] ¿Cambiar %n tareas?
+}
+js-bulk-ask-add = Añadir categoría
+js-bulk-ask-rm = Quitar categoría
+js-bulk-empty = vacío
+js-bulk-save = { save }
+js-bulk-yes = Cambiar
+js-bulk-back = Volver
+js-bulk-done-event = { $n ->
+    [one] %n evento cambiado.
+   *[other] %n eventos cambiados.
+}
+js-bulk-done-contact = { $n ->
+    [one] %n contacto cambiado.
+   *[other] %n contactos cambiados.
+}
+js-bulk-done-task = { $n ->
+    [one] %n tarea cambiada.
+   *[other] %n tareas cambiadas.
+}
+js-bulk-failed = { $n ->
+    [one] %n entrada quedó sin cambios:
+   *[other] %n entradas quedaron sin cambios:
+}
+js-bulk-share = { $n ->
+    [one] %n entrada quedará en un recurso compartido donde la verás abreviada o no la verás. ¿Cambiarla igualmente?
+   *[other] %n entradas quedarán en un recurso compartido donde las verás abreviadas o no las verás. ¿Cambiarlas igualmente?
+}
+js-bulk-share-alarm = { $n ->
+    [one] %n entrada está en un recurso compartido, que solo conserva los avisos del propietario. ¿Cambiarla igualmente?
+   *[other] %n entradas están en un recurso compartido, que solo conserva los avisos del propietario. ¿Cambiarlas igualmente?
+}
+js-bulk-del-event = { $n ->
+    [one] ¿Eliminar %n evento? Una serie se elimina entera.
+   *[other] ¿Eliminar %n eventos? Una serie se elimina entera.
+}
+js-bulk-del-contact = { $n ->
+    [one] ¿Eliminar %n contacto?
+   *[other] ¿Eliminar %n contactos?
+}
+js-bulk-del-task = { $n ->
+    [one] ¿Eliminar %n tarea?
+   *[other] ¿Eliminar %n tareas?
+}
+js-bulk-gone-event = { $n ->
+    [one] %n evento eliminado.
+   *[other] %n eventos eliminados.
+}
+js-bulk-gone-contact = { $n ->
+    [one] %n contacto eliminado.
+   *[other] %n contactos eliminados.
+}
+js-bulk-gone-task = { $n ->
+    [one] %n tarea eliminada.
+   *[other] %n tareas eliminadas.
+}
+js-bulk-undone = Deshecho.
+js-bulk-undo-no = Algo ha cambiado desde entonces. Compruébalo y deshazlo en «Cambios».
+js-bulk-al-before = %t antes
+js-bulk-al-own = ajuste propio
+js-bulk-color-std = heredado
+js-bulk-f-title = { ed-title-label }
+js-bulk-f-date = { ed-date }
+js-bulk-f-due = { ed-due }
+js-bulk-f-from = { ed-from }
+js-bulk-f-to = { ed-to }
+js-bulk-f-cal = { ed-calendar }
+js-bulk-f-color = { ed-color }
+js-bulk-f-location = { ed-address }
+js-bulk-f-status = { ed-status }
+js-bulk-f-transp = { ed-transp }
+js-bulk-f-priority = { ed-priority }
+js-bulk-f-alarm = { ed-card-alarm }
+js-bulk-f-note = { ed-card-note }
+js-bulk-f-org = { ct-org }
+js-bulk-f-department = { ct-dept }
+js-bulk-f-job = { ct-title }
+js-bulk-f-street = { ct-street }
+js-bulk-f-code = { ct-code }
+js-bulk-f-city = { ct-city }
+js-bulk-f-class = { ed-class }
+js-bulk-f-ab = Libreta de direcciones
+js-bulk-f-web = Sitio web
+js-bulk-c-general = { ed-card-general }
+js-bulk-c-when = { ed-card-when }
+js-bulk-c-where = { ed-card-where }
+js-bulk-c-alarm = { ed-card-alarm }
+js-bulk-c-mark = { ed-card-status }
+js-bulk-c-note = { ed-card-note }
+js-bulk-c-cats = { ed-card-cats }
+js-bulk-c-work = { ct-card-work }
+js-bulk-c-adr = { ct-card-adr }
+js-bulk-c-web = { ct-card-web }
+js-bulk-o-status-none = { ed-unset }
+js-bulk-o-status-CONFIRMED = { ed-st-confirmed }
+js-bulk-o-status-TENTATIVE = { ed-st-tentative }
+js-bulk-o-status-CANCELLED = { ed-st-cancelled }
+js-bulk-o-tstatus-NEEDS-ACTION = { ed-tst-open }
+js-bulk-o-tstatus-IN-PROCESS = { ed-tst-doing }
+js-bulk-o-tstatus-COMPLETED = { ed-tst-done }
+js-bulk-o-tstatus-CANCELLED = { ed-tst-cancelled }
+js-bulk-o-transp-none = { ed-transp-default }
+js-bulk-o-transp-OPAQUE = { ed-transp-opaque }
+js-bulk-o-transp-TRANSPARENT = { ed-transp-transparent }
+js-bulk-o-priority-none = { ed-prio-none }
+js-bulk-o-priority-1 = { ed-prio-high }
+js-bulk-o-priority-5 = { ed-prio-medium }
+js-bulk-o-priority-9 = { ed-prio-low }
+js-bulk-o-class-none = { ed-class-default }
+js-bulk-o-class-PUBLIC = { ed-class-public }
+js-bulk-o-class-PRIVATE = { ed-class-private }
+js-bulk-o-class-CONFIDENTIAL = { ed-class-confidential }
+js-bulk-o-alarm-none = { ed-prio-none }
+js-bulk-o-alarm-0 = { ed-reminder-0 }
+search-help-src = Buscar solo en un calendario o libreta de direcciones:
+search-help-ins = El botón + del campo de búsqueda inserta estos filtros y sugiere sus valores.

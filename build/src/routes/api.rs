@@ -6,7 +6,7 @@
 //! - Create and delete go through one envelope each, [`create_object`] and [`delete_object`].
 //! - The body limit is 8 MiB: embedded files ride in the JSON body as base64.
 //! - One sub-module per area: events (+ mentions, alarm presets; [`MentionCache`]), categories, contacts,
-//!   tasks, search, push, geo, and PractiCalUploader's upload (its own 32 MiB limit).
+//!   tasks, search, bulk (one change to many entries), push, geo, and PractiCalUploader's upload (its own 32 MiB limit).
 
 use crate::csrf;
 use crate::domain::contacts::{self, Contact, ContactInput};
@@ -39,6 +39,7 @@ mod views_api;
 mod contact_api;
 mod task_api;
 mod search_api;
+mod bulk_api;
 mod push_api;
 mod geo_api;
 mod uploader_api;
@@ -47,6 +48,7 @@ pub use category_api::*;
 use contact_api::*;
 use task_api::*;
 use search_api::*;
+use bulk_api::*;
 use push_api::*;
 use geo_api::*;
 
@@ -282,6 +284,10 @@ pub fn router() -> Router<SharedState> {
         .route("/api/tasks", post(create_task))
         .route("/api/tasks/{p}/{c}/{id}", get(get_task).put(update_task).delete(delete_task))
         .route("/api/search", get(api_search))
+        .route("/api/search/values", get(search_values))
+        .route("/api/bulk/read", post(bulk_read))
+        .route("/api/bulk/edit", post(bulk_edit))
+        .route("/api/bulk/delete", post(bulk_delete))
         .route("/api/search/history", get(history_get).post(history_post).delete(history_clear))
         .route("/api/search/history/{id}", axum::routing::delete(history_delete))
         .route("/api/mentions", get(mentions))

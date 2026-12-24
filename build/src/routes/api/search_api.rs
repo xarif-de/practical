@@ -1,4 +1,4 @@
-//! /api/search, /api/search/objects, /api/events/suggest, /api/search/history.
+//! /api/search, /api/search/values, /api/search/objects, /api/events/suggest, /api/search/history.
 
 use super::*;
 
@@ -6,7 +6,8 @@ use super::*;
 pub(super) struct SearchQuery {
     #[serde(deserialize_with = "crate::extract::text")]
     pub(super) q: String,
-    /// "1": the "all results" dialog (200 per kind, 2000 for a category filter) instead of the drop-down's 5
+    /// "1": the "all results" dialog (200 per kind, 2000 for a category or source filter) instead of the drop-down's 5;
+    /// "max": 2000 whatever the query ("select all" beyond the 200)
     #[serde(default)]
     all: Option<String>,
     /// "all": events of every year, not only ±2 years around today (the dialog's switch)
@@ -17,11 +18,21 @@ pub(super) struct SearchQuery {
 pub(super) async fn api_search(State(state): State<SharedState>, user: Principal, PageView(ctx, vc): PageView, Query(q): Query<SearchQuery>) -> AppResult<Json<search::SearchResult>> {
     // a category's hits are listed whole in the dialog (the settings page links its count there)
     let limit = match q.all.as_deref() {
-        Some("1") if !search::split_cats(&q.q).0.is_empty() => 2000,
+        Some("max") => crate::domain::bulk::MAX,
+        Some("1") if { let f = search::split_filters(&q.q); !f.cats.is_empty() || !f.sources.is_empty() } => crate::domain::bulk::MAX,
         Some("1") => 200,
         _ => 5,
     };
-    Ok(Json(search::search(&state, &user, &q.q, vc.today, vc.tz, &ctx.lang, limit, q.span.as_deref() == Some("all")).await?))
+    let mut r = search::search(&state, &user, &q.q, vc.today, vc.tz, &ctx.lang, limit, q.span.as_deref() == Some("all")).await?;
+    if q.all.is_some() {
+        search::mark_read_only(&state, &user, &mut r).await?;
+    }
+    Ok(Json(r))
+}
+
+/// The values the search field offers after `category:` and `source:` (`search::values`).
+pub(super) async fn search_values(State(state): State<SharedState>, user: Principal) -> AppResult<Json<search::Values>> {
+    Ok(Json(search::values(&state, &user).await?))
 }
 
 #[derive(Deserialize)]
@@ -35,7 +46,9 @@ pub(super) async fn search_objects(State(state): State<SharedState>, user: Princ
     if b.keys.len() > 5000 {
         return Err(AppError::bad("err-too-many-changes"));
     }
-    Ok(Json(search::objects(&state, &user, &b.keys.into_iter().collect(), vc.today, vc.tz, &ctx.lang).await?))
+    let mut r = search::objects(&state, &user, &b.keys.into_iter().collect(), vc.today, vc.tz, &ctx.lang).await?;
+    search::mark_read_only(&state, &user, &mut r).await?;
+    Ok(Json(r))
 }
 
 #[derive(Deserialize)]
