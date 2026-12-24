@@ -122,12 +122,13 @@ fn prio(p: Option<i64>) -> String {
     .into()
 }
 
-/// The reminders as one value: "" none, the minutes before the entry for a single plain one, else a text naming them
+/// The reminders as one value: "" none, the minutes before the entry for a single plain one (its text empty or the
+/// entry's `title`, as `events::build_valarm` writes it), else a text naming them
 /// exactly ("=…": only compared, never written).
-fn alarm(alarms: &[Alarm], end: bool) -> String {
+fn alarm(alarms: &[Alarm], title: &str, end: bool) -> String {
     match alarms {
         [] => String::new(),
-        [a] if a.at.is_none() && a.related_end == end && a.minutes >= 0 && a.repeat == 0 && a.proximity.is_empty() && matches!(a.action.as_str(), "" | "DISPLAY") && (a.description.is_empty()) => a.minutes.to_string(),
+        [a] if a.at.is_none() && a.related_end == end && a.minutes >= 0 && a.repeat == 0 && a.proximity.is_empty() && matches!(a.action.as_str(), "" | "DISPLAY") && (a.description.is_empty() || a.description.trim() == title.trim()) => a.minutes.to_string(),
         many => format!("={}", serde_json::to_string(&many.iter().map(|a| (&a.action, a.minutes, a.related_end, a.at, a.repeat, a.duration_minutes, &a.proximity, &a.attendees, &a.attach)).collect::<Vec<_>>()).unwrap_or_default()),
     }
 }
@@ -160,7 +161,7 @@ fn event_fields(d: &EventDetail) -> Fields {
         ("source", format!("{}/{}", d.principal, d.cal_id)),
         ("color", d.color.trim().to_lowercase()),
         ("location", d.location.clone()),
-        ("alarm", alarm(&d.alarms, false)),
+        ("alarm", alarm(&d.alarms, &d.summary, false)),
         ("status", d.status.clone()),
         ("transp", d.transp.clone()),
         ("priority", prio(d.priority)),
@@ -176,7 +177,7 @@ fn task_fields(d: &TaskDetail) -> Fields {
         ("source", format!("{}/{}", d.principal, d.cal_id)),
         ("color", d.color.trim().to_lowercase()),
         ("location", d.location.clone()),
-        ("alarm", alarm(&d.alarms, d.due.is_some())),
+        ("alarm", alarm(&d.alarms, &d.summary, d.due.is_some())),
         // shown as open (the editor's tile), written only when chosen
         ("status", if d.status.is_empty() { "NEEDS-ACTION".into() } else { d.status.clone() }),
         ("priority", prio(d.priority)),
@@ -321,8 +322,8 @@ fn change_task(d: &TaskDetail, i: &mut TaskInput, p: &Patch, set: &BTreeMap<&str
         match *k {
             "title" => i.summary = v.to_string(),
             "date" if v.is_empty() => (i.due, i.due_all_day) = (None, true),
-            // a due time stays
-            "date" => i.due = Some(date(v)?.and_time(d.due.map(|x| x.time()).unwrap_or_default())),
+            // a due time stays; a task without a due date gets a whole day
+            "date" => (i.due, i.due_all_day) = (Some(date(v)?.and_time(d.due.map(|x| x.time()).unwrap_or_default())), d.due.is_none() || d.due_all_day),
             "color" => i.color = color(v)?,
             "location" => (i.location, i.geo) = (v.to_string(), None),
             "status" => i.status = v.to_string(),
@@ -437,7 +438,18 @@ async fn edit_event(state: &AppState, user: &Principal, at: (&str, &str, &str), 
 
 async fn edit_task(state: &AppState, user: &Principal, at: (&str, &str, &str), etag: &str, p: &Patch, asked: &BTreeMap<&str, &str>, tz: chrono_tz::Tz) -> AppResult<Option<(String, String, String)>> {
     let to = asked.get("source").map(|v| v.split_once('/').ok_or(AppError::NotFound)).transpose()?;
-    tasks::patch_task(state, user, at, etag, to, p.confirm, tz, |d, i| change_task(d, i, p, &differing(&task_fields(d), asked))).await
+    tasks::patch_task(state, user, at, etag, to, p.confirm, tz, |d, i| {
+        let mut set = differing(&task_fields(d), asked);
+        // a reminder counts from the due date, or from the start without one: a first (or no more) due date moves its anchor,
+        // so one that reads the same is written anew
+        if let (Some(day), Some(a)) = (set.get("date"), asked.get("alarm"))
+            && day.is_empty() == d.due.is_some()
+        {
+            set.insert("alarm", a);
+        }
+        change_task(d, i, p, &set)
+    })
+    .await
 }
 
 /// Deletes every entry in the version the form read (into the trash bin, as the editors do).

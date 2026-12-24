@@ -79,14 +79,17 @@
     const hint = [tr('js-bulk-hint'), F.series ? tr('js-bulk-series', { n: F.series }) : '', F.skipped ? tr('js-bulk-skipped', { n: F.skipped }) : ''].filter(Boolean).join(' ');
     w.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-labelledby="bulk-h"><form class="cardform mode-edit" autocomplete="off"><div class="body"><h2 class="bk-h" id="bulk-h">${esc(tr('js-bulk-h-' + kind, { n }))}</h2><p class="bk-p">${esc(hint)}</p><div class="bk-in"></div></div><footer class="dlg-acts">${P.dbtn('ghost danger', 'trash', tr('js-ct-delete'), 'data-del')}<span class="grow muted small" role="status"></span><i class="dsep"></i>${P.dbtn('second', 'x', tr('js-ct-cancel'), 'data-x', 'Esc')}${P.dbtn('btn-primary', 'check', tr('js-bulk-save'), 'data-save', P.MOD)}</footer></form></div>`;
     const inn = $('.bk-in', w), save = $('[data-save]', w), info = $('footer .grow', w), box = $('.box', w);
-    const foot = () => { save.disabled = !count(); info.textContent = count() ? tr('js-bulk-changes', { n: count() }) : tr('js-bulk-nochange'); };
+    // a category typed but not entered yet counts: Save takes it along
+    const typed = () => { const i = $('.cat-in', inn); return i ? i.value.replace(/,/g, '').trim() : ''; };
+    const open = () => !count() && !typed();
+    const foot = () => { save.disabled = open(); info.textContent = count() ? tr('js-bulk-changes', { n: count() }) : tr('js-bulk-nochange'); };
     // only the changed part is drawn again: a change comes with the click on the next control, which must still be there
     const redraw = (old, html, focus) => { const had = old.contains(document.activeElement), t = document.createElement('template'); t.innerHTML = html; const now = t.content.firstElementChild; old.replaceWith(now); foot(); if (had || focus) { const f = (focus && $(focus, now)) || $('input, select, textarea, .cpk-btn', now); if (f) f.focus({ preventScroll: true }); } };
     const redrawField = (k, focus) => redraw($(`[data-f="${k}"]`, inn), field(k), focus);
     const redrawCats = () => redraw($('.cat-in', inn).closest('.card'), cats(), '.cat-in');
     let busy = false;
     const end = () => { removeEventListener('keydown', onKey, true); w.remove(); if (back && back.isConnected) back.focus(); };
-    const leave = async () => { if (busy) return; if (!count() || await askYesNo(tr('js-discard-ask'), tr('js-yes'), tr('js-no'), false, 'check')) end(); };
+    const leave = async () => { if (busy) return; if (open() || await askYesNo(tr('js-discard-ask'), tr('js-yes'), tr('js-no'), false, 'check')) end(); };
     const onKey = e => { if (e.key !== 'Escape' || $('.ask:not(.sdlg-wrap)') || $('.cpk')) return; e.preventDefault(); e.stopPropagation(); leave(); };
     addEventListener('keydown', onKey, true);
     const set = (k, v, focus) => { if (F.fields[k] === v) delete ch[k]; else ch[k] = v; redrawField(k, focus); };
@@ -97,6 +100,12 @@
       if (t.classList.contains('mix') && !t.value && t.tagName !== 'SELECT') return;
       if ((t.type === 'time' || (t.type === 'date' && kind === 'event')) && !t.value) { redrawField(t.name); return; } // needs one: the old value back
       set(t.name, t.type === 'text' ? t.value.trim() : t.value);
+    });
+    // while typing: Save follows at once (a click on it must not find it still off), the field itself is drawn on `change`
+    inn.addEventListener('input', e => {
+      const t = e.target, k = t.name; if (t.tagName === 'SELECT') return;
+      if (k) { const v = t.type === 'text' ? t.value.trim() : t.value; if (v === F.fields[k] || (!v && (t.classList.contains('mix') || t.type === 'time' || (t.type === 'date' && kind === 'event')))) delete ch[k]; else ch[k] = v; t.closest('.field').classList.toggle('chg', has(k)); }
+      foot();
     });
     inn.addEventListener('focusin', e => { const m = e.target.classList.contains('mix') && $('.mixl', e.target.parentElement); if (m) m.hidden = true; });
     inn.addEventListener('focusout', e => { const m = e.target.classList.contains('mix') && $('.mixl', e.target.parentElement); if (m && !e.target.value) m.hidden = false; });
@@ -112,9 +121,10 @@
     });
     const val = (k, v) => k === 'color' && v ? `<i class="ct-sw" style="background:${esc(v)}"></i>` : esc(v === '' ? (OPT[k] ? opt(k, v) : k === 'color' ? tr('js-bulk-color-std') : k === 'alarm' ? alarmText(v) : tr('js-bulk-empty')) : k === 'source' ? srcText(v) : k === 'date' ? dfmt(P.parseYmd(v), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : OPT[k] || k === 'alarm' ? opt(k, v) : v.length > 60 ? v.slice(0, 60) + '…' : v);
     const send = (items, confirm) => P.send('/api/bulk/edit', 'POST', { kind, items, set: ch, add: [...ct.values()].filter(c => c.add).map(c => c.name), remove: [...ct.values()].filter(c => !c.add).map(c => c.name), confirm });
-    const working = on => { busy = on; box.toggleAttribute('aria-busy', on); $$('footer button', w).forEach(b => { b.disabled = on || (b === save && !count()); }); };
+    const working = on => { busy = on; box.toggleAttribute('aria-busy', on); $$('footer button', w).forEach(b => { b.disabled = on || (b === save && open()); }); };
     async function go() {
-      if (busy || !count()) return;
+      if (busy || open()) return;
+      if (typed()) { addCat(typed()); redrawCats(); if (!count()) return; } // all of them have it already
       const li = Object.keys(ch).map(k => `<li><span>${esc(lab(k))}</span><b>${val(k, ch[k])}</b></li>`).concat([...ct.values()].map(c => `<li><span>${esc(tr(c.add ? 'js-bulk-ask-add' : 'js-bulk-ask-rm'))}</span><b>${esc(c.name)}</b></li>`)).join('');
       if (!await askRich(tr('js-bulk-ask-' + kind, { n }), `<ul class="bk-list">${li}</ul>`, tr('js-bulk-yes'), tr('js-bulk-back'))) return;
       working(true); const stop = P.progress(300);

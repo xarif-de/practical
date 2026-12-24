@@ -122,6 +122,7 @@ async fn entries_of_every_kind_move_to_another_collection() {
     assert_eq!((&r["changed"], r["failed"].as_array().unwrap().len()), (&json!(2), 0), "{r}");
     let t = ics(a, "group.familie", &s.familie, "steuer").await.unwrap();
     assert!(t.contains("DUE;VALUE=DATE:20261102") && t.contains("PERCENT-COMPLETE:100") && t.contains("CATEGORIES:Haushalt"), "{t}");
+    assert!(ics(a, "group.familie", &s.familie, "irgendwann").await.unwrap().contains("DUE;VALUE=DATE:20261102"), "no due date before: a whole day");
     assert!(ics(a, "alice", &s.aufgaben, "steuer").await.is_none());
     let u = c.json(axum::http::Method::POST, &format!("/api/history/{}/undo", r["change"]), json!({ "confirm": true })).await;
     assert_eq!(u.status, StatusCode::OK, "{}", u.body);
@@ -188,4 +189,22 @@ async fn a_source_filter_keeps_one_collection_and_the_field_knows_the_values() {
     assert!(full.contains(&"Privat") && full.contains(&"Privat (Familie)"), "{v}");
     assert!(v["categories"].as_array().unwrap().iter().any(|x| x["name"] == "Haushalt" && x["task"] == 1), "{v}");
     assert_eq!(n(&c.get_json("/api/search?q=source:%22Privat%20(Familie)%22&all=1").await.ok().json()), [0, 0, 0]);
+}
+
+/// The stored reminder names its event (`DESCRIPTION`): two events' equal reminders are shared all the same.
+#[tokio::test]
+async fn equal_reminders_are_shared_whatever_the_titles() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let keys = [format!("alice/{}/zahnarzt", s.privat), format!("alice/{}/review", s.arbeit)];
+    let r = edit!(c, "event", keys, json!({ "set": { "alarm": "60" } }));
+    assert_eq!(r["changed"], 2, "{r}");
+    let f = c.json(axum::http::Method::POST, "/api/bulk/read", json!({ "kind": "event", "keys": keys })).await.ok().json();
+    assert_eq!(f["fields"]["alarm"], "60", "{f}");
+    // a task with only a start: its reminder counts from there, and from the due date once it gets one
+    s.app.put_ics("alice", &s.aufgaben, "beginn", &crate::testkit::vtodo("beginn", "Beginnt", "DTSTART;VALUE=DATE:20261101\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:Beginnt\nTRIGGER:-PT30M\nEND:VALARM")).await;
+    let r = edit!(c, "task", [format!("alice/{}/beginn", s.aufgaben)], json!({ "set": { "alarm": "30", "date": "2026-11-05" } }));
+    assert_eq!(r["changed"], 1, "{r}");
+    let t = ics(&s.app, "alice", &s.aufgaben, "beginn").await.unwrap();
+    assert!(t.contains("TRIGGER;RELATED=END:-PT30M"), "{t}");
 }

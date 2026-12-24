@@ -58,6 +58,7 @@ test('ticks, a form with shared and differing values, one save, one undo', async
   await expect(form.locator('h2').first()).toContainText('bearbeiten');
   await expect(form.locator('[data-save]')).toBeDisabled();
   await form.locator('[name=location]').fill('Bastei');
+  await expect(form.locator('[data-save]')).toBeEnabled(); // while the field still has the focus
   await form.locator('.cat-in').fill('Bulkprobe');
   await form.locator('.cat-in').press('Enter');
   await expect(form.locator('.tg.add')).toContainText('Bulkprobe');
@@ -98,4 +99,21 @@ test('contacts: the address book is a choice, two contacts are deleted and broug
   await expect(dlg.locator('[data-pick]')).toHaveCount(0);
   await page.locator('.toast-act').click();
   await expect(dlg.locator('[data-pick]')).toHaveCount(2);
+});
+
+test('Save takes along what is typed: the field with the focus, a category not entered yet', async ({ page }) => {
+  const dlg = await dialog(page, 'kontakt: albrecht');
+  await dlg.locator('[data-all=contact]').click();
+  await dlg.locator('[data-edit=contact]').click();
+  const form = page.locator('.ed.bulk'), ask = page.locator('.ask:not(.sdlg-wrap)');
+  await form.locator('[name=job]').fill('Leitung');
+  await form.locator('[data-save]').click();
+  await expect(ask.locator('.bk-list li')).toHaveText([/Position\s*Leitung/]);
+  await ask.locator('[data-a="0"]').click();
+  await form.locator('[data-undo=job]').click();
+  await expect(form.locator('[data-save]')).toBeDisabled();
+  await form.locator('.cat-in').fill('Getippt');
+  await form.locator('[data-save]').click();
+  await expect(ask.locator('.bk-list li')).toHaveText([/Getippt/]);
+  await ask.locator('[data-a="0"]').click();
 });
