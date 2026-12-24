@@ -10,8 +10,8 @@
 //!   counts as shared ([`prio`]).
 //! - A series is one entry: the change is for all of it (USER 2026-12-24). A new date moves it like drag and drop.
 //! - Entries are independent: one refused (changed meanwhile, end before start) is named with its reason, the others
-//!   are written. A write that needs a confirmation (a share: `AppError::ConfirmVisibility`, `ConfirmAlarms`) is
-//!   named apart ([`Done::ask`]), so the client can ask once for all of them and send those again.
+//!   are written. A write that needs a confirmation ([`events::Confirmed`]) is named apart ([`Done::ask`]) with its
+//!   question, so the client can ask once per question and send those again.
 //! - The caller holds the history guard: all entries are one change, undone in one step.
 
 use crate::domain::categories::key as cat_key;
@@ -87,9 +87,8 @@ pub struct Patch {
     pub add: Vec<String>,
     #[serde(default)]
     pub remove: Vec<String>,
-    /// the user confirmed what writing into a share means (`AppError::ConfirmVisibility`, `ConfirmAlarms`)
-    #[serde(default)]
-    pub confirm: bool,
+    #[serde(flatten)]
+    pub confirm: events::Confirmed,
 }
 
 /// What became of the entries.
@@ -296,8 +295,18 @@ fn change_event(d: &EventDetail, i: &mut EventInput, p: &Patch, set: &BTreeMap<&
             (start, to.map_or(last.and_time(from) + Duration::hours(1), |t| last.and_time(t)))
         } else {
             let start = from.map_or(d.start, |t| d.start.date().and_time(t));
-            // the beginning alone moves the event, its length stays
-            (start, to.map_or(start + (d.end - d.start), |t| d.end.date().and_time(t)))
+            let end = match to {
+                // the beginning alone moves the event, its length stays
+                None => start + (d.end - d.start),
+                // days long: its last day stays
+                Some(t) if d.end - d.start >= Duration::days(1) => d.end.date().and_time(t),
+                // else on the day it begins, over midnight where both times say so or it went over midnight before
+                Some(t) => {
+                    let same = start.date().and_time(t);
+                    if same < start && (from.is_some() || d.end.date() > d.start.date()) { same + Duration::days(1) } else { same }
+                }
+            };
+            (start, end)
         };
         // the exceptions name occurrences by their start: they follow it, as the editor sends them
         let follow = |v: &String| if d.all_day || v.get(11..16) == Some(d.start.format("%H:%M").to_string().as_str()) { format!("{}T{}", v.get(..10).unwrap_or(v), start.format("%H:%M:%S")) } else { v.clone() };
@@ -326,7 +335,8 @@ fn change_task(d: &TaskDetail, i: &mut TaskInput, p: &Patch, set: &BTreeMap<&str
             "date" => (i.due, i.due_all_day) = (Some(date(v)?.and_time(d.due.map(|x| x.time()).unwrap_or_default())), d.due.is_none() || d.due_all_day),
             "color" => i.color = color(v)?,
             "location" => (i.location, i.geo) = (v.to_string(), None),
-            "status" => i.status = v.to_string(),
+            // open is 0 %: `tasks::normalize` reads progress above that as "in process"
+            "status" => (i.status, i.percent) = (v.to_string(), if *v == "NEEDS-ACTION" { Some(0) } else { i.percent }),
             "priority" => i.priority = number(v),
             "class" => i.class = v.to_string(),
             "note" => i.description = v.to_string(),
@@ -433,7 +443,15 @@ pub async fn edit(state: &AppState, user: &Principal, kind: Kind, items: &[Item]
 async fn edit_event(state: &AppState, user: &Principal, at: (&str, &str, &str), etag: &str, p: &Patch, asked: &BTreeMap<&str, &str>, tz: chrono_tz::Tz) -> AppResult<Option<(String, String, String)>> {
     let day = asked.get("date").map(|v| date(v)).transpose()?;
     let to = asked.get("source").map(|v| v.split_once('/').ok_or(AppError::NotFound)).transpose()?;
-    events::patch_event(state, user, at, etag, day, to, p.confirm, tz, |d, i| change_event(d, i, p, &differing(&event_fields(d), asked))).await
+    events::patch_event(state, user, at, etag, day, to, p.confirm, tz, |d, i| {
+        let mut set = differing(&event_fields(d), asked);
+        // both times are one statement: an entry that has one of them already still gets both
+        if set.contains_key("from") || set.contains_key("to") {
+            set.extend(asked.iter().filter(|(k, _)| matches!(**k, "from" | "to")));
+        }
+        change_event(d, i, p, &set)
+    })
+    .await
 }
 
 async fn edit_task(state: &AppState, user: &Principal, at: (&str, &str, &str), etag: &str, p: &Patch, asked: &BTreeMap<&str, &str>, tz: chrono_tz::Tz) -> AppResult<Option<(String, String, String)>> {

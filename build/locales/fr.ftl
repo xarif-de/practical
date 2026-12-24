@@ -2453,7 +2453,7 @@ js-bulk-gone-task = { $n ->
    *[other] %n tâches supprimées.
 }
 js-bulk-undone = Annulé.
-js-bulk-undo-no = Quelque chose a changé depuis. Vérifiez et annulez sous « Modifications ».
+js-bulk-undo-no = Annulation impossible : quelque chose a changé depuis, ou des entrées sont dans un calendrier partagé avec vous. Vérifiez sous « Modifications ».
 js-bulk-al-before = %t avant
 js-bulk-al-own = réglage personnalisé
 js-bulk-color-std = hérité

@@ -165,8 +165,8 @@ async fn a_read_share_is_left_alone_and_a_write_share_asks_about_reminders() {
     let mut erin = a.login("erin").await;
     let keys = [format!("group.team/{}/plan", w.team_copy)];
     let r = edit!(erin, "event", keys, json!({ "set": { "alarm": "15", "location": "Saal" } }));
-    assert_eq!((&r["changed"], r["ask"].as_array().unwrap().len(), &r["ask_alarms"]), (&json!(0), 1, &json!(true)), "{r}");
-    let r = erin.json(axum::http::Method::POST, "/api/bulk/edit", json!({ "kind": "event", "items": r["ask"], "set": { "alarm": "15", "location": "Saal" }, "confirm": true })).await.ok().json();
+    assert_eq!((&r["changed"], r["ask"].as_array().unwrap().len(), &r["ask"][0]["q"]), (&json!(0), 1, &json!("confirm_alarms")), "{r}");
+    let r = erin.json(axum::http::Method::POST, "/api/bulk/edit", json!({ "kind": "event", "items": r["ask"], "set": { "alarm": "15", "location": "Saal" }, "confirm_alarms": true })).await.ok().json();
     assert_eq!(r["changed"], 1, "{r}");
     let t = ics(a, "bob", &w.team, "plan").await.unwrap();
     assert!(t.contains("LOCATION:Saal") && t.contains("Bobal"), "the owner's reminder stays: {t}");
@@ -207,4 +207,51 @@ async fn equal_reminders_are_shared_whatever_the_titles() {
     assert_eq!(r["changed"], 1, "{r}");
     let t = ics(&s.app, "alice", &s.aufgaben, "beginn").await.unwrap();
     assert!(t.contains("TRIGGER;RELATED=END:-PT30M"), "{t}");
+}
+
+/// Both times are one statement, whatever an entry has already; over midnight and days long are kept apart.
+#[tokio::test]
+async fn both_times_give_every_entry_the_same_span() {
+    let s = seed().await;
+    let (mut c, a) = (s.app.login("alice").await, &s.app);
+    for (id, from, to) in [("a", "20261103T080000", "20261103T100000"), ("b", "20261103T130000", "20261103T140000"), ("n", "20261103T220000", "20261104T020000"), ("l", "20261103T080000", "20261105T170000")] {
+        a.put_ics("alice", &s.privat, id, &vevent(id, id, &format!("DTSTART;TZID=Europe/Berlin:{from}\nDTEND;TZID=Europe/Berlin:{to}"))).await;
+    }
+    let key = |id: &str| format!("alice/{}/{id}", s.privat);
+    let span = async |c: &mut crate::testkit::Client, id: &str| {
+        let d = c.get_json(&format!("/api/events/{}", key(id))).await.ok().json();
+        format!("{} {}", &d["start"].as_str().unwrap()[8..16], &d["end"].as_str().unwrap()[8..16])
+    };
+    let r = edit!(c, "event", [key("a"), key("b"), key("n"), key("l")], json!({ "set": { "from": "09:00", "to": "10:00" } }));
+    assert_eq!(r["changed"], 4, "{r}");
+    assert_eq!([span(&mut c, "a").await, span(&mut c, "b").await, span(&mut c, "n").await, span(&mut c, "l").await], ["03T09:00 03T10:00", "03T09:00 03T10:00", "03T09:00 03T10:00", "03T09:00 05T10:00"]);
+    edit!(c, "event", [key("a")], json!({ "set": { "from": "22:00", "to": "01:30" } }));
+    assert_eq!(span(&mut c, "a").await, "03T22:00 04T01:30");
+    edit!(c, "event", [key("a")], json!({ "set": { "to": "23:00" } }));
+    assert_eq!(span(&mut c, "a").await, "03T22:00 03T23:00");
+}
+
+/// Occurrences changed on their own that the edit would drop are asked about as such; a yes to another question does not count.
+#[tokio::test]
+async fn losing_changed_occurrences_is_its_own_question() {
+    let s = seed().await;
+    let (mut c, a) = (s.app.login("alice").await, &s.app);
+    let one = vevent("tage", "Tage", "DTSTART;VALUE=DATE:20261102\nDTEND;VALUE=DATE:20261103\nRRULE:FREQ=WEEKLY;COUNT=4");
+    let both = one.replacen("END:VCALENDAR", "BEGIN:VEVENT\r\nUID:tage\r\nDTSTAMP:20260101T000000Z\r\nRECURRENCE-ID;VALUE=DATE:20261109\r\nSUMMARY:Anders\r\nDTSTART;VALUE=DATE:20261110\r\nDTEND;VALUE=DATE:20261111\r\nEND:VEVENT\r\nEND:VCALENDAR", 1);
+    a.put_ics("alice", &s.privat, "tage", &both).await;
+    let key = format!("alice/{}/tage", s.privat);
+    let r = edit!(c, "event", [key], json!({ "set": { "from": "09:00", "to": "10:00" }, "confirm_visibility": true, "confirm_alarms": true }));
+    assert_eq!((&r["changed"], &r["ask"][0]["q"], &r["ask"][0]["lost"]), (&json!(0), &json!("confirm_series"), &json!(1)), "{r}");
+    assert!(ics(a, "alice", &s.privat, "tage").await.unwrap().contains("Anders"));
+}
+
+#[tokio::test]
+async fn a_task_in_progress_can_be_set_open_again() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    s.app.put_ics("alice", &s.aufgaben, "halb", &crate::testkit::vtodo("halb", "Halb", "STATUS:IN-PROCESS\nPERCENT-COMPLETE:50")).await;
+    let r = edit!(c, "task", [format!("alice/{}/halb", s.aufgaben)], json!({ "set": { "status": "NEEDS-ACTION" } }));
+    assert_eq!(r["changed"], 1, "{r}");
+    let t = ics(&s.app, "alice", &s.aufgaben, "halb").await.unwrap();
+    assert!(t.contains("STATUS:NEEDS-ACTION") && !t.contains("PERCENT-COMPLETE"), "{t}");
 }

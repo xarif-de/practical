@@ -275,12 +275,24 @@ pub(crate) async fn restore_or_say(state: &AppState, source: &crate::state::Auth
     }
 }
 
+/// What the user confirmed for a write that asks first (`AppError::ConfirmVisibility`, `ConfirmAlarms`, `ConfirmSeries`):
+/// each on its own, a yes to one question answers no other.
+#[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
+pub struct Confirmed {
+    #[serde(default)]
+    pub confirm_visibility: bool,
+    #[serde(default)]
+    pub confirm_alarms: bool,
+    #[serde(default)]
+    pub confirm_series: bool,
+}
+
 /// One entry of a change to many (`bulk::edit`): `date` moves the whole event to that start day as the views' drag and
 /// drop does (`shift_ics`: rule, exceptions and overrides follow), then `change` alters the event as the editor reads it
 /// (false: nothing else to change), then `target` moves it into that calendar. Written once, in the version `etag`
 /// names. The key it has afterwards (home, calendar, object id); None: it already was as asked, nothing written.
 #[allow(clippy::too_many_arguments)]
-pub async fn patch_event(state: &AppState, user: &Principal, (p, c, object_id): (&str, &str, &str), etag: &str, date: Option<NaiveDate>, target: Option<(&str, &str)>, confirmed: bool, tz: chrono_tz::Tz, change: impl FnOnce(&EventDetail, &mut EventInput) -> AppResult<bool>) -> AppResult<Option<(String, String, String)>> {
+pub async fn patch_event(state: &AppState, user: &Principal, (p, c, object_id): (&str, &str, &str), etag: &str, date: Option<NaiveDate>, target: Option<(&str, &str)>, confirmed: Confirmed, tz: chrono_tz::Tz, change: impl FnOnce(&EventDetail, &mut EventInput) -> AppResult<bool>) -> AppResult<Option<(String, String, String)>> {
     let cal = collections::ensure_calendar(state, user, p, c, Need::Read).await?;
     collections::ensure_writable(state, &cal).await?;
     let existing = state.collections().object(&cal, object_id).await?;
@@ -296,7 +308,7 @@ pub async fn patch_event(state: &AppState, user: &Principal, (p, c, object_id): 
     let moved = if days == 0 { None } else { Some(CalendarObject::import(&shift_ics(&existing.get_ics(), days, None, tz)?, None)?) };
     let now = moved.as_ref().unwrap_or(&existing);
     let d = detail_of(now, &cal, object_id, tz, false)?;
-    let mut input = EventInput { rrule: d.rrule.clone(), exdates: d.exdates.clone(), rdates: d.rdates.clone(), confirm_series: confirmed, confirm_visibility: confirmed, confirm_alarms: confirmed, ..input_of(&d, tz) };
+    let mut input = EventInput { rrule: d.rrule.clone(), exdates: d.exdates.clone(), rdates: d.rdates.clone(), confirm_series: confirmed.confirm_series, confirm_visibility: confirmed.confirm_visibility, confirm_alarms: confirmed.confirm_alarms, ..input_of(&d, tz) };
     let edited = change(&d, &mut input)?;
     let to = match target {
         Some((tp, tc)) => Some(collections::ensure_calendar(state, user, tp, tc, Need::Read).await?).filter(|t| (t.owner(), t.id()) != (cal.owner(), cal.id())),
@@ -310,8 +322,8 @@ pub async fn patch_event(state: &AppState, user: &Principal, (p, c, object_id): 
     }
     let obj = if edited { rewritten(&cal, object_id, now, &input, tz)? } else { CalendarObject::import(&now.get_ics(), None)? };
     let dest = to.as_ref().unwrap_or(&cal);
-    confirm_alarms(dest, !input.alarms.is_empty(), confirmed)?;
-    confirm_visibility(dest, &obj, confirmed)?;
+    confirm_alarms(dest, !input.alarms.is_empty(), confirmed.confirm_alarms)?;
+    confirm_visibility(dest, &obj, confirmed.confirm_visibility)?;
     let Some(to) = to else {
         state.collections().put_object(&cal, object_id, obj, true, Some(etag)).await?;
         return Ok(Some((p.to_string(), c.to_string(), object_id.to_string())));

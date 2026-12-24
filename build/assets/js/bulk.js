@@ -32,9 +32,11 @@
     done();
   }
 
+  let opening = false;
   P.bulkEdit = async (kind, keys, done) => {
-    const back = document.activeElement;
-    const [form, vals] = await Promise.all([P.req('/api/bulk/read', { method: 'POST', json: { kind, keys }, wait: 300 }), P.req('/api/search/values')]);
+    if (opening || $('.ed.bulk')) return; // a double click: one form
+    const back = document.activeElement; opening = true;
+    const [form, vals] = await Promise.all([P.req('/api/bulk/read', { method: 'POST', json: { kind, keys }, wait: 300 }), P.req('/api/search/values')]).finally(() => { opening = false; });
     if (!P.tell(form).ok) return;
     const F = form.data, n = F.items.length, ch = {}, ct = new Map(); // ct: key → { name, add }
     if (!n) { toast(tr('js-bulk-skipped', { n: F.skipped }), true); return; }
@@ -120,7 +122,7 @@
       else if ('color' in d) window.colorPicker.open(b, { title: tr('js-bulk-h-' + kind, { n }), value: cur('color') || '', inherit: { hex: '#8e8e93', text: tr('js-bulk-color-std'), mixed: true }, self: { list: [] }, once: true, onDelete: () => set('color', '', '[data-color]'), onPick: v => { set('color', v); } });
     });
     const val = (k, v) => k === 'color' && v ? `<i class="ct-sw" style="background:${esc(v)}"></i>` : esc(v === '' ? (OPT[k] ? opt(k, v) : k === 'color' ? tr('js-bulk-color-std') : k === 'alarm' ? alarmText(v) : tr('js-bulk-empty')) : k === 'source' ? srcText(v) : k === 'date' ? dfmt(P.parseYmd(v), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : OPT[k] || k === 'alarm' ? opt(k, v) : v.length > 60 ? v.slice(0, 60) + '…' : v);
-    const send = (items, confirm) => P.send('/api/bulk/edit', 'POST', { kind, items, set: ch, add: [...ct.values()].filter(c => c.add).map(c => c.name), remove: [...ct.values()].filter(c => !c.add).map(c => c.name), confirm });
+    const send = (items, flags) => P.send('/api/bulk/edit', 'POST', { ...flags, kind, items, set: ch, add: [...ct.values()].filter(c => c.add).map(c => c.name), remove: [...ct.values()].filter(c => !c.add).map(c => c.name) });
     const working = on => { busy = on; box.toggleAttribute('aria-busy', on); $$('footer button', w).forEach(b => { b.disabled = on || (b === save && open()); }); };
     async function go() {
       if (busy || open()) return;
@@ -128,11 +130,18 @@
       const li = Object.keys(ch).map(k => `<li><span>${esc(lab(k))}</span><b>${val(k, ch[k])}</b></li>`).concat([...ct.values()].map(c => `<li><span>${esc(tr(c.add ? 'js-bulk-ask-add' : 'js-bulk-ask-rm'))}</span><b>${esc(c.name)}</b></li>`)).join('');
       if (!await askRich(tr('js-bulk-ask-' + kind, { n }), `<ul class="bk-list">${li}</ul>`, tr('js-bulk-yes'), tr('js-bulk-back'))) return;
       working(true); const stop = P.progress(300);
-      const r = await send(F.items, false), rs = [];
-      if (P.tell(r).ok) {
+      const rs = [];
+      // each question once for all entries it is about; a yes sends those again with its flag, and they may raise the next
+      const round = async (items, flags) => {
+        const r = await send(items, flags); if (!P.tell(r).ok) return;
         rs.push(r.data);
-        if (r.data.ask.length && await askYesNo(tr(r.data.ask_alarms ? 'js-bulk-share-alarm' : 'js-bulk-share', { n: r.data.ask.length }), tr('js-req-vis-save'), tr('js-req-vis-back'), true)) { const r2 = await send(r.data.ask, true); if (P.tell(r2).ok) rs.push(r2.data); }
-      }
+        for (const q of ['confirm_series', 'confirm_alarms', 'confirm_visibility']) {
+          const of = r.data.ask.filter(a => a.q === q); if (!of.length) continue;
+          const text = q === 'confirm_series' ? tr('js-req-series-lost', { n: of.reduce((a, x) => a + x.lost, 0) }) : tr(q === 'confirm_alarms' ? 'js-bulk-share-alarm' : 'js-bulk-share', { n: of.length });
+          if (await askYesNo(text, tr('js-req-vis-save'), tr('js-req-vis-back'), true)) await round(of.map(({ key, etag }) => ({ key, etag })), { ...flags, [q]: true });
+        }
+      };
+      await round(F.items, {});
       stop(); working(false);
       if (rs.length) { end(); told('done', kind, rs, done); }
     }

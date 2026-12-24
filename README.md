@@ -42,7 +42,7 @@ PractiCal and RustiCal.
 <td valign="top">
 
 🔎 **Powerful search across everything**<br>
-One search box for events, contacts and tasks — with dates, prefixes and a search history.
+One search box for events, contacts and tasks — with dates, filters, a search history, and changes to many hits at once.
 
 </td>
 <td valign="top">

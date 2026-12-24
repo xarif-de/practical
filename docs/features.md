@@ -399,8 +399,37 @@ One search field covers events, contacts and tasks. It understands dates, and it
 
 <img src="images/25-search.webp" alt="One search box for events, contacts and tasks, with results from all three." width="100%">
 
-To search only one kind, start with a prefix: `event:`, `contact:` or `task:`. The drop-down shows the top 5 hits
-per kind. The full result dialog shows up to 200 hits per kind.
+The **+** button in the search field inserts a filter. You can also type them:
+
+| Filter | Finds |
+| --- | --- |
+| `event:`, `contact:`, `task:` | Only this kind. It goes first |
+| `category:Work` | Entries with this category, from all years. Several categories must all match |
+| `source:Private` | Entries in this calendar or address book. Several sources are alternatives |
+
+After `category:` and `source:`, the field suggests the values you have. A name with a space needs quotes, and the
+suggestion adds them: `source:"Team East"`.
+
+The drop-down shows the top 5 hits per kind. Press Enter for the full result dialog. It shows up to 200 hits per kind,
+and up to 2,000 with a category or source filter.
+
+### Change many entries at once
+
+In the result dialog, tick the entries you want to change. Shift+click ticks a range, and each kind has buttons to
+select all or none. Then choose **Edit**.
+
+The form shows the values that all entries share. Where they differ, it says "various", and nothing changes unless you
+enter a value. What you enter applies to every ticked entry. Categories are different: you add or remove single ones, and
+the others stay. The bin deletes all ticked entries.
+
+- PractiCal lists your changes and asks before it saves.
+- The whole edit is one step in the [change history](#change-history). The message after saving offers an undo.
+- A change to a series applies to the whole series.
+- An entry that cannot be changed is named with the reason. The others are saved.
+- Read-only entries show a lock instead of a tick box.
+- Recurrence, attendees, links and files are not part of the form, nor are a contact's name, phone numbers, email
+  addresses and birthday.
+- A category's other rule settings, such as a reminder, are not applied here. Its colour shows at once.
 
 ## Colours
 

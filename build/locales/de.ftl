@@ -2446,7 +2446,7 @@ js-bulk-gone-task = { $n ->
    *[other] %n Aufgaben gelöscht.
 }
 js-bulk-undone = Rückgängig gemacht.
-js-bulk-undo-no = Seitdem hat sich etwas geändert. Unter „Änderungen“ kannst du es prüfen und rückgängig machen.
+js-bulk-undo-no = Rückgängig ging nicht: Seitdem hat sich etwas geändert, oder Einträge liegen in einem mit dir geteilten Kalender. Unter „Änderungen“ kannst du es prüfen.
 js-bulk-al-before = %t vorher
 js-bulk-al-own = eigene Einstellung
 js-bulk-color-std = vom Kalender geerbt

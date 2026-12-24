@@ -269,9 +269,9 @@
     list.addEventListener('click', async e => {
       const c = e.target.closest('[data-pick]');
       if (c) {
-        const i = +c.dataset.pick, on = c.checked, from = e.shiftKey && lastPick != null && its[lastPick] && its[lastPick].kind === its[i].kind ? lastPick : i;
+        const i = +c.dataset.pick, on = c.checked, last = lastPick && e.shiftKey ? its.findIndex((x, n) => x.key === lastPick && x.kind === its[i].kind && $(`[data-pick="${n}"]`, list)) : -1, from = last < 0 ? i : last;
         for (let k = Math.min(from, i); k <= Math.max(from, i); k++) if ($(`[data-pick="${k}"]`, list)) { if (on) picked.add(its[k].key); else picked.delete(its[k].key); }
-        lastPick = i; keepScroll(); refocus(`[data-pick="${i}"]`); return;
+        lastPick = its[i].key; keepScroll(); refocus(`[data-pick="${i}"]`); return;
       }
       const b = e.target.closest('.gh button'); if (!b) return;
       const [act, kind] = Object.entries(b.dataset)[0], k = CATS.find(x => x[0] === kind)[1];

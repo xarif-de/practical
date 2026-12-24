@@ -328,7 +328,7 @@ fn input_of(d: TaskDetail) -> TaskInput {
 /// One task of a change to many (`bulk::edit`), as `events::patch_event`: `change` alters it, `target` moves it into that
 /// calendar. The key it has afterwards; None: it already was as asked, nothing written.
 #[allow(clippy::too_many_arguments)]
-pub async fn patch_task(state: &AppState, user: &Principal, (p, c, object_id): (&str, &str, &str), etag: &str, target: Option<(&str, &str)>, confirmed: bool, tz: chrono_tz::Tz, change: impl FnOnce(&TaskDetail, &mut TaskInput) -> AppResult<bool>) -> AppResult<Option<(String, String, String)>> {
+pub async fn patch_task(state: &AppState, user: &Principal, (p, c, object_id): (&str, &str, &str), etag: &str, target: Option<(&str, &str)>, confirmed: events::Confirmed, tz: chrono_tz::Tz, change: impl FnOnce(&TaskDetail, &mut TaskInput) -> AppResult<bool>) -> AppResult<Option<(String, String, String)>> {
     let cal = collections::ensure_calendar(state, user, p, c, Need::Read).await?;
     collections::ensure_writable(state, &cal).await?;
     let existing = state.collections().object(&cal, object_id).await?;
@@ -337,7 +337,7 @@ pub async fn patch_task(state: &AppState, user: &Principal, (p, c, object_id): (
         return Err(AppError::conflict("err-changed-task"));
     }
     let d = get_task(state, user, p, c, object_id, tz).await?;
-    let mut i = TaskInput { confirm_visibility: confirmed, confirm_alarms: confirmed, ..input_of(d.clone()) };
+    let mut i = TaskInput { confirm_visibility: confirmed.confirm_visibility, confirm_alarms: confirmed.confirm_alarms, ..input_of(d.clone()) };
     let edited = change(&d, &mut i)?;
     let to = match target {
         Some((tp, tc)) => Some(collections::ensure_calendar(state, user, tp, tc, Need::Read).await?).filter(|t| (t.owner(), t.id()) != (cal.owner(), cal.id())),
@@ -351,8 +351,8 @@ pub async fn patch_task(state: &AppState, user: &Principal, (p, c, object_id): (
     }
     let obj = if edited { rewritten(&existing, &mut i, tz)? } else { CalendarObject::import(&existing.get_ics(), None)? };
     let dest = to.as_ref().unwrap_or(&cal);
-    events::confirm_alarms(dest, !i.alarms.is_empty(), confirmed)?;
-    events::confirm_visibility(dest, &obj, confirmed)?;
+    events::confirm_alarms(dest, !i.alarms.is_empty(), confirmed.confirm_alarms)?;
+    events::confirm_visibility(dest, &obj, confirmed.confirm_visibility)?;
     let Some(to) = to else {
         state.collections().put_object(&cal, object_id, obj, true, Some(etag)).await?;
         return Ok(Some((p.to_string(), c.to_string(), object_id.to_string())));

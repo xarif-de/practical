@@ -2449,7 +2449,7 @@ js-bulk-gone-task = { $n ->
    *[other] %n tasks deleted.
 }
 js-bulk-undone = Undone.
-js-bulk-undo-no = Something has changed since. Check and undo it under “Changes”.
+js-bulk-undo-no = Could not undo: something has changed since, or entries are in a calendar shared with you. Check it under “Changes”.
 js-bulk-al-before = %t before
 js-bulk-al-own = own setting
 js-bulk-color-std = inherited

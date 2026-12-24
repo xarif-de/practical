@@ -46,9 +46,9 @@ pipeline live there. This file covers only what rustdoc does not. Line 1 of ever
 - `js/**`, `css/**` = parts of app.js / style.css, order = src/bundle.rs `BUNDLES` (a new part must be listed there).
   app.js: core.js, prefetch.js, req.js, combo.js, IIFE(shell/base, settings-pages, settings-views, settings-sharing, settings-connect, popovers-stream), IIFE(colors/picker,
   fields, optimise), calendar.js, `practical.editorInit = function` (editor/setup … wiring, 18 parts; runs at load
-  and again after GET /editor), search.js, contacts.js, tasks.js, settings.js, IIFE(onboarding/steps, guide).
+  and again after GET /editor), search-fill.js, bulk.js, search.js, contacts.js, tasks.js, settings.js, IIFE(onboarding/steps, guide).
   style.css: base, frame, grid, chrome, dialogs, generic, views, icon-buttons, card-form, reminders, recurrence,
-  editor-cards, links-location, tasks, settings, connect, onboarding, color-picker, color-optimiser. A Wrap part is a
+  editor-cards, links-location, bulk, tasks, settings, connect, onboarding, color-picker, color-optimiser. A Wrap part is a
   fragment of one function scope (no script alone): `onboarding/guide.js` uses `ST` and the helpers that
   `onboarding/steps.js` declares, and declaring either twice breaks the join.
 - Others: history.js/.css (/history only, after app.js) · sw.js (service worker, Web Push) · theme.js (colour
@@ -74,7 +74,9 @@ Client-side rules (the server side of each feature is in the module docs):
 | view configs | domain/views.rs, routes/api/views_api.rs, shell/settings-views.js, routes/more.rs | `practical_view_config` (migr. 27; own table: prefs autosave rewrites its row) JSON `ViewConfig{year,countdown: Marks{rules,share,adopt},vacation{days,rules,share,people}}`; Rule = categories (any of; [] = any) ∧ cals (None = user's OWN cals incl. groups; canonical `owner/id`); `Rule::applies` (own/offered scope, cancelled never); no row → `from_legacy` (old vacation cols); offered rules apply ONLY to the sharer's own calendars the viewer sees (`Active::matches`); first match wins (own, then adopted); GET/PUT /api/views (PUT validates, prunes adopt/people to current sharers); planner `span.u` `--u` + icon, legend per rule; vacation lanes per shared person; countdown dedup per series, reads year+1 (`year_data(…, countdown_ahead)`); legend only rules that mark a day |
 | sharing | shell/settings-sharing.js, combo.js, req.js `writer` `o.confirm`, editor/visibility.js | share in two steps (`GET /api/sharee` names whom — someone found by an address and unlisted by id as that address, no id —, then the POST; group members only for members); suggestions (`/api/sharee/suggest`) in the share field and a group's new-member field, never a list of everyone; a 422 `{code:"confirm-visibility",level}` asks and resends with `confirm_visibility`; other copy rules = 422 text in the error line, never the 409 question |
 | colours | js/colors/* | optimiser constants/levels in optimise.js; calendars, holidays, user-picked colours never move |
-| search | search.js | debounce 180 ms, aborts stale requests, keeps answers 30 s; drop-down ≤5/kind ≤10, dialog ≤200/kind |
+| search | search.js | debounce 180 ms, aborts stale requests, keeps answers 30 s; drop-down ≤5/kind ≤10, dialog ≤200/kind (2000 with category:/source:, `all=max` = "select all") |
+| search filters | search-fill.js (`practical.searchFill`), domain/search/query.rs `split_filters` | + button + value list; GET /api/search/values (kept 60 s); same collection name twice → `name (label)` |
+| one change to many | bulk.js (`practical.bulkEdit`), domain/bulk.rs, routes/api/bulk_api.rs | ticks in search.js `openAll`; read (merge, etags) → edit/delete under one history guard = one undo; only changed fields written; `patch_event`/`patch_task`/`save_contact`; category rules (templates, locks) are client-side and NOT applied; max 2000 |
 | title templates | editor/templates.js | new events only; ≥2 letters, 200 ms; ≤3 offers; the date stays the dialog's; UNTIL/EXDATE/RDATE/PARTSTAT/ACKNOWLEDGED not copied |
 | contacts | contacts.js | sort in the client (`localStorage.ctSort`/`ctDesc`) |
 | push | sw.js, settings.js | logout ends this browser's subscription |

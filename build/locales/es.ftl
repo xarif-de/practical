@@ -2451,7 +2451,7 @@ js-bulk-gone-task = { $n ->
    *[other] %n tareas eliminadas.
 }
 js-bulk-undone = Deshecho.
-js-bulk-undo-no = Algo ha cambiado desde entonces. Compruébalo y deshazlo en «Cambios».
+js-bulk-undo-no = No se pudo deshacer: algo ha cambiado desde entonces, o hay entradas en un calendario compartido contigo. Compruébalo en «Cambios».
 js-bulk-al-before = %t antes
 js-bulk-al-own = ajuste propio
 js-bulk-color-std = heredado
