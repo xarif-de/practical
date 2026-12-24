@@ -208,20 +208,21 @@ pub async fn move_to_calendar(state: &AppState, user: &Principal, (p, c, object_
 /// overrides' reminders follow). Everything that refuses the copy is asked before the source is touched.
 pub(crate) async fn transfer(state: &AppState, (source, object_id, existing): (&crate::state::Authorized, &str, &CalendarObject), target: &crate::state::Authorized, obj: CalendarObject, shift: Duration, tz: chrono_tz::Tz) -> AppResult<String> {
     let uid = existing.get_uid().to_string();
-    // a live object with the UID there, under any name: the same event already is in the target
-    if state.collections().objects(target).await?.iter().any(|(_, o)| o.get_uid() == uid) {
-        return Err(AppError::conflict("err-move-uid"));
-    }
-    // through a share, what the share would refuse the copy for (`CopyRule`), before the source is touched: a refusal
-    // after its deletion would delete and restore it, and a sync round between the two would delete it remotely
-    if !target.is_own() {
-        match state.collections().uid_holder(target, &uid).await? {
-            // the owner keeps the UID in the trash, which a sharee never revives
-            Some((_, true)) => return Err(AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-move-owner-trash", args: vec![] })),
-            // live, but hidden from the sharee (the scan above saw every object it shows)
-            Some((_, false)) => return Err(AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-share-foreign-uid", args: vec![] })),
-            None => {}
+    // who holds the UID there, before the source is touched: a refusal after its deletion would delete and restore it, and
+    // a sync round between the two would delete it remotely. One indexed query, not a read of the whole calendar: 150
+    // events into one of 2,900 took 8.9 s with that read (2026-12-24)
+    match state.collections().uid_holder(target, &uid).await? {
+        // live under any name: the same event already is in the target; through a share it may be hidden from the sharee
+        Some((id, false)) => {
+            return Err(if target.is_own() || state.collections().object(target, &id).await.is_ok() {
+                AppError::conflict("err-move-uid")
+            } else {
+                AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-share-foreign-uid", args: vec![] })
+            });
         }
+        // the owner keeps the UID in the trash, which a sharee never revives (`CopyRule`)
+        Some((_, true)) if !target.is_own() => return Err(AppError::Rejected(axum::http::StatusCode::UNPROCESSABLE_ENTITY, crate::error::Msg { key: "err-move-owner-trash", args: vec![] })),
+        _ => {}
     }
     // a trashed one holds the UID too (`Collections::id_of_uid`, own calendars): overwritten under its id, so it comes back
     // as this event; else a name no object of the target has, live or trashed, parseable or not (as the uploader names

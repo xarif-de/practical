@@ -18,8 +18,9 @@
 .sd-list .gh-b { display: flex; gap: 4px; } .sd-list .pk .cb { display: grid; place-items: center; } .sd-list .pk .cb label { display: grid; place-items: center; width: 100%; height: 100%; min-height: 28px; cursor: pointer; } .sd-list .pk .cb input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); cursor: pointer; } .sd-list .pk .cb .ico { width: 15px; height: 15px; color: var(--fg-3); }
 .sd-list.scrolling .pk .cb { pointer-events: none; }
 @media (max-width: 560px) { .sd-list .gh button:not(.go) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .sd-list .gh button { padding: 4px 7px; } }
+@media (max-width: 560px) { .ed.bulk footer > .grow { color: transparent; white-space: nowrap; overflow: hidden; } } /* no room for the count beside three buttons: read out only, Save shows the state */
 /* the form for many entries: over the dialog it was opened from (.ask, 60), under a question */
-.ed.bulk { z-index: 60; } .ed.bulk .box { container-type: inline-size; }
+.ed.bulk { z-index: 60; } .ed.bulk .box { container-type: inline-size; display: flex; overflow: hidden; } .ed.bulk form { flex: 1; min-width: 0; display: flex; flex-direction: column; } .ed.bulk .body { flex: 1; min-height: 0; overflow-y: auto; } .ed.bulk footer { position: static; } /* the footer below the scrolling part, not over it: it half covered a button (axe target-size) */
 .bulk .bk-h { margin: 0; font: 600 20px/1.2 var(--font-display); } .bulk .bk-p { margin: 4px 0 12px; font-size: 13px; color: var(--fg-2); } .bulk .bk-title { margin-bottom: 12px; }
 .bulk .cardform .field > textarea { min-height: 60px; } .bulk .cardform .field .fa { grid-area: acts; display: inline-flex; }
 .bulk .cardform .mix::placeholder { color: var(--fg-3); font-style: italic; opacity: 1; } .bulk .cardform select.mix { color: var(--fg-3); font-style: italic; } .bulk .cardform select.mix option { font-style: normal; color: var(--fg); }
