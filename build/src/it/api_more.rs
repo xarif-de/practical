@@ -425,7 +425,10 @@ async fn a_save_keeps_org_units_apple_groups_and_year_less_birthdays() {
     let d = c.get_json(&path).await.ok().json();
     assert_eq!((d["birthday"].as_str(), d["dates"][0]["label"].as_str(), d["emails"][0]["group"].as_str()), (Some("--03-15"), Some("Anniversary"), Some("item1")));
     let table = c.get("/contacts?view=table").await;
-    assert!(table.ok().body.contains(">15.03.<") && !table.body.contains("1604"));
+    let page = &table.ok().body;
+    assert!(page.contains(">15.03.<"), "the birthday without a year");
+    // the date itself, not a bare "1604": the random address book id in every row may hold that
+    assert!(!page.contains("15.03.1604") && !page.contains("1604-03-15"), "the placeholder year shows");
     c.json(Method::PUT, &path, d).await.ok();
     let vcf = c.get_json(&format!("{path}/vcf")).await.ok().body.clone();
     // unchanged lines as stored (`ical::stabilize`): Apple's `type=INTERNET` and date form stay
