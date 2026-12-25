@@ -15,6 +15,8 @@
 # registry) + rust-dev-mbx (/vol: mbx store /vol/mbx, this checkout's target /vol/targets/<container> = /target);
 # cargo runs through mbx (E2E_CARGO=mbx, E2E_TARGET_DIR=/target). Own container names (practical-vm-…, not
 # rust-dev-…): a recreate never touches a rust-dev container of the same checkout.
+# On the Mac `build-disk` may keep the content of rust-dev-mbx on an external disk (same volume name, a second cache of
+# its own) and restart the container when the place changes: what /vol needs is made at every call (PREP), not once.
 # Heavy lock: a run holds ~/.cache/practical-e2e/heavy.lock (flock on the host: flock does not cross the VM mount) for
 # its whole duration, so the runs of all worktrees queue host-wide. Nested calls (PRACTICAL_HEAVY_LOCK=1) and --serve
 # do not lock again. Never wrap a vm.sh call in the lock by hand: it would wait for itself.
@@ -88,13 +90,17 @@ ENVS=""
 for k in $(awk 'BEGIN { for (k in ENVIRON) if (k ~ /^(E2E_|BENCH_|CHAOS_|A11Y_|COMPARE_)/ || k ~ /^(SHOTS|SEED_PORT|DEV_USER|DB)$/) print k }') ${E2E_VM_ENV:-}; do
   case "$k" in E2E_TARGET_DIR|E2E_NATIVE|E2E_CARGO|E2E_SCCACHE|E2E_VM_*) ;; *) ENVS="$ENVS -e $k" ;; esac
 done
+# /vol's part of this checkout (argument: the container's name): target dir, /target, and the store's budget by the size
+# of its disk (MBX_BUDGET overrides) — every container of the fleet collects the same store
+PREP='set -e; mkdir -p "/vol/targets/$0"; ln -sfn "/vol/targets/$0" /target
+  B=30GiB; if [ "$(df -Pk /vol | awk "NR == 2 { print \$2 }")" -ge 1000000000 ]; then B=200GiB; fi'
 TTY=""; if [ -t 0 ] && [ -t 1 ]; then TTY="-it"; fi
 case "$PWD/" in "$REPO"/*) WD=$PWD ;; *) WD=$REPO ;; esac
 
 if [ -n "$SERVE" ]; then
   # dev server: a container of its own with the published port; ~/.cache/practical-dev and DB's dir at their host paths
   DEV="$HOME/.cache/practical-dev"; mkdir -p "$DEV"
-  OPTS="$OPTS -v $DEV:$DEV"
+  OPTS="$OPTS -v $DEV:$DEV -e MBX_BUDGET=${MBX_BUDGET:-}"
   if [ -n "${DB:-}" ]; then
     D="$(cd "$(dirname "$DB")" && pwd -P)"
     case "$D/" in "$HOME/") echo "vm.sh: DB $DB: put it in a directory of its own (e.g. ~/.cache/practical-dev), not \$HOME itself" >&2; exit 2 ;;
@@ -103,7 +109,8 @@ if [ -n "$SERVE" ]; then
   fi
   # shellcheck disable=SC2086 # split on purpose
   exec docker run --rm --init $TTY --name "$NAME-serve" -p "127.0.0.1:$SERVE:$SERVE" --ulimit nofile=65536:65536 \
-    --shm-size=1g $OPTS $ENVS -w "$WD" "$IMAGE" sh -c 'mkdir -p "/vol/targets/$0" && ln -sfn "/vol/targets/$0" /target && exec "$@"' "$NAME" "$@"
+    --shm-size=1g $OPTS $ENVS -w "$WD" "$IMAGE" sh -c "$PREP"'
+      export MBX_GC_MAX_TOTAL_SIZE="${MBX_BUDGET:-$B}"; exec "$@"' "$NAME" "$@"
 fi
 
 SPEC="$(printf '%s\n' "$IMAGE" $OPTS | shasum | cut -c1-12)"
@@ -113,12 +120,12 @@ if [ "$(docker inspect -f '{{index .Config.Labels "practical.vm"}}' "$NAME" 2>/d
   # shellcheck disable=SC2086
   docker run -d --init --name "$NAME" --label "practical.vm=$SPEC" --ulimit nofile=65536:65536 --shm-size=2g \
     $OPTS -w "$REPO" "$IMAGE" sleep infinity >/dev/null
-  docker exec "$NAME" sh -c 'mkdir -p "/vol/targets/$1" && ln -sfn "/vol/targets/$1" /target && mbx settings set gc.max_total_size "$2" >/dev/null' \
-    sh "$NAME" "${MBX_BUDGET:-30GiB}"
   echo "vm.sh: container $NAME created ($IMAGE)" >&2
 elif [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" != true ]; then
   docker start "$NAME" >/dev/null
 fi
+BUDGET=$(docker exec "$NAME" sh -c "$PREP"'; echo "$B"' "$NAME")
+ENVS="$ENVS -e MBX_GC_MAX_TOTAL_SIZE=${MBX_BUDGET:-$BUDGET}"
 if [ -n "${BUILT:-}" ]; then # former images (one a container of another checkout still uses: docker refuses, kept)
   for old in $(docker image ls --format '{{.Repository}}:{{.Tag}}' practical-e2e-vm); do
     [ "$old" = "$IMAGE" ] || docker image rm "$old" >/dev/null 2>&1 || true

@@ -25,7 +25,8 @@ Where code lives: the Rust API doc (`mise run doc`, starts at `build/src/main.rs
   (e2e/vm/Dockerfile: rust:<channel>-bookworm + toolchain of rust-toolchain.toml, Node 24.7.0, Playwright's Chromium
   + OS deps, fonts-inter, mbx, watchexec; built on first use ~2 min); container `practical-vm-<checkout dir>` (warm,
   kept); volumes `rust-dev-cargo`, `rust-dev-mbx` (fleet layout: mbx store + target `/vol/targets/practical-vm-<dir>`
-  = `/target`). Mounted at host paths: checkout, git common dir (ro), `~/.cache/practical-e2e` → reports and
+  = `/target`; on the Mac `build-disk` may keep that volume's content on an external disk, same name, own cache: first run
+  after a switch is cold). Mounted at host paths: checkout, git common dir (ro), `~/.cache/practical-e2e` → reports and
   bench dirs land there; ref/out dirs elsewhere fail. The mise tasks delegate; cargo.sh, build-server.sh, gate.sh,
   seed.sh (stage 1 = docker on the host first), bench.mjs re-exec themselves; global-setup.mjs refuses a
   host Playwright. Ports are the container's own (no clash between worktrees, none published). Every vm.sh run holds
