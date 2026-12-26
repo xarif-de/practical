@@ -106,7 +106,8 @@ fn planned(body: &str) -> i64 {
     body[at..].split('<').next().unwrap().parse().unwrap()
 }
 
-/// The vacation planner's bridge-day list
+/// The vacation planner's bridge-day list. The running year's leaves out the days before today (the real clock), so the
+/// tests ask for one far ahead: 2099, whose dates from March on fall on the weekdays of 2026.
 fn bridges(body: &str) -> &str {
     let at = body.find("class=\"ybox brg\"").unwrap_or_else(|| panic!("no bridge box: {body}"));
     &body[at..at + body[at..].find("</ul>").unwrap()]
@@ -118,17 +119,17 @@ async fn hiding_public_holidays_in_the_filter_keeps_the_days_off() {
     let app = &s.app;
     // Mon 16.–Fri 20.11.2026 over Buß- und Bettag (Wed 18.11., DE-SN): 4 vacation days, plus the seed's 26.–30.10. (5)
     app.put_ics("alice", &s.privat, "nov", &vevent("nov", "Urlaub Herbst", "DTSTART;VALUE=DATE:20261116\nDTEND;VALUE=DATE:20261121\nCATEGORIES:Urlaub")).await;
-    // 2027: a holiday on a Tuesday → the Monday is a bridge day
-    crate::domain::holidays::cache_put_for_test(&app.state, "DE", "DE-SN", 2027, "public2-de", &json!([{ "start": "2027-06-01", "end": "2027-06-01", "name": "Testfeiertag", "kind": "public", "nationwide": true, "source": "test", "regions": [] }]).to_string()).await;
+    // 2099: a holiday on a Tuesday → the Monday is a bridge day
+    crate::domain::holidays::cache_put_for_test(&app.state, "DE", "DE-SN", 2099, "public2-de", &json!([{ "start": "2099-06-02", "end": "2099-06-02", "name": "Testfeiertag", "kind": "public", "nationwide": true, "source": "test", "regions": [] }]).to_string()).await;
     let mut c = app.login("alice").await;
-    let (y26, y27) = ("/calendar?view=vacation&date=2026-10-14", "/calendar?view=vacation&date=2027-03-01");
+    let (y26, y99) = ("/calendar?view=vacation&date=2026-10-14", "/calendar?view=vacation&date=2099-03-01");
     assert_eq!(planned(&c.get(y26).await.ok().body.clone()), 9);
-    assert!(bridges(&c.get(y27).await.ok().body.clone()).contains("Testfeiertag"));
+    assert!(bridges(&c.get(y99).await.ok().body.clone()).contains("Testfeiertag"));
     assert_eq!(c.json(Method::POST, "/settings/holiday-display", json!({ "public": false })).await.status, StatusCode::NO_CONTENT);
     let off = c.get(y26).await.ok().body.clone();
     assert!(!off.contains("class=\"bar hol\""), "the filter hides the holiday lane");
     assert_eq!(planned(&off), 9, "Buß- und Bettag stays a day off");
-    assert!(bridges(&c.get(y27).await.ok().body.clone()).contains("Testfeiertag"), "the bridge day stays");
+    assert!(bridges(&c.get(y99).await.ok().body.clone()).contains("Testfeiertag"), "the bridge day stays");
 }
 
 #[tokio::test]
@@ -138,16 +139,16 @@ async fn a_whole_country_is_off_on_nationwide_holidays_only() {
     let mut p = crate::domain::prefs::get(&app.state.db, "alice").await.unwrap();
     p.public_regions = Some("DE".into());
     crate::domain::prefs::set(&app.state.db, "alice", &p).await.unwrap();
-    // two Thursdays after the fixture's today: one holiday in all of Germany, one in Bavaria only
-    crate::domain::holidays::cache_put_for_test(&app.state, "DE", "", 2026, "public2-de", &json!([
-        { "start": "2026-12-24", "end": "2026-12-24", "name": "Landesweiter Testtag", "kind": "public", "nationwide": true, "source": "test", "regions": [] },
-        { "start": "2026-11-19", "end": "2026-11-19", "name": "Bayerischer Testtag", "kind": "public", "nationwide": false, "source": "test", "regions": ["DE-BY"] }
+    // two Thursdays: one holiday in all of Germany, one in Bavaria only
+    crate::domain::holidays::cache_put_for_test(&app.state, "DE", "", 2099, "public2-de", &json!([
+        { "start": "2099-12-24", "end": "2099-12-24", "name": "Landesweiter Testtag", "kind": "public", "nationwide": true, "source": "test", "regions": [] },
+        { "start": "2099-11-19", "end": "2099-11-19", "name": "Bayerischer Testtag", "kind": "public", "nationwide": false, "source": "test", "regions": ["DE-BY"] }
     ]).to_string()).await;
-    app.put_ics("alice", &s.privat, "nov", &vevent("nov", "Urlaub Herbst", "DTSTART;VALUE=DATE:20261116\nDTEND;VALUE=DATE:20261121\nCATEGORIES:Urlaub")).await;
+    app.put_ics("alice", &s.privat, "nov", &vevent("nov", "Urlaub Herbst", "DTSTART;VALUE=DATE:20991116\nDTEND;VALUE=DATE:20991121\nCATEGORIES:Urlaub")).await;
     let mut c = app.login("alice").await;
-    let v = c.get("/calendar?view=vacation&date=2026-10-14").await.ok().body.clone();
+    let v = c.get("/calendar?view=vacation&date=2099-10-14").await.ok().body.clone();
     assert!(v.contains("title=\"Bayerischer Testtag (BY)\""), "the lane still shows it: {v}");
-    assert_eq!(planned(&v), 10, "26.–30.10. (5) + 16.–20.11. (5): a Bavarian holiday is no day off in all of Germany");
+    assert_eq!(planned(&v), 5, "16.–20.11. (5): a Bavarian holiday is no day off in all of Germany");
     let b = bridges(&v);
     assert!(b.contains("Landesweiter Testtag") && !b.contains("Bayerischer Testtag"), "{b}");
 }
