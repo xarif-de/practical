@@ -337,3 +337,10 @@
   const settingsSaved = () => ($('.settings') || {}).dataset?.tSaved || '';
   draw(false);
   addEventListener('hashchange', () => { if (location.hash === '#colors') draw(true); });
+  // entries changed while the page shows (another device, the form for many entries over it: js/bulk.js) or, by that form,
+  // anywhere in the settings (the count on the start page). Nothing came back (offline): the list stays, the next draw asks again
+  let drawT;
+  document.addEventListener('rustical:change', e => {
+    if (location.hash !== '#colors' && !(e.detail || {}).bulk) return;
+    clearTimeout(drawT); drawT = setTimeout(async () => { if ((await load()).length) draw(false); else practical.colorsStale(); }, 150);
+  });

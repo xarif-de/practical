@@ -209,7 +209,8 @@
   /* ---- "all results": every hit, filtered by kind; the period switch searches events of every year (a category
      filter always does: the server ignores the switch then, so it shows "all years" and cannot be turned back).
      `keys`: exactly these entries (a colours-page row's, POST /api/search/objects) until the text is changed.
-     `back`: what gets the focus when it closes (the top bar's field unless an opener elsewhere names itself). ---- */
+     `back`: what gets the focus when it closes (the top bar's field unless an opener elsewhere names itself); a function
+     where the opener's list may be drawn again meanwhile. ---- */
   function openAll(v, back, keys) {
     close();
     const w = document.createElement('div'); w.className = 'ask sdlg-wrap';
@@ -248,7 +249,7 @@
       spanShow();
       try { const r = only() ? await fetchKeys(keys, mine.signal) : await fetchQ(v2, much ? 'max' : '1', mine.signal, span); if (mine !== c2) return; d = r; if (cat !== 'all' && !d.totals[CATS.find(c => c[0] === cat)[1]]) cat = 'all'; paint(); } catch (_) {}
     }
-    const end = () => { removeEventListener('keydown', key, true); w.remove(); (back && back.isConnected ? back : q).focus(); };
+    const end = () => { removeEventListener('keydown', key, true); w.remove(); const b = typeof back === 'function' ? back() : back; (b && b.isConnected ? b : q).focus(); };
     const choose = it => { if (!it) return; record(inp.value, it.t); end(); q.value = inp.value; close(); open(it.t); };
     const key = e => {
       // a dialog over this one (the form for many entries, a question) and the filter list take the keys themselves

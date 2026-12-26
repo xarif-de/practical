@@ -414,7 +414,7 @@
       if (e.key === 'e') { e.preventDefault(); const t = list[deckI]; if (t) open(key(t)); }
     };
     markAct();
-    if (deck && view === 'deck' && !document.activeElement.closest('input, select, textarea')) deck.focus();
+    if (deck && view === 'deck' && !$('.ask') && !document.activeElement.closest('input, select, textarea')) deck.focus(); // never from under a dialog
   }
 
   main.addEventListener('click', e => {
@@ -448,22 +448,32 @@
      render of that address brings the data, the counter and the finished total; the parts of the page this
      does not carry over (filter, columns, rules, presets, snaps, calendars) must be unchanged, else it
      navigates after all (a star's aria-pressed is no part of it: js/filter-pins.js changes it in place). Then the page
-     starts again as after a load (nothing picked, first deck card). */
+     starts again as after a load (nothing picked, first deck card). `stay`: written elsewhere on the page (js/bulk.js), so
+     the pick, the deck card and an editor in edit mode stay, one that only shows its task shows it as it is now; no answer:
+     the page stays as it is, without a word (a message would take the form's undo away). */
   const fixedOf = d => ['#calfilter', '#tk-colpop', '#edform select[name=calendar]'].map(x => ((d.querySelector(x) || {}).innerHTML || '').replace(/ aria-pressed="\w+"/g, '')).concat(['category-rules-data', 'alarm-presets-data', 'alarm-snaps-data'].map(x => (d.getElementById(x) || {}).textContent)).join('\u0001');
   const FIXED = fixedOf(document);
   let reloads = 0;
-  async function reload(hash = '') {
+  async function reload(hash = '', stay = false) {
     const u = url(), n = ++reloads;
     let doc = null, data = null;
     const r = await practical.req(u, { headers: { Accept: 'text/html' }, as: 'text', wait: 300 });
     if (n !== reloads) return;
-    if (!r.ok) { practical.tell(r); return; } // the page stays as it is; a session that ended goes to the login (practical.req)
+    if (!r.ok) { if (!stay) practical.tell(r); return; } // the page stays as it is; a session that ended goes to the login (practical.req)
     try { doc = new DOMParser().parseFromString(r.data, 'text/html'); data = JSON.parse(doc.getElementById('tasks-data').textContent); } catch (_) { doc = null; }
-    if (!doc || !data || fixedOf(doc) !== FIXED) { location.href = u + hash; return; }
+    if (stay ? !data : !doc || !data || fixedOf(doc) !== FIXED) { if (!stay) location.href = u + hash; return; }
     $('#tasks-data').textContent = doc.getElementById('tasks-data').textContent;
     $('#task-count').textContent = doc.getElementById('task-count').textContent;
     root.dataset.doneTotal = doc.getElementById('taskroot').dataset.doneTotal;
     setData(data); loading = null;
+    if (stay) {
+      deckI = Math.max(0, Math.min(deckI, TASKS.length - 1));
+      const at = k => { const t = k && (find(k) || TASKS.find(x => key(x).endsWith(k.slice(k.lastIndexOf('/'))))); return t ? key(t) : k; }; // moved to another calendar: under its own name there
+      const was = cur; act = at(act); if (was) cur = held = at(was);
+      renderIdle(); fit();
+      if (was && !await rusticalEd.again(was, cur) && n === reloads) { act = cur = null; held = undefined; markAct(); fit(); }
+      return;
+    }
     if (location.href !== u) history.pushState(null, '', u);
     deckI = 0; pick = null; act = cur = null; held = undefined; wantNew = false;
     start();
@@ -572,6 +582,7 @@
     if (!showAct()) { setView('groups'); showAct(); } // this view cannot show it: the list can
   }
   window.rusticalTasks = { reveal };
+  document.addEventListener('rustical:change', e => { if ((e.detail || {}).bulk === 'task') reload('', true); });
   addEventListener('popstate', () => location.reload());
 
   // the start, also after an in-place reload: back from a save in the docked pane, show what was saved

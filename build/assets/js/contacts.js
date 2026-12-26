@@ -11,7 +11,7 @@
      intent to switch (practical.intent: hover, focus, press) and put in the page while hidden, so the click itself only
      switches (a hover-fetched table parsed on the click took 270 ms instead of 172 at 4x CPU, measured). `has[v]`: the
      view's entries are in the page. */
-  let activeKey = null;
+  let activeKey = null, news = 0; // news: how often many contacts changed at once (below)
   const panels = $('.panels', wrap), tbody = $('.sheet tbody', wrap), table0 = wrap.classList.contains('view-table');
   const has = { list: !table0, table: table0 }, loading = {};
   const partUrl = v => { const u = new URL('/contacts/part', location.href), abs = new URLSearchParams(location.search).get('abs'); u.searchParams.set('view', v); if (abs) u.searchParams.set('abs', abs); return u.href; };
@@ -21,9 +21,12 @@
     let l = loading[v];
     if (!l) {
       l = loading[v] = { quiet, p: (async () => {
-        const u = partUrl(v); let html = await practical.prefetched(u);
-        if (html !== null && !/^(<tr |<section |$)/.test(html)) html = null; // a prefetch sent on to the login page: ask again (req tells why)
-        if (html === null && !quiet) { const r = practical.tell(await practical.req(u, { as: 'text', wait: 300 })); if (r.ok) html = r.data; }
+        const u = partUrl(v); let html, g;
+        do {
+          g = news; html = await practical.prefetched(u);
+          if (html !== null && !/^(<tr |<section |$)/.test(html)) html = null; // a prefetch sent on to the login page: ask again (req tells why)
+          if (html === null && !quiet) { const r = practical.tell(await practical.req(u, { as: 'text', wait: 300 })); if (r.ok) html = r.data; }
+        } while (html !== null && g !== news); // asked for before they changed: again
         if (html === null) return false;
         if (!has[v]) arrive(v, html);
         return true;
@@ -97,10 +100,11 @@
   const MONTHS = Array.from({ length: 12 }, (_, i) => dfmt(new Date(2000, i, 1), { month: 'long' }));
   const initial = v => { const c = v.normalize('NFD').charAt(0).toUpperCase(); return /\p{L}/u.test(c) ? c : '#'; };
   // a contact's sort keys, from its list entry or — the list not in the page — its table row (contacts_rows.html `keys`)
-  const recs = $$(table0 ? 'tr[data-key]' : '.panels li[data-key]', wrap).map(el => {
+  const read = () => $$(table0 ? 'tr[data-key]' : '.panels li[data-key]', wrap).map(el => {
     const d = el.dataset, name = d.name.trim(), md = d.bday.match(/(\d{2})-(\d{2})$/);
     return { key: d.key, li: table0 ? null : el, tr: table0 ? el : null, g: null, given: `${d.given || name} ${d.family}`.trim(), family: `${d.family || name} ${d.given}`.trim(), bday: md ? `${md[1]}-${md[2]}` : '', email: d.email.trim().toLowerCase() };
   });
+  let recs = read();
   // the entries of the view that came later to their contacts: the first of each key (one pass, not one search per contact)
   const attach = () => {
     const of = new Map(); $$(table0 ? '.panels li[data-key]' : 'tr[data-key]', wrap).forEach(el => { if (!of.has(el.dataset.key)) of.set(el.dataset.key, el); });
@@ -278,6 +282,34 @@
     if (!current || KEY(current) !== key) await open(key); const li = $(`.list li[data-key="${CSS.escape(key)}"]`, wrap); if (li) li.scrollIntoView({ block: 'center' });
   }
   window.rusticalContacts = { reveal };
+  // many contacts changed at once through the search (js/bulk.js): the page again for its entries (with their sort keys), its count
+  // and its "no contacts", the other view from /contacts/part where it is here; order, filter, columns, pick and place stay. The contact
+  // beside them, unless it is being edited, as it is now; gone: the empty form. No answer: all stays, without a word (a message
+  // would take the form's undo away)
+  document.addEventListener('rustical:change', async e => {
+    if ((e.detail || {}).bulk !== 'contact') return;
+    const n = ++news, base = table0 ? 'table' : 'list', side = table0 ? 'list' : 'table', ask = u => practical.req(u, { headers: { Accept: 'text/html' }, as: 'text', wait: 300 });
+    const pu = new URL(partUrl(base)); pu.pathname = '/contacts';
+    const [page, part] = await Promise.all([ask(pu.href), has[side] ? ask(partUrl(side)) : null]);
+    if (n !== news || !page.ok || (part && !part.ok)) return;
+    const doc = new DOMParser().parseFromString(page.data, 'text/html'), now = doc.getElementById('contacts'); if (!now) return;
+    const places = [$('.main'), $('.sheetwrap', wrap)].map(x => [x, x.scrollTop]);
+    $$('.lpanel, .placeholder', panels).concat($$('tr[data-key]', tbody)).forEach(x => x.remove());
+    const put = (v, html) => (v === 'list' ? panels : tbody).insertAdjacentHTML('afterbegin', html);
+    put(base, $$(table0 ? 'tr[data-key]' : '.lpanel', now).map(x => x.outerHTML).join(''));
+    const none = $('.placeholder', now); if (none) panels.insertAdjacentHTML('beforeend', none.outerHTML);
+    if (part) put(side, part.data); else if (has[side]) { has[side] = false; if (wrap.classList.contains('view-table') !== table0) load(side); } // it came while this was on its way: once more
+    $('#ct-count').textContent = doc.getElementById('ct-count').textContent;
+    recs = read(); attach(); applyListFields(); applyCols(); resort(); places.forEach(([x, y]) => { x.scrollTop = y; });
+    const at = k => { const r = k && (recs.find(x => x.key === k) || recs.find(x => x.key.endsWith(k.slice(k.lastIndexOf('/'))))); return r ? r.key : k; }; // moved to another book: under its own name there
+    const was = current && !det.hidden ? KEY(current) : null, key = at(was), on = key && $(`.list li[data-key="${CSS.escape(key)}"]`, wrap); if (on) on.classList.add('on');
+    markRow(activeKey = at(activeKey));
+    if (!was) return;
+    const r = await practical.req('/api/contacts/' + key), pick = activeKey;
+    if (n !== news || det.hidden || !current || KEY(current) !== was || !form.classList.contains('mode-view')) return;
+    if (r.ok) show(r.data); else if (r.kind !== 'notfound') return; else if (wide()) show(null); else { det.classList.remove('on'); det.hidden = true; }
+    if (pick !== key) markRow(activeKey = pick); // the table's picked row is another one
+  });
   // the work an ended session left unsaved (practical.keep above) comes back before anything else is opened
   const kept = practical.unstash('ct');
   if (kept) { show(kept.d); if (kept.isNew) { f.key.value = f.etag.value = ''; form.classList.add('new'); } mode('edit'); baseline = ''; updateButtons(); toast(tr('js-req-restored')); }

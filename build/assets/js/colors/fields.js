@@ -70,8 +70,18 @@
   const byHue = (a, b) => { const x = hueKey(a), y = hueKey(b); for (let i = 0; i < 3; i++) if (Math.abs(x[i] - y[i]) > 1e-9) return x[i] - y[i]; return 0; };
   // rows of a group: origin, name, count (most first), colour
   const order = (a, b) => coll.compare(a.cal || '', b.cal || '') || coll.compare(a.name || '', b.name || '') || b.keys.length - a.keys.length || byHue(a.hex, b.hex);
+  // a button of the list as something that outlives a redraw (its entries, its block, its colour), and the button that stands for it now
+  const spotOf = b => { const i = (b.closest('[data-row]') || b).dataset; return i.row || i.i ? { s: rows[+(i.row || i.i)], act: b.dataset.act } : i.opt ? { opt: i.opt } : { hex: (offers[+i.o] || {}).hex }; };
+  const spotNow = w => {
+    if (w.opt) return $(`[data-opt="${w.opt}"]`, list);
+    if (!w.s) return $(`[data-o="${offers.findIndex(p => p.hex === w.hex)}"]`, list);
+    const n = rows.findIndex(x => x.kind === w.s.kind && x.keys.some(k => w.s.keys.includes(k)));
+    return $(`[data-row="${n}"] [data-act="${w.act}"]`, list) || $(`[data-row="${n}"] [data-act], [data-i="${n}"]`, list);
+  };
+  let drawn = '';
   const draw = async force => {
     const src = await load(force), pal = palette(src);
+    const a = document.activeElement, was = a && a !== list && list.contains(a) ? spotOf(a) : null;
     rows = merge(src.filter(s => !isEntry(s) || hasOwn(s))); // an entry that shows its category's or calendar's colour has none of its own
     // what the picker offers: most used first, then name, colour; a row recolours everything of its colour
     offers = pal.map(p => { const own = p.src.filter(s => !isEntry(s) || hasOwn(s)); return { ...p, text: srcText(own.length ? own : p.src) }; }).sort((a, b) => b.src.length - a.src.length || coll.compare(a.text, b.text) || byHue(a.hex, b.hex));
@@ -94,11 +104,14 @@
     const group = k => { const idx = rows.map((s, i) => [s, i]).filter(([s]) => s.kind === k || (k === 'holiday' && s.kind === 'school'));
       if (k !== 'holiday') idx.sort((x, y) => order(x[0], y[0]));
       return idx.length ? `<div class="label">${esc(tr('js-color-g-' + k))}</div><div class="group">${idx.map(([s, i]) => row(s, i)).join('')}</div>` : ''; };
-    list.innerHTML = BLOCKS.map(([view, kinds]) => { const inner = kinds.map(group).join('');
+    const html = BLOCKS.map(([view, kinds]) => { const inner = kinds.map(group).join('');
         return inner && view ? `<div class="cfo-block"><h2>${esc(tr('js-cfo-block-' + view))}</h2><button type="button" class="cfo-opt" data-opt="${view}">✦ ${esc(tr('js-cfo-btn'))}</button></div>${inner}` : inner; }).join('')
       + `<div class="label">${esc(tr('js-color-g-offer', { n: pal.length }))}</div><div class="group">${offers.map((p, i) => { const body = `<span class="swatch" style="background:${p.hex}"></span><span>${esc(p.text)}</span><span class="val"><code>${p.hex}</code>`;
         return p.src.some(x => x.editable) ? `<button type="button" class="cell link" data-o="${i}">${body}<span class="chev">›</span></span></button>` : `<div class="cell">${body}</span></div>`; }).join('')}</div>`;
+    if (html === drawn) return; // the same list: the focus, an open question's way back to it and the scroll stay
+    list.innerHTML = drawn = html;
     const v = $('#v-colors'); if (v) v.textContent = pal.length;
+    if (was) { const b = spotNow(was); if (b) b.focus({ preventScroll: true }); }
   };
   let offers = [];
   // one element's colour: collections, events and tasks through /api/colors, a category into its rule
@@ -134,7 +147,7 @@
     const act = e.target.closest('[data-act]');
     if (act) {
       const s = rows[+act.closest('[data-row]').dataset.row];
-      if (act.dataset.act === 'search') { if (practical.searchAll) practical.searchAll(tr('js-color-q-' + s.kind, { name: s.name }), act, s.keys); }
+      if (act.dataset.act === 'search') { if (practical.searchAll) { const at = spotOf(act); practical.searchAll(tr('js-color-q-' + s.kind, { name: s.name }), () => spotNow(at) || $('.back', page), s.keys); } }
       else if (act.dataset.act === 'delete') dropRow(s);
       else open(act, { title: s.name || '–', sub: kindText(s.kind) + (s.keys.length > 1 ? ' · ' + tr('js-color-count', { n: s.keys.length }) : ''), what: label(s), value: s.color, inherit: parentRow(s), self: { kind: s.kind, keys: s.keys }, onDelete: () => dropRow(s), onPick: async v => { if (await setRow(s, v)) s.color = v; draw(true); } });
       return;

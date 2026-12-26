@@ -262,15 +262,19 @@
     const catPanel = $('#categories');
     if (catPanel) {
       const t = catPanel.dataset, list = $('#cat-list'), h = practical.esc, ico = practical.ico;
-      let scope = 'event', edKind = null, edChain = Promise.resolve(), cur = [];
+      let scope = 'event', old = false, edKind = null, edChain = Promise.resolve(), cur = [];
       const ruleUrl = n => (scope === 'task' ? '/tasks' : '/calendar') + '?rule=' + encodeURIComponent(n) + '&back=' + encodeURIComponent('/settings#categories');
       const edUrl = k => '/editor?kind=' + k;
       const btn = (act, icon, label) => `<button type="button" class="btn icon-btn" data-act="${act}" title="${h(label)}" aria-label="${h(label)}">${ico(icon)}</button>`;
-      // `want`: [name, button] to focus afterwards (a renamed or deleted row's), else the focused one found again
+      // `want`: [name, button] to focus afterwards (a renamed or deleted row's), else the focused one found again;
+      // `quiet`: nobody asked for it, so a request that fails, or brings what is shown, leaves the list as it is
+      let asked = 0, got = 0, drawn = ''; // an answer older than the one shown is not drawn over it
       const SECTIONS = ['own', 'write', 'read'];
-      const load = async want => {
+      const load = async (want, quiet) => {
         const first = scope === 'event' && catsFirst; catsFirst = null;
-        let d; if (first) d = await first; else { const r = practical.tell(await practical.req('/api/categories?others=1&scope=' + scope)); d = r.ok ? r.data : []; }
+        let d; if (first) d = await first; else { const of = scope, no = ++asked, r = await practical.req('/api/categories?others=1&scope=' + scope); if (quiet && of !== scope) return; if (quiet && !r.ok) { old = true; return; } d = practical.tell(r).ok ? r.data : [];
+          if (no < got) { if (quiet) return; d = cur; } else got = no; }
+        const sig = scope + JSON.stringify(d); if (quiet && sig === drawn) return; drawn = sig;
         cur = d;
         if (scope === 'event') $('#cat-total').textContent = d.length;
         // the button the closed editor or question gave the focus back to, found again in the new rows
@@ -287,7 +291,7 @@
         // one block per section that has a category: own (groups' included), write shares, read-only (domain::categories::Section)
         list.innerHTML = d.length ? SECTIONS.map(sec => { const rows = d.filter(c => (c.section || 'own') === sec); return rows.length ? `<div class="label">${h(tr('js-cat-sec-' + sec))}</div><div class="group">${rows.map(cell).join('')}</div>` : ''; }).join('')
           : `<div class="group"><div class="cell noic"><span class="muted">${h(t.tNone)}</span></div></div>`;
-        if (back) { const r = $$('[data-name]', list).find(x => x.dataset.name === back[0]); const b = r && ($(`[data-act="${back[1]}"]`, r) || $('[data-act]', r)); if (b) b.focus(); }
+        if (back) { const r = $$('[data-name]', list).find(x => x.dataset.name === back[0]); const b = r && ($(`[data-act="${back[1]}"]`, r) || $('[data-act]', r)); if (b) b.focus({ preventScroll: !!quiet }); }
       };
       // the calendars carrying a category (GET /api/categories/where) and the dialog's line on who else a choice touches
       const where = async name => { const r = practical.tell(await practical.req('/api/categories/where?scope=' + scope + '&name=' + encodeURIComponent(name))); return r.ok ? r.data : null; };
@@ -366,7 +370,7 @@
         const b = e.target.closest('[data-act]'), row = b && b.closest('[data-name]'); if (!row || b.disabled) return;
         const name = row.dataset.name, act = b.dataset.act;
         if (act === 'rule') { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); openRule(name); }
-        else if (act === 'search') { if (practical.searchAll) practical.searchAll(tr('js-cat-q-' + scope, { cat: /\s/.test(name) ? `"${name}"` : name }), b); }
+        else if (act === 'search') { if (practical.searchAll) practical.searchAll(tr('js-cat-q-' + scope, { cat: /\s/.test(name) ? `"${name}"` : name }), () => b.isConnected ? b : $$('[data-name]', list).filter(x => x.dataset.name === name).map(x => $('[data-act="search"]', x))[0]); }
         else if (act === 'delete') edit(name, true);
         else if (act === 'rename') edit(name, false);
         else if (act === 'adopt') adopt(name, b.dataset.who, b.dataset.label);
@@ -382,6 +386,16 @@
       // a rule kept over a lost session (the editor's practical.keep → stash on this path): its editor loads at once and takes
       // the rule back itself (js/editor/wiring.js, unstash)
       const k0 = ['event', 'task'].find(k => practical.stashed('ed-' + k));
+      // entries changed: the counts follow at once while the page shows and after the form for many entries (js/bulk.js: the count on
+      // the start page too), else when the page is opened
+      let oldT;
+      const recount = async () => {
+        if (!old) return; old = false; load(null, true);
+        if (scope !== 'event') { const r = await practical.req('/api/categories?others=1&scope=event'); if (r.ok) $('#cat-total').textContent = r.data.length; }
+      };
+      const shown = () => location.hash === '#categories';
+      document.addEventListener('rustical:change', e => { old = true; if (shown() || (e.detail || {}).bulk) { clearTimeout(oldT); oldT = setTimeout(recount, 150); } });
+      addEventListener('hashchange', () => { if (shown()) recount(); });
       if (k0) { scope = k0; segPress($(`#cat-scope button[data-scope="${k0}"]`)); if (location.hash !== '#categories') location.hash = '#categories'; editor(k0); }
       load();
     }

@@ -137,7 +137,15 @@
 
   // rule(): a rule over a page that loaded the dialog itself (the settings' categories): no way back but closing, the
   // focus into the dialog and, on closing, back to what had it
-  window.rusticalEd = { open: openEditor, rule: name => { if (ed.hidden) opener = document.activeElement; openRuleEditor(name); $('#ed-close').focus(); } };
+  // again(): entry `was`, shown and not being edited (still so once the answer is there), as it is now under `key`: written
+  // elsewhere on the page (js/bulk.js). false: it is gone
+  const again = async (was, key) => {
+    const r = await practical.req(API + '/' + key);
+    if (ed.hidden || ruleMode || f.key.value !== was || !form.classList.contains('mode-view')) return true;
+    if (r.ok) { fill(r.data); dayline(); }
+    return r.kind !== 'notfound';
+  };
+  window.rusticalEd = { open: openEditor, again, rule: name => { if (ed.hidden) opener = document.activeElement; openRuleEditor(name); $('#ed-close').focus(); } };
   // ?back=: a path of this site only, the link may come from anywhere. As auth.rs `local_path`: a leading "/", no
   // backslash or control character (the URL parser drops tab/newline: "/\t/evil.example" is "//evil.example"); then
   // resolved, and the RESOLVED path checked: dot segments ("/./", "/a/../", "/%2e/") collapse, so "/.//evil.example"

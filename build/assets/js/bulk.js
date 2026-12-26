@@ -3,7 +3,8 @@
 /* bulkEdit(kind, keys, done): kind 'event' | 'contact' | 'task'. POST /api/bulk/read merges the entries; a field they
    differ in shows "verschieden" and is only written once the user changes it. Categories are added and taken away, never
    replaced as a list. Save lists the changes and asks, /api/bulk/edit writes them as one change in the history, the
-   toast takes them back. done(): something was written or undone (the caller draws its hits again).
+   toast takes them back. done(): something was written or undone (the caller draws its hits again); the page behind hears it
+   as `rustical:change` with `bulk` = the kind.
    Its look is the editor's (.ed .cardform); its own parts: css/bulk.css. */
 (function () {
   const P = window.practical, { $, $$, esc, ico } = P;
@@ -14,22 +15,27 @@
   const alarmText = v => v === '' ? tr('js-bulk-o-alarm-none') : v === '0' ? tr('js-bulk-o-alarm-0') : v[0] === '=' ? tr('js-bulk-al-own') : tr('js-bulk-al-before', { t: amount(+v) });
   const key = c => c.trim().toLowerCase(); // domain::categories::key
 
-  P.bulkUndo = async (ids, done) => {
+  // every copy of the entries on the page is old now: said at once, not only with the live stream (2 s poll, tasks.rs). The colours,
+  // categories, tasks and contacts lists draw themselves again (the last two for this event alone, not for a change made elsewhere)
+  const changed = (kind, done) => {
+    if (P.searchValuesStale) P.searchValuesStale();
+    document.dispatchEvent(new CustomEvent('rustical:change', { detail: { resync: true, bulk: kind } }));
+    done();
+  };
+  P.bulkUndo = async (ids, kind, done) => {
     for (const id of ids) {
       const r = await P.send(`/api/history/${id}/undo`, 'POST', { confirm: false });
-      if (!r.ok) { if (r.kind === 'conflict') toast(tr('js-bulk-undo-no'), true); else P.tell(r); done(); return; }
+      if (!r.ok) { if (r.kind === 'conflict') toast(tr('js-bulk-undo-no'), true); else P.tell(r); changed(kind, done); return; }
     }
-    toast(tr('js-bulk-undone')); done();
+    toast(tr('js-bulk-undone')); changed(kind, done);
   };
   // the answer(s) of a write as one toast: done, what was refused and why, undo
   function told(what, kind, rs, done) {
     const n = rs.reduce((a, r) => a + r.changed, 0), failed = rs.flatMap(r => r.failed), ids = rs.map(r => r.change).filter(x => x != null).reverse();
     const lines = failed.slice(0, 3).map(f => `${tr('js-quoted', { t: f.title })} – ${f.why}`);
     const text = [n || !failed.length ? tr(`js-bulk-${what}-${kind}`, { n }) : '', failed.length ? tr('js-bulk-failed', { n: failed.length }) + ' ' + lines.join(' ') + (failed.length > 3 ? ' …' : '') : ''].filter(Boolean).join(' ');
-    toast(text, !!failed.length, ids.length ? { label: tr('js-undo'), run: () => P.bulkUndo(ids, done) } : null);
-    if (P.searchValuesStale) P.searchValuesStale();
-    if (P.colorsStale) P.colorsStale();
-    done();
+    toast(text, !!failed.length, ids.length ? { label: tr('js-undo'), run: () => P.bulkUndo(ids, kind, done) } : null);
+    changed(kind, done);
   }
 
   let opening = false;
