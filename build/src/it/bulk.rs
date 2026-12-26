@@ -116,6 +116,9 @@ async fn entries_of_every_kind_move_to_another_collection() {
     let to = format!("group.familie/{}", s.familie);
     let r = edit!(c, "event", [format!("alice/{}/zahnarzt", s.privat), format!("alice/{}/standup", s.arbeit)], json!({ "set": { "source": to, "color": "" } }));
     assert_eq!((&r["changed"], r["failed"].as_array().unwrap().len()), (&json!(2), 0), "{r}");
+    assert_eq!(r["moved"][format!("alice/{}/zahnarzt", s.privat)], format!("{to}/zahnarzt"), "{r}");
+    let same = edit!(c, "event", [format!("{to}/zahnarzt")], json!({ "set": { "location": "Praxis" } }));
+    assert_eq!((&same["changed"], &same["moved"]), (&json!(1), &json!({})), "{same}");
     assert!(ics(a, "alice", &s.privat, "zahnarzt").await.is_none());
     assert!(ics(a, "group.familie", &s.familie, "standup").await.unwrap().contains("RRULE"));
     let r = edit!(c, "task", [format!("alice/{}/steuer", s.aufgaben), format!("alice/{}/irgendwann", s.aufgaben)], json!({ "set": { "source": to, "date": "2026-11-02", "status": "COMPLETED" } }));

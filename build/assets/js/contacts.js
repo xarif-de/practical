@@ -298,10 +298,10 @@
     const put = (v, html) => (v === 'list' ? panels : tbody).insertAdjacentHTML('afterbegin', html);
     put(base, $$(table0 ? 'tr[data-key]' : '.lpanel', now).map(x => x.outerHTML).join(''));
     const none = $('.placeholder', now); if (none) panels.insertAdjacentHTML('beforeend', none.outerHTML);
-    if (part) put(side, part.data); else if (has[side]) { has[side] = false; if (wrap.classList.contains('view-table') !== table0) load(side); } // it came while this was on its way: once more
+    if (part) put(side, part.data); else if (has[side]) { has[side] = false; if ((want || base) === side) load(side); } // it came while this was on its way: once more
     $('#ct-count').textContent = doc.getElementById('ct-count').textContent;
     recs = read(); attach(); applyListFields(); applyCols(); resort(); places.forEach(([x, y]) => { x.scrollTop = y; });
-    const at = k => { const r = k && (recs.find(x => x.key === k) || recs.find(x => x.key.endsWith(k.slice(k.lastIndexOf('/'))))); return r ? r.key : k; }; // moved to another book: under its own name there
+    const at = k => e.detail.moved[k] || k;
     const was = current && !det.hidden ? KEY(current) : null, key = at(was), on = key && $(`.list li[data-key="${CSS.escape(key)}"]`, wrap); if (on) on.classList.add('on');
     markRow(activeKey = at(activeKey));
     if (!was) return;

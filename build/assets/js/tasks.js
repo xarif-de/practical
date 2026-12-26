@@ -448,13 +448,14 @@
      render of that address brings the data, the counter and the finished total; the parts of the page this
      does not carry over (filter, columns, rules, presets, snaps, calendars) must be unchanged, else it
      navigates after all (a star's aria-pressed is no part of it: js/filter-pins.js changes it in place). Then the page
-     starts again as after a load (nothing picked, first deck card). `stay`: written elsewhere on the page (js/bulk.js), so
-     the pick, the deck card and an editor in edit mode stay, one that only shows its task shows it as it is now; no answer:
-     the page stays as it is, without a word (a message would take the form's undo away). */
+     starts again as after a load (nothing picked, first deck card). `stay`: written elsewhere on the page (js/bulk.js; old key →
+     new key of the moved ones), so the pick, the deck card and an editor in edit mode stay, one that only shows its task shows
+     it as it is now; no answer: the page stays as it is, without a word (a message would take the form's undo away). */
   const fixedOf = d => ['#calfilter', '#tk-colpop', '#edform select[name=calendar]'].map(x => ((d.querySelector(x) || {}).innerHTML || '').replace(/ aria-pressed="\w+"/g, '')).concat(['category-rules-data', 'alarm-presets-data', 'alarm-snaps-data'].map(x => (d.getElementById(x) || {}).textContent)).join('\u0001');
   const FIXED = fixedOf(document);
   let reloads = 0;
-  async function reload(hash = '', stay = false) {
+  async function reload(hash = '', stay = null) {
+    const card = stay && view === 'deck' ? sortView(TASKS)[deckI] : null;
     const u = url(), n = ++reloads;
     let doc = null, data = null;
     const r = await practical.req(u, { headers: { Accept: 'text/html' }, as: 'text', wait: 300 });
@@ -467,8 +468,8 @@
     root.dataset.doneTotal = doc.getElementById('taskroot').dataset.doneTotal;
     setData(data); loading = null;
     if (stay) {
-      deckI = Math.max(0, Math.min(deckI, TASKS.length - 1));
-      const at = k => { const t = k && (find(k) || TASKS.find(x => key(x).endsWith(k.slice(k.lastIndexOf('/'))))); return t ? key(t) : k; }; // moved to another calendar: under its own name there
+      const at = k => stay[k] || k, i = card ? sortView(TASKS).findIndex(t => key(t) === at(key(card))) : -1;
+      deckI = i >= 0 ? i : Math.max(0, Math.min(deckI, TASKS.length - 1));
       const was = cur; act = at(act); if (was) cur = held = at(was);
       renderIdle(); fit();
       if (was && !await rusticalEd.again(was, cur) && n === reloads) { act = cur = null; held = undefined; markAct(); fit(); }
@@ -582,7 +583,7 @@
     if (!showAct()) { setView('groups'); showAct(); } // this view cannot show it: the list can
   }
   window.rusticalTasks = { reveal };
-  document.addEventListener('rustical:change', e => { if ((e.detail || {}).bulk === 'task') reload('', true); });
+  document.addEventListener('rustical:change', e => { if ((e.detail || {}).bulk === 'task') reload('', e.detail.moved); });
   addEventListener('popstate', () => location.reload());
 
   // the start, also after an in-place reload: back from a save in the docked pane, show what was saved

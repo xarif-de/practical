@@ -103,6 +103,8 @@ pub struct Done {
     pub ask: Vec<(Item, AppError)>,
     /// the keys written, before and after (a move changes them): the history's
     pub touched: Vec<(String, String, String)>,
+    /// old key → new key of every entry that went to another collection
+    pub moved: BTreeMap<String, String>,
 }
 
 pub fn split(key: &str) -> Option<(&str, &str, &str)> {
@@ -431,6 +433,10 @@ pub async fn edit(state: &AppState, user: &Principal, kind: Kind, items: &[Item]
             Ok(Some(to)) => {
                 done.changed += 1;
                 done.touched.push((at.0.into(), at.1.into(), at.2.into()));
+                let key = format!("{}/{}/{}", to.0, to.1, to.2);
+                if key != it.key {
+                    done.moved.insert(it.key.clone(), key);
+                }
                 done.touched.push(to);
             }
             Err(e @ (AppError::ConfirmVisibility(_) | AppError::ConfirmAlarms | AppError::ConfirmSeries(_))) => done.ask.push((it.clone(), e)),

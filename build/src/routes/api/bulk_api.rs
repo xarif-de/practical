@@ -49,6 +49,8 @@ pub(super) struct Answer {
     ask: Vec<Question>,
     /// the history's change, for the toast's undo (`/api/history/{id}/undo`)
     change: Option<i64>,
+    /// old key → new key of the entries that went to another collection: the page follows the open one (js/bulk.js)
+    moved: std::collections::BTreeMap<String, String>,
 }
 
 /// What a request asks for ([`run`]).
@@ -88,6 +90,7 @@ async fn run(state: SharedState, user: Principal, kind: Kind, items: Vec<Item>, 
             failed: d.failed.iter().map(|(t, e)| Refused { title: t.clone(), why: e.user_message(&state.i18n, &lang) }).collect(),
             ask: d.ask.into_iter().map(question).collect(),
             change,
+            moved: d.moved,
         }))
     })
     .await

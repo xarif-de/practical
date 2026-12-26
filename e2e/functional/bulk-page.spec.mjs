@@ -1,5 +1,6 @@
 // The page under the "all results" dialog shows what the form for many entries wrote, and its undo, without a reload:
 // the settings' colours and categories, the tasks page, the contacts page. Own data only ("F3 …").
+import { BASE } from '../lib/env.mjs';
 import { api, expect, settle, test } from '../lib/test.mjs';
 import { CAL, createApi } from './_editor.mjs';
 
@@ -252,4 +253,44 @@ test('contacts: both views in the page follow; work in the editor stays', async 
   await page.keyboard.press('Escape');
   await page.locator('[data-ctview=table]').click();
   await expect(page.locator(`.sheet tr[data-key="${key}"]`).getByText('F3 Zwei', { exact: true })).toBeVisible();
+});
+
+// last: its two address books stay
+test('contacts: the open one is followed to another book and back; deleted, it gives way to the empty form, not to its twin', async ({ page }) => {
+  await page.goto('/contacts');
+  const card = (uid, given) => `BEGIN:VCARD\r\nVERSION:4.0\r\nUID:${uid}\r\nFN:${given} Probe\r\nN:Probe;${given};;;\r\nEND:VCARD\r\n`;
+  const post = async (path, data) => {
+    const csrf = await page.locator('meta[name=csrf]').getAttribute('content');
+    const r = await page.request.post('/settings/import/addressbooks' + path, { data, headers: { 'X-CSRF-Token': csrf, Origin: BASE, 'Content-Type': 'text/vcard', Accept: 'application/json' } });
+    expect(r.ok(), await r.text()).toBe(true);
+    return r.json();
+  };
+  const book = name => '?' + new URLSearchParams({ owner: 'alice', name, color: '#0a84ff', description: '' });
+  const one = 'alice/' + (await post(book('F3 Eins'), card('f3-zwilling', 'F3Zwilling'))).id, two = 'alice/' + (await post(book('F3 Zwei'), card('f3-anderer', 'F3Anderer'))).id;
+  await page.goto('/contacts?view=list');
+  const entry = page.locator('.panels li', { hasText: 'F3Zwilling Probe' }), name = page.locator('#ctform [name=full_name]'), ab = page.locator('#ctform [name=ab]');
+  await entry.click();
+  await expect(name).toHaveValue('F3Zwilling Probe');
+  await expect(ab).toHaveValue(one);
+  await find(page, 'kontakt: F3Zwilling');
+  await bulk(page, 'contact', f => f.locator('[name=source]').selectOption(two));
+  await expect(ab).toHaveValue(two);
+  await expect(name).toHaveValue('F3Zwilling Probe');
+  await undo(page);
+  await expect(ab).toHaveValue(one);
+  await expect(entry).toHaveClass(/\bon\b/);
+  // the same object, under another name, in the other book
+  const id = (await entry.getAttribute('data-key')).slice(one.length + 1);
+  await post(`/${two}`, card('f3-zwilling', 'F3Doppel'));
+  expect((await api(page, 'GET', `/api/contacts/${two}/${id}`)).given).toBe('F3Doppel');
+  await page.keyboard.press('Escape');
+  await find(page, 'kontakt: F3Zwilling');
+  await page.locator('.sdlg [data-all=contact]').click();
+  await page.locator('.sdlg [data-edit=contact]').click();
+  await form(page).locator('footer [data-del]').click();
+  await page.locator('.ask .btn-primary.danger').click();
+  await expect(page.locator('.panels li', { hasText: 'F3Doppel Probe' })).toHaveCount(1);
+  await expect(page.locator('#ctform')).toHaveClass(/\bnew\b/);
+  await settle(page);
+  await expect(name).toHaveValue('');
 });
