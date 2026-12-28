@@ -253,6 +253,8 @@ fn word_score(q: &str, qc: &[char], f: &Field, tier: u8) -> (f32, Kind, Option<S
 const TYPO_MIN_WEIGHT: f32 = 0.5;
 /// fields where letters may be left out (titles, names, organisation)
 const GAPS_MIN_WEIGHT: f32 = 0.8;
+/// what an entry is called: an event's or task's title, a contact's names
+const NAME_MIN_WEIGHT: f32 = 0.9;
 
 /// The shortest stretch of `f`'s words run together, from a word's start, holding `q`'s letters in
 /// order — if it is at most twice as long as `q`.
@@ -300,6 +302,9 @@ pub(super) struct Match {
     pub(super) hits: Vec<Hit>,
     /// some query words matched nothing (the loosest tier)
     pub(super) partial: bool,
+    /// every query word stands as typed in the title or name (or narrows by the collection's name): the floor
+    /// never drops it ("urlaub" finds "Winterurlaub" beside many an "Urlaub")
+    pub(super) named: bool,
 }
 
 #[derive(Debug)]
@@ -325,11 +330,17 @@ pub(super) fn score_doc(q: &Query, doc: &Doc) -> Match {
     if q.words.is_empty() {
         return Match::default();
     }
-    let (mut sum, mut real, mut hits, mut missing) = (0.0, false, Vec::with_capacity(q.words.len()), 0usize);
+    let (mut sum, mut real, mut named, mut any_name, mut hits, mut missing) = (0.0, false, true, false, Vec::with_capacity(q.words.len()), 0usize);
     for (wi, (w, wc)) in q.words.iter().zip(&q.chars).enumerate() {
         let mut best = (0.0f32, Place::Phone, Kind::Word, None);
+        // whichever field scores best: "Winterurlaub" of the category "Urlaub" is named "urlaub" too
+        let (mut by_name, mut by_coll) = (false, false);
         for (i, f) in doc.fields.iter().enumerate() {
             let (s, k, m) = word_score(w, wc, f, q.tier);
+            if s > 0.0 && !matches!(k, Kind::Chain | Kind::Typo | Kind::Gaps) {
+                by_name |= f.weight >= NAME_MIN_WEIGHT;
+                by_coll |= f.narrow;
+            }
             let s = f.weight * s;
             if s > best.0 {
                 best = (s, Place::Field(i), k, m);
@@ -348,6 +359,8 @@ pub(super) fn score_doc(q: &Query, doc: &Doc) -> Match {
             return Match::default();
         }
         real |= match best.1 { Place::Field(i) => !doc.fields[i].narrow, _ => true };
+        named &= by_name || by_coll;
+        any_name |= by_name;
         sum += best.0;
         hits.push(Hit { at: best.1, kind: best.2, word: wi, typo: best.3 });
     }
@@ -366,7 +379,7 @@ pub(super) fn score_doc(q: &Query, doc: &Doc) -> Match {
             s += 0.03;
         }
     }
-    Match { score: s, hits, partial: missing > 0 }
+    Match { score: s, hits, partial: missing > 0, named: named && any_name && missing == 0 }
 }
 
 /// The whole query equal to (.25) or the start of (.15) the main field.

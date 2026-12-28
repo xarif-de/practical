@@ -226,3 +226,40 @@ async fn an_occurrence_s_own_attendees_and_a_place_change_under_the_series_title
     assert_eq!(titles(c.get_json("/api/search?q=Brennecke").await.ok().json()), ["Beirat 3"]);
     assert_eq!(titles(c.get_json("/api/search?q=Turmzimmer").await.ok().json()), ["Beirat 3"]);
 }
+
+/// Many clear hits raise the floor above a word inside a title: a title or name holding every word stays all the same.
+#[test]
+fn a_title_holding_the_words_stays_beside_many_clear_hits() {
+    let titled = |t: &str, extra: Vec<Field>| Doc { fields: std::iter::once(Field::new("title", t, 1.0)).chain(extra).collect(), ..Default::default() };
+    let kept = |q: &str, d: Doc| {
+        let q = Query { tier: 0, ..Query::new(q) };
+        let mut all: Vec<_> = (0..12).map(|i| (0u8, i, score_doc(&q, &titled("Urlaub", vec![])))).collect();
+        all.push((0, 99, score_doc(&q, &d)));
+        cutoff(&mut all);
+        all.iter().any(|x| x.1 == 99)
+    };
+    assert!(kept("urlaub", titled("Winterurlaub", vec![])));
+    assert!(kept("urlaub", titled("Winterurlaub", vec![Field::new("cats", "Urlaub", 0.7)])), "its category scores better than its title");
+    assert!(!kept("urlaub", titled("Packen", vec![Field::new("note", "Urlaub", 0.4)])), "a note alone falls below the floor as before");
+    assert!(!kept("urlaub", titled("Packen", vec![Field::new("note", "Urlaub", 0.4), Field::collection("Urlaub")])), "a collection's name is not the entry's");
+    let m = |q: &str, d: &Doc| score_doc(&Query { tier: 2, ..Query::new(q) }, d).named;
+    assert!(m("urlaub steini", &titled("Winterurlaub", vec![Field::collection("Steini")])), "the collection narrows");
+    assert!(!m("urluab", &titled("Urlaub", vec![])), "a typo is not the word as typed");
+    assert!(!kept("urlaub", titled("Urs Laube", vec![])), "nor are the starts of two words");
+    assert!(!m("urlaub meier", &titled("Winterurlaub", vec![])), "a word is missing");
+}
+
+#[tokio::test]
+async fn all_results_hold_compound_titles_beside_many_equal_ones() {
+    let s = crate::it::seed::seed().await;
+    for i in 0..12 {
+        s.app.put_ics("alice", &s.privat, &format!("u{i}"), &crate::testkit::vevent(&format!("u{i}"), "Urlaub", &format!("DTSTART;VALUE=DATE:202701{:02}", i + 1))).await;
+    }
+    s.app.put_ics("alice", &s.privat, "w", &crate::testkit::vevent("w", "Winterurlaub", "DTSTART;VALUE=DATE:20270201\nCATEGORIES:Urlaub")).await;
+    s.app.put_ics("alice", &s.privat, "o", &crate::testkit::vevent("o", "Osterurlaub Slowenien", "DTSTART;VALUE=DATE:20270301")).await;
+    let mut c = s.app.login("alice").await;
+    let r = c.get_json("/api/search?q=termin:%20urlaub%20source:Privat&all=1&span=all").await.ok().json();
+    let titles: Vec<&str> = r["events"].as_array().unwrap().iter().map(|e| e["summary"].as_str().unwrap()).collect();
+    assert!(titles.contains(&"Winterurlaub") && titles.contains(&"Osterurlaub Slowenien"), "{titles:?}");
+    assert_eq!((titles[0], r["totals"]["events"].as_u64().unwrap() as usize), ("Urlaub", titles.len()), "the title itself first; the count is what is listed");
+}

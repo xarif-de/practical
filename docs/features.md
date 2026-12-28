@@ -413,6 +413,8 @@ suggestion adds them: `source:"Team East"`.
 The drop-down shows the top 5 hits per kind. Press Enter for the full result dialog. It shows up to 200 hits per kind,
 and up to 2,000 with a category or source filter.
 
+A search word also finds longer words that contain it: `holiday` lists "Winterholiday" too.
+
 ### Change many entries at once
 
 In the result dialog, tick the entries you want to change. Shift+click ticks a range, and each kind has buttons to

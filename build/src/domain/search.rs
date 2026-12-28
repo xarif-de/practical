@@ -11,7 +11,8 @@
 //! Tiers (`search`): exact kinds first; while no clear hit (≥ .85) and fewer than 3 above the floor,
 //! loosen — typos/letters left out in the fields that carry them, then everywhere with up to half the
 //! words missing (dropped again when some document has every word). The floor (`cutoff`) is relative to
-//! the best: clear best hits drop what is far below them, a vague best keeps nearly everything.
+//! the best: clear best hits drop what is far below them, a vague best keeps nearly everything; a title or name
+//! that holds every word as typed always stays ("urlaub": "Winterurlaub" beside ten "Urlaub").
 //! Ranking adds per kind: events the nearness of the next (else the last) occurrence, upcoming
 //! weighing more than past; tasks being open and a near due date.
 //!

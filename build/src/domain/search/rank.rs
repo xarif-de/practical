@@ -21,7 +21,7 @@ impl Mode<'_> {
         match self {
             Mode::Text(q) => score_doc(q, doc),
             Mode::Date(p) => score_dates(*p, doc),
-            Mode::All => Match { score: 1.0, hits: vec![], partial: false },
+            Mode::All => Match { score: 1.0, hits: vec![], partial: false, named: false },
         }
     }
 }
@@ -66,10 +66,11 @@ fn gather(ix: &Index, evs: &[Arc<EvDoc>], mode: &Mode, scope: Option<&'static st
 
 /// The relevance floor, relative to the best match: clear best hits (a whole word or a word's start in
 /// a title, ≥ .85) drop what is far below them; a vague best (a typo, letters left out) keeps nearly
-/// everything, since that is all there is. Many clear hits raise the floor a little more.
+/// everything, since that is all there is. Many clear hits raise the floor a little more. A title or name holding
+/// every word as typed stays whatever its score (`Match::named`): "all results" means all.
 pub(super) fn cutoff(all: &mut Vec<(u8, usize, Match)>) {
     let min = floor(&all.iter().map(|x| x.2.score).collect::<Vec<_>>());
-    all.retain(|x| x.2.score >= min);
+    all.retain(|x| x.2.score >= min || x.2.named);
 }
 
 /// The lowest score `cutoff` keeps among `scores`.
