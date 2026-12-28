@@ -105,7 +105,7 @@ qrcodegen = "1.8"
 # Global allocator (main.rs): musl's malloc is slow under allocation-heavy work. Measured 2026-10-06 (arm64 musl,
 # 1 CPU / 192 MiB like prod, 3,920-object DB): CPU per request −23…30 % (/calendar 109.5 → 78 ms); RSS 41.0 → 37.7 MB
 # only with the Dockerfile's MIMALLOC_* (defaults held 66-103 MB). libmimalloc-sys builds with cc (bundled SQLite needs it too).
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "3.0", default-features = false }
 
 # Tests only (testkit.rs, it/http.rs: `ServiceExt::oneshot` drives the router without a socket); in axum's graph.
 [dev-dependencies]
