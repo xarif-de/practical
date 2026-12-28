@@ -406,10 +406,32 @@ async fn a_colours_row_shows_and_clears_exactly_its_entries() {
     let w = world().await;
     let mut a = w.app.login("alice").await;
     let keys = [format!("alice/{}/a1", w.own), format!("group.fam/{}/g1", w.group)];
-    let r = a.json(Method::POST, "/api/search/objects", json!({ "keys": [keys[0], keys[1], format!("dave/{}/d1", w.own), "x"] })).await.ok().json();
-    let mut got: Vec<&str> = r["events"].as_array().unwrap().iter().map(|e| e["key"].as_str().unwrap()).collect();
-    got.sort_unstable();
-    assert_eq!((got, r["totals"]["events"].as_u64()), (vec![keys[0].as_str(), keys[1].as_str()], Some(2)), "only these, only visible ones");
+    // the row's search says all it needs: anywhere it is typed it finds the row's entries, of every year (tomato = #ff6347)
+    a.json(Method::PUT, "/api/category-rules/Meins?scope=event", json!({ "when": { "color": { "mode": "lock", "value": "#123456" } } })).await.ok();
+    w.app.put_ics("alice", &w.own, "old", &vevent("old", "a1", "DTSTART;VALUE=DATE:20150101\nCOLOR:#FF6347")).await;
+    w.app.put_ics("alice", &w.own, "long", &vevent("long", "a1 lang", "DTSTART;VALUE=DATE:20261020\nCOLOR:#ff6347")).await;
+    w.app.put_ics("alice", &w.own, "same", &vevent("same", "a1", "DTSTART;VALUE=DATE:20261020\nCOLOR:#3478f6")).await;
+    let mut found = async |q: &str| {
+        let r = a.json(Method::GET, &format!("/api/search?q={}&all=1", q.replace('#', "%23").replace(' ', "%20").replace('"', "%22")), Value::Null).await.ok().json();
+        let mut got: Vec<String> = r["events"].as_array().unwrap().iter().map(|e| e["key"].as_str().unwrap().rsplit('/').next().unwrap().to_string()).collect();
+        got.sort();
+        assert_eq!(r["totals"]["events"].as_u64().unwrap() as usize, got.len());
+        got.join(" ")
+    };
+    assert_eq!(found("termin: title:\"A1\" source:Privat color:#ff6347").await, "a1 old");
+    assert_eq!(found("title:a1").await, "a1 old same", "the whole title, whatever its colour");
+    assert_eq!(found("farbe:tomato source:Privat").await, "a1 long old", "not a2: a lock hides its colour");
+    assert_eq!(found("color:#3478f6").await, "", "the calendar's colour written into an entry is not its own");
+    assert_eq!(found("color:#ff6347 lang").await, "long");
+    assert_eq!(found("title:\"\"").await, "");
+    // an occurrence renamed on its own is no entry of that title; one without a title is found as such
+    w.app.put_ics("alice", &w.own, "serie", &crate::testkit::ics("BEGIN:VEVENT\nUID:serie\nDTSTAMP:20260101T000000Z\nSUMMARY:Kurs\nCOLOR:#123123\nDTSTART;VALUE=DATE:20261020\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\nBEGIN:VEVENT\nUID:serie\nDTSTAMP:20260101T000000Z\nRECURRENCE-ID;VALUE=DATE:20261021\nSUMMARY:a1\nDTSTART;VALUE=DATE:20261021\nEND:VEVENT")).await;
+    w.app.put_ics("alice", &w.own, "leer", &vevent("leer", "", "DTSTART;VALUE=DATE:20261020\nCOLOR:#123123")).await;
+    assert_eq!(found("title:a1").await, "a1 old same");
+    assert_eq!(found("title:\"\" color:#123123").await, "leer");
+    assert_eq!(found("color:#123123").await, "leer serie", "each once");
+    let v = a.get_json("/api/search/values").await.ok().json();
+    assert_eq!(v["colors"], json!([{ "hex": "#ff6347", "event": 6, "task": 0 }, { "hex": "#123123", "event": 2, "task": 0 }]), "a1, old, long, g1, b1, c1; serie, leer");
     let changes: Vec<Value> = keys.iter().map(|k| json!({ "kind": "event", "key": k, "color": "" })).collect();
     assert_eq!(a.json(Method::POST, "/api/colors/batch", json!({ "name": "Ausflug\n", "changes": changes })).await.ok().json(), json!({ "count": 2, "failed": 0 }));
     let label: String = sqlx::query_scalar("SELECT label FROM practical_history_changes ORDER BY id DESC LIMIT 1").fetch_one(&w.app.state.db).await.unwrap();

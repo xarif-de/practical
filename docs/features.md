@@ -395,7 +395,8 @@ vCard property that it does not show.
 
 ## Search
 
-One search field covers events, contacts and tasks. It understands dates, and it remembers your recent searches.
+One search field covers events, contacts and tasks. It understands dates, and it remembers your recent searches: a
+click on one puts it back into the field.
 
 <img src="images/25-search.webp" alt="One search box for events, contacts and tasks, with results from all three." width="100%">
 
@@ -406,12 +407,14 @@ The **+** button in the search field inserts a filter. You can also type them:
 | `event:`, `contact:`, `task:` | Only this kind. It goes first |
 | `category:Work` | Entries with this category, from all years. Several categories must all match |
 | `source:Private` | Entries in this calendar or address book. Several sources are alternatives |
+| `title:"Team lunch"` | Entries with exactly this title, from all years |
+| `color:#00c7be` | Events and tasks that have this colour of their own, from all years. A colour name works, too |
 
-After `category:` and `source:`, the field suggests the values you have. A name with a space needs quotes, and the
+After `category:`, `source:` and `color:`, the field suggests the values you have. A name with a space needs quotes, and the
 suggestion adds them: `source:"Team East"`.
 
 The drop-down shows the top 5 hits per kind. Press Enter for the full result dialog. It shows up to 200 hits per kind,
-and up to 2,000 with a category or source filter.
+and up to 2,000 with a filter.
 
 A search word also finds longer words that contain it: `holiday` lists "Winterholiday" too.
 
@@ -424,6 +427,8 @@ The form shows the values that all entries share. Where they differ, it says "va
 enter a value. What you enter applies to every ticked entry. Categories are different: you add or remove single ones, and
 the others stay. The bin deletes all ticked entries.
 
+**All day** turns events into day-long ones: their days stay, their times go. The way back needs a start time.
+
 - PractiCal lists your changes and asks before it saves.
 - The whole edit is one step in the [change history](#change-history). The message after saving offers an undo.
 - A change to a series applies to the whole series.
@@ -431,7 +436,9 @@ the others stay. The bin deletes all ticked entries.
 - Read-only entries show a lock instead of a tick box.
 - Recurrence, attendees, links and files are not part of the form, nor are a contact's name, phone numbers, email
   addresses and birthday.
-- A category's other rule settings, such as a reminder, are not applied here. Its colour shows at once.
+- A category you add brings the locks of its rule along: title, all day, place, status, show as, visibility and
+  priority. The form shows them before you save. In calendars someone shares with you, they do not apply.
+- A rule's templates, reminders, links and recurrence are not applied here. Its colour shows at once.
 
 ## Colours
 
@@ -440,8 +447,8 @@ books.
 
 <img src="images/23-colours.webp" alt="Every colour in use: calendars, holidays, category rules, and events and tasks with a colour of their own." width="100%">
 
-Events and tasks are listed when they have a colour of their own, grouped by title. In each row, the magnifier shows exactly
-these entries, the pencil changes their colour, and the bin deletes it: they then inherit their colour again, from
+Events and tasks are listed when they have a colour of their own, grouped by title. In each row, the magnifier searches for
+exactly these entries (`title:`, `source:` and `color:`), the pencil changes their colour, and the bin deletes it: they then inherit their colour again, from
 their category's rule or their calendar. You can undo each step in the [change history](#change-history).
 
 The colour picker shows a bin, too, wherever something has a colour of its own but could inherit one: events and tasks,

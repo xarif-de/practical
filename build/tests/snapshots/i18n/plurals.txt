@@ -118,6 +118,10 @@ de js-bulk-h-task 0: %n Aufgaben bearbeiten
 de js-bulk-h-task 1: %n Aufgabe bearbeiten
 de js-bulk-h-task 2: %n Aufgaben bearbeiten
 de js-bulk-h-task 5: %n Aufgaben bearbeiten
+de js-bulk-lock-shared 0: In geteilten Kalendern gelten deine Vorgaben nicht: %n Einträge behalten ihre Werte.
+de js-bulk-lock-shared 1: In geteilten Kalendern gelten deine Vorgaben nicht: %n Eintrag behält seine Werte.
+de js-bulk-lock-shared 2: In geteilten Kalendern gelten deine Vorgaben nicht: %n Einträge behalten ihre Werte.
+de js-bulk-lock-shared 5: In geteilten Kalendern gelten deine Vorgaben nicht: %n Einträge behalten ihre Werte.
 de js-bulk-series 0: %n Einträge sind Serien: Die Änderung gilt für die ganze Serie.
 de js-bulk-series 1: Ein Eintrag ist eine Serie: Die Änderung gilt für die ganze Serie.
 de js-bulk-series 2: %n Einträge sind Serien: Die Änderung gilt für die ganze Serie.
@@ -482,6 +486,10 @@ en js-bulk-h-task 0: Edit %n tasks
 en js-bulk-h-task 1: Edit %n task
 en js-bulk-h-task 2: Edit %n tasks
 en js-bulk-h-task 5: Edit %n tasks
+en js-bulk-lock-shared 0: Your locks do not hold in shared calendars: %n entries keep their values.
+en js-bulk-lock-shared 1: Your locks do not hold in shared calendars: %n entry keeps its values.
+en js-bulk-lock-shared 2: Your locks do not hold in shared calendars: %n entries keep their values.
+en js-bulk-lock-shared 5: Your locks do not hold in shared calendars: %n entries keep their values.
 en js-bulk-series 0: %n entries are series: the change applies to the whole series.
 en js-bulk-series 1: One entry is a series: the change applies to the whole series.
 en js-bulk-series 2: %n entries are series: the change applies to the whole series.
@@ -842,6 +850,10 @@ fr js-bulk-h-task 0: Modifier %n tâche
 fr js-bulk-h-task 1: Modifier %n tâche
 fr js-bulk-h-task 2: Modifier %n tâches
 fr js-bulk-h-task 5: Modifier %n tâches
+fr js-bulk-lock-shared 0: Vos verrous ne s’appliquent pas dans les calendriers partagés : %n entrée garde ses valeurs.
+fr js-bulk-lock-shared 1: Vos verrous ne s’appliquent pas dans les calendriers partagés : %n entrée garde ses valeurs.
+fr js-bulk-lock-shared 2: Vos verrous ne s’appliquent pas dans les calendriers partagés : %n entrées gardent leurs valeurs.
+fr js-bulk-lock-shared 5: Vos verrous ne s’appliquent pas dans les calendriers partagés : %n entrées gardent leurs valeurs.
 fr js-bulk-series 0: Une entrée est une série : la modification vaut pour toute la série.
 fr js-bulk-series 1: Une entrée est une série : la modification vaut pour toute la série.
 fr js-bulk-series 2: %n entrées sont des séries : la modification vaut pour toute la série.
@@ -1210,6 +1222,10 @@ es js-bulk-h-task 0: Editar %n tareas
 es js-bulk-h-task 1: Editar %n tarea
 es js-bulk-h-task 2: Editar %n tareas
 es js-bulk-h-task 5: Editar %n tareas
+es js-bulk-lock-shared 0: Tus bloqueos no se aplican en calendarios compartidos: %n entradas conservan sus valores.
+es js-bulk-lock-shared 1: Tus bloqueos no se aplican en calendarios compartidos: %n entrada conserva sus valores.
+es js-bulk-lock-shared 2: Tus bloqueos no se aplican en calendarios compartidos: %n entradas conservan sus valores.
+es js-bulk-lock-shared 5: Tus bloqueos no se aplican en calendarios compartidos: %n entradas conservan sus valores.
 es js-bulk-series 0: %n entradas son series: el cambio vale para toda la serie.
 es js-bulk-series 1: Una entrada es una serie: el cambio vale para toda la serie.
 es js-bulk-series 2: %n entradas son series: el cambio vale para toda la serie.

@@ -395,11 +395,11 @@ pub(super) fn following_detail(obj: &CalendarObject, mut d: EventDetail, templat
         }
     }
     // the occurrence's own values; the series' rule, exceptions, version and where it lives stay
-    Ok(EventDetail { principal: d.principal, cal_id: d.cal_id, object_id: d.object_id, uid: d.uid, rrule: d.rrule, rrule_until: d.rrule_until, exdates: d.exdates, rdates: d.rdates, class_overrides: d.class_overrides, etag: d.etag, has_overrides: d.has_overrides, occurrence: d.occurrence, following: d.following, timezone: d.timezone, read_only: d.read_only, ..t })
+    Ok(EventDetail { principal: d.principal, cal_id: d.cal_id, object_id: d.object_id, uid: d.uid, rrule: d.rrule, rrule_until: d.rrule_until, exdates: d.exdates, rdates: d.rdates, class_overrides: d.class_overrides, etag: d.etag, has_overrides: d.has_overrides, occurrence: d.occurrence, following: d.following, timezone: d.timezone, form: d.form, read_only: d.read_only, ..t })
 }
 
 /// `t`, a wall clock in `tz`, on the wall clock of the series' `form` (`TimeForm`).
-fn series_wall(t: NaiveDateTime, form: TimeForm, tz: chrono_tz::Tz) -> NaiveDateTime {
+pub(super) fn series_wall(t: NaiveDateTime, form: TimeForm, tz: chrono_tz::Tz) -> NaiveDateTime {
     match form {
         TimeForm::Zone(z) => ical::to_utc(t, tz).with_timezone(&z).naive_local(),
         TimeForm::Utc => ical::to_utc(t, tz).naive_utc(),
@@ -409,7 +409,7 @@ fn series_wall(t: NaiveDateTime, form: TimeForm, tz: chrono_tz::Tz) -> NaiveDate
 
 /// A wall clock of the series' `form` as UTC: a time a DST change skips takes the offset before the gap, as the views
 /// place a shifted occurrence there (`ical::expand` `wall`, `ical::wall_to_utc`); floating: None.
-fn series_instant(w: NaiveDateTime, form: TimeForm) -> Option<chrono::DateTime<chrono::Utc>> {
+pub(super) fn series_instant(w: NaiveDateTime, form: TimeForm) -> Option<chrono::DateTime<chrono::Utc>> {
     match form {
         TimeForm::Zone(z) => ical::wall_to_utc(w, z),
         TimeForm::Utc => Some(chrono::Utc.from_utc_datetime(&w)),

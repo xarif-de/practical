@@ -51,6 +51,18 @@ fn revert_restores_removed_attributes_and_alarms() {
 }
 
 #[test]
+fn revert_brings_the_zone_of_a_time_back() {
+    let timed = edit(EV, "DTSTART:20261006T080000Z", "DTSTART;TZID=Europe/Berlin:20261006T100000");
+    let timed = edit(&timed, "BEGIN:VEVENT", &format!("{}\r\nBEGIN:VEVENT", ical::vtimezone("Europe/Berlin").unwrap()));
+    let whole = edit(EV, "DTSTART:20261006T080000Z", "DTSTART;VALUE=DATE:20261006");
+    let out = revert(Store::Cal, &whole, &timed, &["DTSTART".into()]);
+    assert_eq!(out.matches("BEGIN:VTIMEZONE").count(), 1);
+    assert!(rustical_ical::CalendarObject::import(&out, None).is_ok(), "{out}");
+    // still there: not twice
+    assert_eq!(revert(Store::Cal, &timed, &timed, &["DTSTART".into()]).matches("BEGIN:VTIMEZONE").count(), 1);
+}
+
+#[test]
 fn vcards_revert_by_name_without_group() {
     let v = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c1\r\nFN:Jana Weber\r\nitem1.TEL;TYPE=cell:+49 170 1\r\nNOTE:alt\r\nEND:VCARD\r\n";
     let after = edit(v, "item1.TEL;TYPE=cell:+49 170 1", "item1.TEL;TYPE=cell:+49 160 2");

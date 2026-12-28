@@ -1,10 +1,10 @@
 /* js/search.js — the universal search of the top bar.
    The drop-down shows at most 5 hits per category and 10 in all, shared by each category's share of
    the matches (the server ranks them, domain::search); "all results" (Enter without a pick) opens a
-   dialog with every hit, filtered by category. Finished searches — a result opened, or Enter — go to
-   the history (settings → search), with the result last opened: the drop-down offers matching ones at
-   its foot, and completes the query from them (grey behind the caret; Tab goes straight to that
-   result). A pick keeps the view on screen where it can show it (calendar, contacts, tasks). */
+   dialog with every hit, filtered by category. Finished searches — a result opened, all results asked for, an
+   edit of many begun, a text typed in the dialog and left there — go to the history (settings → search),
+   with the result last opened: the drop-down offers matching ones at its foot, and completes the query from
+   them (grey behind the caret). Taking one, by click, Tab or →, is typing it: nothing opens. A pick keeps the view on screen where it can show it (calendar, contacts, tasks). */
 (function () {
   const q = document.getElementById('q'), box = document.getElementById('sres'), ghost = document.getElementById('q-ghost');
   if (!q) return;
@@ -13,13 +13,12 @@
   const B = trs('js-bulk-', ['all', 'none', 'edit', 'ro', 'keys']);
   const esc = practical.escQ;
   // the server's fold (domain::search::fold): case and diacritics off, for highlighting and history matches
-  const FOLD = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'ł': 'l' };
-  const foldc = c => FOLD[c] ?? c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const fold = s => [...String(s).toLowerCase()].map(foldc).join('');
+  const { fold, foldc } = practical;
   const SCOPE = /^\s*[^\s:]+:\s*/;
-  // a category or source filter (domain::search::split_filters: `category:Name`, `quelle:"Team Ost"`) names no word to mark
-  const CATQ = /(^|\s)(?:categor(?:y|ies|ie|ia|ias)|kategorien?|sources?|quellen?|origen(?:es)?):\s*(?:"[^"]*"?|\S*)/giu;
-  const hasCats = v => /(^|\s)(?:categor(?:y|ies|ie|ia|ias)|kategorien?):/u.test(fold(v));
+  // a filter (domain::search::split_filters: `category:Name`, `quelle:"Team Ost"`, `title:"…"`, `color:#…`) names no word to mark
+  const NAMED = 'categor(?:y|ies|ie|ia|ias)|kategorien?|titles?|titel|titres?|titulos?|colou?rs?|farben?|couleurs?|colores';
+  const CATQ = new RegExp(`(^|\\s)(?:${NAMED}|sources?|quellen?|origen(?:es)?):\\s*(?:"[^"]*"?|\\S*)`, 'giu');
+  const allYears = v => new RegExp(`(^|\\s)(?:${NAMED}):`, 'u').test(fold(v)); // domain::search::Filters::all_years
   const wordsOf = (v, scoped) => fold(scoped ? v.replace(SCOPE, '') : v).replace(CATQ, ' ').split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2);
   function marksOf(text, ws) { // which characters of `text` the query's words match (typos are not marked)
     const on = new Array(text.length).fill(false); if (!ws.length) return on;
@@ -67,7 +66,6 @@
   const cache = new Map();
   let ctl = null;
   // `span` "all": events of every year (the dialog's switch), else ±2 years around today
-  async function fetchKeys(keys, signal) { const r = await practical.req('/api/search/objects', { method: 'POST', json: { keys }, signal }); if (!r.ok) throw r; return r.data; }
   // `all`: '1' the dialog's hits, 'max' as many as one selection holds
   async function fetchQ(v, all, signal, span) {
     const k = (all || '0') + (span || '') + v, c = cache.get(k);
@@ -159,7 +157,7 @@
     }
     const hs = histFor(v).slice(0, v.trim() ? 3 : 6);
     if (hs.length) {
-      let rows = ''; hs.forEach(e => { rows += add({ hist: e }, `<span class="ic">${ico('history')}</span><b>${hl(e.q, wordsOf(v))}</b><small>${e.target ? esc(e.target.label || '') : ''}</small><button type="button" class="hx" data-hdel="${e.id}" title="${esc(T.histRm)}" aria-label="${esc(T.histRm)}" tabindex="-1">${ico('x')}</button>`, ' hist'); });
+      let rows = ''; hs.forEach(e => { rows += add({ hist: e }, `<span class="ic">${ico('history')}</span><b>${hl(e.q, wordsOf(v))}</b><small></small><button type="button" class="hx" data-hdel="${e.id}" title="${esc(T.histRm)}" aria-label="${esc(T.histRm)}" tabindex="-1">${ico('x')}</button>`, ' hist'); });
       h += group('sres-g-hist', esc(T.hist), rows);
     }
     // always there with a query, pinned to the foot: the dialog also says why each hit was found
@@ -179,10 +177,11 @@
     if (ctl) ctl.abort(); ctl = new AbortController(); const mine = ctl;
     try { const d = await fetchQ(v, false, mine.signal); if (mine !== ctl) return; data = d; last = v; draw(); } catch (_) { /* aborted or offline: keep what is shown */ }
   }
+  const type = v => { q.value = v; q.focus(); q.setSelectionRange(v.length, v.length); refresh(); };
   function pick(it, from) {
     if (!it) return;
-    if (it.all) { openAll(from); return; }
-    if (it.hist) { if (it.hist.target) { record(it.hist.q, it.hist.target); close(); q.value = it.hist.q; open(it.hist.target); } else { q.value = it.hist.q; q.focus(); refresh(); } return; }
+    if (it.all) { record(from); openAll(from, null, from); return; }
+    if (it.hist) { type(it.hist.q); return; }
     record(from, it.t); close(); open(it.t);
   }
   const close = () => { box.hidden = true; ghost.innerHTML = ''; q.setAttribute('aria-expanded', 'false'); pickOf(q, null); };
@@ -196,22 +195,21 @@
   box.addEventListener('mousemove', e => { const a = e.target.closest('[data-i]'); if (a && +a.dataset.i !== sel) setSel(+a.dataset.i, false); });
   q.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (box.hidden) { refresh(); return; } e.preventDefault(); const n = items.length; if (n) setSel(e.key === 'ArrowDown' ? (sel + 1) % n : (sel <= 0 ? n : sel) - 1); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (sel >= 0) pick(items[sel], q.value); else if (q.value.trim()) { record(q.value); openAll(q.value); } }
-    else if (e.key === 'Tab' && !e.shiftKey && ghost.dataset.i !== '' && ghost.innerHTML) { e.preventDefault(); const h = H[+ghost.dataset.i]; if (h) pick({ hist: h }, h.q); }
-    else if (e.key === 'ArrowRight' && ghost.innerHTML && q.selectionStart === q.value.length) { e.preventDefault(); q.value = H[+ghost.dataset.i].q; refresh(); } // → takes the completion without going
+    else if (e.key === 'Enter') { e.preventDefault(); if (sel >= 0) pick(items[sel], q.value); else if (q.value.trim()) pick({ all: true }, q.value); }
+    else if (((e.key === 'Tab' && !e.shiftKey) || (e.key === 'ArrowRight' && q.selectionStart === q.value.length)) && ghost.innerHTML) { e.preventDefault(); type(H[+ghost.dataset.i].q); }
     else if (e.key === 'Escape') { if (!box.hidden) { e.stopPropagation(); close(); } else q.blur(); }
   });
   q.addEventListener('blur', () => setTimeout(close, 120));
-  document.addEventListener('click', e => { if (!e.target.closest('.usearch')) close(); });
+  document.addEventListener('click', e => { if (e.target.isConnected && !e.target.closest('.usearch')) close(); }); // not a row its own click has drawn anew
   // / and Ctrl/⌘ K put the cursor in the field
   addEventListener('keydown', e => { if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) && !e.altKey) { e.preventDefault(); q.focus(); q.select(); } });
 
   /* ---- "all results": every hit, filtered by kind; the period switch searches events of every year (a category
-     filter always does: the server ignores the switch then, so it shows "all years" and cannot be turned back).
-     `keys`: exactly these entries (a colours-page row's, POST /api/search/objects) until the text is changed.
+     filter, a title's or a colour's always does: the server ignores the switch then, so it shows "all years" and cannot
+     be turned back). `said`: the text the history has already.
      `back`: what gets the focus when it closes (the top bar's field unless an opener elsewhere names itself); a function
      where the opener's list may be drawn again meanwhile. ---- */
-  function openAll(v, back, keys) {
+  function openAll(v, back, said) {
     close();
     const w = document.createElement('div'); w.className = 'ask sdlg-wrap';
     w.innerHTML = `<div class="ask-box sdlg" role="dialog" aria-modal="true" aria-label="${esc(T.dlg)}"><div class="sd-head"><div class="sfield"><input type="search" role="combobox" aria-expanded="true" aria-controls="sd-list" aria-haspopup="grid" aria-autocomplete="list" autocomplete="off" spellcheck="false" aria-label="${esc(T.dlg)}"></div><button class="btn icon-btn" type="button" data-x title="${esc(T.close)}" aria-label="${esc(T.close)}">${ico('x')}</button></div><div class="sd-bar"><div class="seg sd-tabs" role="group"></div><span class="seg sd-span" role="group" aria-label="${esc(T.span)}"><button type="button" data-span="" aria-pressed="true">${esc(T.span2)}</button><button type="button" data-span="all" aria-pressed="false">${esc(T.spanAll)}</button></span></div><div class="sres sd-list" id="sd-list" role="grid" aria-label="${esc(T.dlg)}"></div><p class="sd-foot">${esc(T.keys)} · ${esc(B.keys)}</p></div>`;
@@ -219,9 +217,10 @@
     const inp = $('input', w), tabs = $('.sd-tabs', w), list = $('.sd-list', w), spanBox = $('.sd-span', w);
     let d = null, cat = 'all', its = [], s = -1, t2, c2 = null, span = '', much = false;
     const picked = new Set(); let lastPick = null; // the ticked entries' keys (one kind's or several); a series and its changed occurrence are one entry
-    const only = () => keys && inp.value === v;
-    const spanShow = () => { const c = hasCats(inp.value) || only(); for (const b of spanBox.children) { b.setAttribute('aria-pressed', String((c ? 'all' : span) === b.dataset.span)); b.disabled = c && !b.dataset.span; } };
-    inp.value = v; v = inp.value; // as the field keeps it (no line breaks): `only`
+    let typed = false; // by hand, in here
+    const say = t => { if (t || inp.value !== said) { said = inp.value; record(inp.value, t); } };
+    const spanShow = () => { const c = allYears(inp.value); for (const b of spanBox.children) { b.setAttribute('aria-pressed', String((c ? 'all' : span) === b.dataset.span)); b.disabled = c && !b.dataset.span; } };
+    inp.value = v;
     const mark = (i, scroll = true) => { s = i; movePick(list, i, scroll, inp); };
     calmScroll(list);
     function paint() {
@@ -247,10 +246,10 @@
       const v2 = inp.value.trim(); if (!v2) { d = { totals: { events: 0, contacts: 0, tasks: 0 }, events: [], contacts: [], tasks: [] }; paint(); return; }
       if (c2) c2.abort(); c2 = new AbortController(); const mine = c2;
       spanShow();
-      try { const r = only() ? await fetchKeys(keys, mine.signal) : await fetchQ(v2, much ? 'max' : '1', mine.signal, span); if (mine !== c2) return; d = r; if (cat !== 'all' && !d.totals[CATS.find(c => c[0] === cat)[1]]) cat = 'all'; paint(); } catch (_) {}
+      try { const r = await fetchQ(v2, much ? 'max' : '1', mine.signal, span); if (mine !== c2) return; d = r; if (cat !== 'all' && !d.totals[CATS.find(c => c[0] === cat)[1]]) cat = 'all'; paint(); } catch (_) {}
     }
-    const end = () => { removeEventListener('keydown', key, true); w.remove(); const b = typeof back === 'function' ? back() : back; (b && b.isConnected ? b : q).focus(); };
-    const choose = it => { if (!it) return; record(inp.value, it.t); end(); q.value = inp.value; close(); open(it.t); };
+    const end = () => { if (typed && d && CATS.some(([, k]) => d.totals[k])) say(); removeEventListener('keydown', key, true); w.remove(); const b = typeof back === 'function' ? back() : back; (b && b.isConnected ? b : q).focus(); };
+    const choose = it => { if (!it) return; say(it.t); end(); q.value = inp.value; close(); open(it.t); };
     const key = e => {
       // a dialog over this one (the form for many entries, a question) and the filter list take the keys themselves
       if (document.querySelector('.ed.bulk') || $$('.ask').pop() !== w || fill2.open) return;
@@ -259,8 +258,8 @@
       else if (e.key === 'Enter' && document.activeElement === inp) { e.preventDefault(); choose(its[s >= 0 ? s : 0]); }
     };
     addEventListener('keydown', key, true);
-    const fill2 = practical.searchFill(inp, { change: () => { much = false; clearTimeout(t2); load(); } });
-    inp.addEventListener('input', () => { much = false; clearTimeout(t2); t2 = setTimeout(load, 180); });
+    const fill2 = practical.searchFill(inp, { change: () => { typed = true; much = false; clearTimeout(t2); load(); } });
+    inp.addEventListener('input', () => { typed = true; much = false; clearTimeout(t2); t2 = setTimeout(load, 180); });
     spanBox.addEventListener('click', e => { const b = e.target.closest('[data-span]'); if (!b || b.disabled) return; span = b.dataset.span; much = false; load(); inp.focus(); });
     tabs.addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b || b.disabled) return; cat = b.dataset.cat; paint(); inp.focus(); });
     list.addEventListener('mousedown', e => { if (!e.target.closest('.cb, .gh')) e.preventDefault(); });
@@ -276,9 +275,9 @@
       }
       const b = e.target.closest('.gh button'); if (!b) return;
       const [act, kind] = Object.entries(b.dataset)[0], k = CATS.find(x => x[0] === kind)[1];
-      if (act === 'edit') { practical.bulkEdit(kind, chosen(k), again); return; }
+      if (act === 'edit') { say(); practical.bulkEdit(kind, chosen(k), again); return; }
       if (act === 'none') chosen(k).forEach(x => picked.delete(x));
-      else { if (d[k].length < d.totals[k] && !much && !only()) { much = true; b.disabled = true; await load(); if (!list.isConnected) return; } d[k].forEach(x => { if (!x.read_only) picked.add(x.key); }); }
+      else { if (d[k].length < d.totals[k] && !much) { much = true; b.disabled = true; await load(); if (!list.isConnected) return; } d[k].forEach(x => { if (!x.read_only) picked.add(x.key); }); }
       keepScroll(); refocus(`[data-edit="${kind}"]`);
     });
     const keepScroll = () => { const st = list.scrollTop; paint(); list.scrollTop = st; };

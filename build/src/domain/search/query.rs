@@ -116,12 +116,33 @@ pub struct Filters {
     pub cats: Vec<String>,
     /// calendars and address books by name: a document must be in one of them (`rank::in_sources`)
     pub sources: Vec<String>,
+    /// whole titles or names ([`title_key`]), "" = none: a document must have one of them
+    pub titles: Vec<String>,
+    /// `#rrggbb`: an event or task must show one of them as its own (`colors::own`)
+    pub colors: Vec<String>,
     pub rest: String,
 }
 
+impl Filters {
+    pub fn any(&self) -> bool {
+        self.all_years() || !self.sources.is_empty()
+    }
+    /// what names its entries exactly is searched in every year, as the settings pages count it
+    pub fn all_years(&self) -> bool {
+        !self.cats.is_empty() || !self.titles.is_empty() || !self.colors.is_empty()
+    }
+}
+
+/// A title as `title:` compares it: folded, white space as one space, without quotes (they end the value).
+pub(super) fn title_key(s: &str) -> String {
+    fold(s).replace('"', "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// `category:Geschäftlich`, `kategorie:"Team Ost"`, `source:Privat`, `quelle:"Familie (Gruppe)"`: any UI language's word,
-/// singular or plural; the value names a category or a collection whole.
+/// singular or plural; the value names a category or a collection whole. `title:"Team lunch"` is the whole title
+/// (`title:""`: none), `color:#00c7be` an entry's own colour.
 pub fn split_filters(q: &str) -> Filters {
+    enum To { Cat, Source, Title, Color }
     let mut f = Filters::default();
     let mut s = q;
     loop {
@@ -130,22 +151,26 @@ pub fn split_filters(q: &str) -> Filters {
             break;
         }
         let end = t.find(char::is_whitespace).unwrap_or(t.len());
-        let list = t[..end].find(':').and_then(|i| {
+        let hit = t[..end].find(':').and_then(|i| {
             Some((i, match fold(&t[..i]).as_str() {
-                "category" | "categories" | "kategorie" | "kategorien" | "categorie" | "categoria" | "categorias" => &mut f.cats,
-                "source" | "sources" | "quelle" | "quellen" | "origen" | "origenes" => &mut f.sources,
+                "category" | "categories" | "kategorie" | "kategorien" | "categorie" | "categoria" | "categorias" => To::Cat,
+                "source" | "sources" | "quelle" | "quellen" | "origen" | "origenes" => To::Source,
+                "title" | "titles" | "titel" | "titre" | "titres" | "titulo" | "titulos" => To::Title,
+                "color" | "colors" | "colour" | "colours" | "farbe" | "farben" | "couleur" | "couleurs" | "colores" => To::Color,
                 _ => return None,
             }))
         });
-        if let Some((i, list)) = list {
+        if let Some((i, to)) = hit {
             let after = t[i + 1..].trim_start();
             let (v, next) = match after.strip_prefix('"') {
                 Some(a) => a.find('"').map_or((a, ""), |j| (&a[..j], &a[j + 1..])),
                 None => after.split_at(after.find(char::is_whitespace).unwrap_or(after.len())),
             };
-            let v = fold(v.trim());
-            if !v.is_empty() {
-                list.push(v);
+            match to {
+                To::Color => f.colors.extend((!v.trim().is_empty()).then(|| crate::domain::colors::hex(v).unwrap_or_else(|| fold(v.trim())))),
+                To::Title => f.titles.extend((!title_key(v).is_empty() || after.starts_with("\"\"")).then(|| title_key(v))),
+                To::Cat => f.cats.extend(Some(fold(v.trim())).filter(|v| !v.is_empty())),
+                To::Source => f.sources.extend(Some(fold(v.trim())).filter(|v| !v.is_empty())),
             }
             s = next;
             continue;

@@ -124,11 +124,13 @@ fn suggestions_take_the_latest_occurrence_and_drop_typos_beside_clear_matches() 
 
 #[test]
 fn category_filters_split_off() {
-    let f = |c: &[&str], s: &[&str], r: &str| Filters { cats: c.iter().map(|x| x.to_string()).collect(), sources: s.iter().map(|x| x.to_string()).collect(), rest: r.into() };
+    let f = |c: &[&str], s: &[&str], r: &str| Filters { cats: c.iter().map(|x| x.to_string()).collect(), sources: s.iter().map(|x| x.to_string()).collect(), rest: r.into(), ..Default::default() };
     assert_eq!(split_filters("category:Geschäftlich"), f(&["geschaftlich"], &[], ""));
     assert_eq!(split_filters("zahn Kategorie:\"Team Ost\" arzt catégorie: Privat"), f(&["team ost", "privat"], &[], "zahn arzt"));
     assert_eq!(split_filters("uhrzeit:10 category:"), f(&[], &[], "uhrzeit:10"), "other words with a colon stay");
     assert_eq!(split_filters("source:Privat zahn Quelle:\"Familie (Gruppe)\" category:Rad"), f(&["rad"], &["privat", "familie (gruppe)"], "zahn"));
+    let t = split_filters("title:\"Büro  Köln\" farbe:#0AF Color:tomato colour:nope title:\"\" titel:");
+    assert_eq!((t.titles, t.colors, t.rest), (vec!["buro koln".to_string(), String::new()], vec!["#00aaff".to_string(), "#ff6347".into(), "nope".into()], String::new()));
 }
 
 /// An occurrence changed on its own (RECURRENCE-ID) is found by its own title and place, and its hit is that

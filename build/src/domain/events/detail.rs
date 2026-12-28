@@ -54,6 +54,9 @@ pub struct EventDetail {
     /// the zone `start`, `end`, `exdates`, `rdates` are wall clocks of (the reader's), so the detail sent back as an
     /// `EventInput` moves nothing; a save writes them in the stored zone again (`TimeForm`)
     pub timezone: String,
+    /// how the stored DTSTART names its time: the wall clock a series repeats on
+    #[serde(skip)]
+    pub(crate) form: TimeForm,
     /// its calendar takes no PractiCal writes (`collections::is_read_only`): the editor stays in view mode
     pub read_only: bool,
 }
@@ -151,6 +154,7 @@ pub(super) fn detail_of(obj: &CalendarObject, auth: &crate::state::Authorized, o
         occurrence: None,
         following: None,
         timezone: tz.name().to_string(),
+        form: TimeForm::of(&raw.props, tz),
         read_only,
     })
 }

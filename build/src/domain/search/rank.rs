@@ -35,15 +35,36 @@ pub(super) fn best<'a, D>(docs: &'a [D], kept: Vec<(usize, Match)>, doc: impl Fn
     (total, v.into_iter().map(|(_, d, m)| { let w = reasons(doc(d), &m, q); (d, m, w) }).collect())
 }
 
-/// Every matching document of the wanted kinds carrying every category of `cats`, in one of the collections `within`
-/// (key prefixes; None: any): (kind 0 events / 1 contacts /
-/// 2 tasks, index, match). `evs`: the event documents searched (the index's, or those of all years).
-fn gather(ix: &Index, evs: &[Arc<EvDoc>], mode: &Mode, scope: Option<&'static str>, cats: &[String], within: Option<&[String]>) -> Vec<(u8, usize, Match)> {
+/// What a query's filters let through.
+struct Pass {
+    f: Filters,
+    /// key prefixes of the collections `source:` names; None: any
+    within: Option<Vec<String>>,
+    /// the events and tasks `title:` and `color:` name; None: any
+    named: Option<std::collections::HashSet<String>>,
+}
+
+impl Pass {
+    fn lets(&self, contact: bool, key: &str, d: &Doc) -> bool {
+        self.f.cats.iter().all(|c| d.cats.contains(c))
+            && self.within.as_ref().is_none_or(|w| w.iter().any(|p| key.starts_with(p.as_str())))
+            && match &self.named {
+                None => true,
+                Some(_) if contact => self.f.colors.is_empty() && d.fields.first().is_some_and(|t| self.f.titles.contains(&title_key(&t.raw))),
+                // the whole entry is meant, not an occurrence of it with a title of its own
+                Some(k) => !d.alt && k.contains(key),
+            }
+    }
+}
+
+/// Every matching document of the wanted kinds the filters let through: (kind 0 events / 1 contacts / 2 tasks, index,
+/// match). `evs`: the event documents searched (the index's, or those of all years).
+fn gather(ix: &Index, evs: &[Arc<EvDoc>], mode: &Mode, scope: Option<&'static str>, pass: &Pass) -> Vec<(u8, usize, Match)> {
     let want = |k: &str| scope.is_none_or(|s| s == k);
     let mut out = vec![];
     let mut add = |cat: u8, docs: &mut dyn Iterator<Item = (&str, &Doc)>| {
         for (i, (key, d)) in docs.enumerate() {
-            if !cats.iter().all(|c| d.cats.contains(c)) || !within.is_none_or(|w| w.iter().any(|p| key.starts_with(p.as_str()))) {
+            if !pass.lets(cat == 1, key, d) {
                 continue;
             }
             let m = mode.score(d);
@@ -115,14 +136,15 @@ pub(super) fn rank(ix: &Index, evs: &[Arc<EvDoc>], all: Vec<(u8, usize, Match)>,
 
 /// `limit`: hits per kind (the drop-down asks for 5, the "all results" dialog for 200); every hit carries why it
 /// was found. A query that is a day (`17.11.`, `17.11.1987`) searches the dates. Events are searched in the
-/// index's window (±2 years) unless `all_years` or the query filters by category (`split_filters`): a category's
-/// events are all of them, as the settings page counts them.
+/// index's window (±2 years) unless `all_years` or the query filters by category, title or colour
+/// (`Filters::all_years`): a category's events are all of them, as the settings page counts them.
 #[allow(clippy::too_many_arguments)]
 pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDate, tz: chrono_tz::Tz, lang: &str, limit: usize, all_years: bool) -> AppResult<SearchResult> {
     let (scope, rest) = split_scope(q);
-    let Filters { cats, sources, rest } = split_filters(rest);
+    let f = split_filters(rest);
+    let rest = f.rest.clone();
     let rest = rest.as_str();
-    let filtered = !cats.is_empty() || !sources.is_empty();
+    let filtered = f.any();
     let jump = if scope.is_none() && !filtered { parse_date_query(rest, today) } else { None };
     let mut query = Query::new(rest);
     let mut res = SearchResult { jump, scope, events: vec![], contacts: vec![], tasks: vec![], totals: Totals::default() };
@@ -130,18 +152,19 @@ pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDat
     if query.phrase.chars().count() < 2 && !only_filters {
         return Ok(res);
     }
-    let within = if sources.is_empty() { None } else { Some(in_sources(state, user, &sources).await?) };
-    let within = within.as_deref();
+    let within = if f.sources.is_empty() { None } else { Some(in_sources(state, user, &f.sources).await?) };
+    let named = if f.colors.is_empty() && f.titles.is_empty() { None } else { Some(named(state, user, &f).await?) };
+    let pass = Pass { f, within, named };
     let ix = index(state, user, today, tz, lang).await?;
-    let evs = if all_years || !cats.is_empty() { ix.all_years(state, user).await? } else { ix.events.clone() };
+    let evs = if all_years || pass.f.all_years() { ix.all_years(state, user).await? } else { ix.events.clone() };
     if only_filters {
-        let all = gather(&ix, &evs, &Mode::All, scope, &cats, within);
+        let all = gather(&ix, &evs, &Mode::All, scope, &pass);
         rank(&ix, &evs, all, &Mode::All, &query, today, limit, &mut res);
         return Ok(res);
     }
     if let Some((y, Some(m), Some(d))) = date_parts(rest) {
         let mode = Mode::Date((y, m, d));
-        let all = gather(&ix, &evs, &mode, scope, &cats, within);
+        let all = gather(&ix, &evs, &mode, scope, &pass);
         rank(&ix, &evs, all, &mode, &query, today, limit, &mut res);
         return Ok(res);
     }
@@ -149,7 +172,7 @@ pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDat
     let mut all = vec![];
     for tier in 0..=2 {
         query.tier = tier;
-        all = gather(&ix, &evs, &Mode::Text(&query), scope, &cats, within);
+        all = gather(&ix, &evs, &Mode::Text(&query), scope, &pass);
         if all.iter().any(|x| !x.2.partial) {
             all.retain(|x| !x.2.partial); // documents with every word make those with half of them moot
         }
@@ -161,6 +184,18 @@ pub async fn search(state: &AppState, user: &Principal, q: &str, today: NaiveDat
     }
     rank(&ix, &evs, all, &Mode::Text(&query), &query, today, limit, &mut res);
     Ok(res)
+}
+
+/// The keys of the events and tasks with one of the filter's titles and own colours: read from the objects themselves, as
+/// the colours page reads them (`colors::own`; an entry without a title is `title:""`).
+async fn named(state: &AppState, user: &Principal, f: &Filters) -> AppResult<std::collections::HashSet<String>> {
+    let mut out = std::collections::HashSet::new();
+    for cal in &events::visible_calendars(state, user, None).await? {
+        let meta = events::object_meta(state, cal).await?;
+        let hits = meta.objs.iter().filter(|o| (f.titles.is_empty() || f.titles.contains(&title_key(o.summary.as_deref().unwrap_or_default()))) && (f.colors.is_empty() || crate::domain::colors::own(cal, o).is_some_and(|c| f.colors.contains(&c))));
+        out.extend(hits.map(|o| format!("{}/{}/{}", cal.principal, cal.id, o.id)));
+    }
+    Ok(out)
 }
 
 /// The collections a `source:` filter names (`Filters::sources`), as key prefixes ("home/collection/"): by name, or by
@@ -188,11 +223,21 @@ pub async fn mark_read_only(state: &AppState, user: &Principal, r: &mut SearchRe
     Ok(())
 }
 
-/// What the search field completes a filter's value with (js/search.js, after `category:` and `source:`).
+/// What the search field completes a filter's value with (js/search-fill.js, after `category:`, `source:`, `color:`).
 #[derive(Debug, serde::Serialize)]
 pub struct Values {
     pub categories: Vec<CategoryValue>,
     pub sources: Vec<Source>,
+    /// the own colours of events and tasks (`colors::own`), most used first
+    pub colors: Vec<ColorValue>,
+}
+
+/// A colour and how many events and tasks show it as their own.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct ColorValue {
+    pub hex: String,
+    pub event: usize,
+    pub task: usize,
 }
 
 /// A category and how many events, tasks and contacts carry it.
@@ -218,6 +263,9 @@ pub struct Source {
     /// what the filter is written with: the name, with the label where another source has the same name
     pub full: String,
     pub color: String,
+    /// someone else's, shared with the user
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub share: bool,
     pub book: bool,
     pub read_only: bool,
     pub event: usize,
@@ -235,15 +283,20 @@ pub async fn values(state: &AppState, user: &Principal) -> AppResult<Values> {
         }
     }
     let mut sources = vec![];
+    let mut colors: std::collections::BTreeMap<String, ColorValue> = Default::default();
     for c in events::visible_calendars(state, user, None).await? {
         let meta = events::object_meta(state, &c).await?;
+        for (o, hex) in meta.objs.iter().filter_map(|o| Some((o, crate::domain::colors::own(&c, o)?))) {
+            let v = colors.entry(hex.clone()).or_insert_with(|| ColorValue { hex, ..Default::default() });
+            *(if o.event { &mut v.event } else { &mut v.task }) += 1;
+        }
         let event = meta.objs.iter().filter(|o| o.event).count();
-        sources.push(Source { key: format!("{}/{}", c.principal, c.id), components: c.components.clone(), name: c.displayname.trim().into(), label: c.label().map(str::to_string), full: String::new(), color: c.color.clone(), book: false, read_only: c.read_only, event, task: meta.objs.len() - event, contact: 0 });
+        sources.push(Source { key: format!("{}/{}", c.principal, c.id), components: c.components.clone(), name: c.displayname.trim().into(), label: c.label().map(str::to_string), full: String::new(), color: c.color.clone(), share: c.view.is_copy(), book: false, read_only: c.read_only, event, task: meta.objs.len() - event, contact: 0 });
     }
     let abs = collections::addressbooks_for(state, user, false).await?;
     let people = contacts::contacts_for(state, &abs).await?;
     for a in &abs {
-        sources.push(Source { key: format!("{}/{}", a.principal, a.id), components: vec![], name: a.displayname.trim().into(), label: a.label().map(str::to_string), full: String::new(), color: a.color.clone(), book: true, read_only: a.read_only, event: 0, task: 0, contact: people.iter().filter(|p| p.principal == a.principal && p.ab_id == a.id).count() });
+        sources.push(Source { key: format!("{}/{}", a.principal, a.id), components: vec![], name: a.displayname.trim().into(), label: a.label().map(str::to_string), full: String::new(), color: a.color.clone(), share: a.view.is_copy(), book: true, read_only: a.read_only, event: 0, task: 0, contact: people.iter().filter(|p| p.principal == a.principal && p.ab_id == a.id).count() });
     }
     for p in people.iter() {
         let own: std::collections::HashSet<String> = p.categories.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).map(key).collect();
@@ -262,17 +315,9 @@ pub async fn values(state: &AppState, user: &Principal) -> AppResult<Values> {
     sources.retain(|s| !s.name.is_empty());
     let mut categories: Vec<CategoryValue> = cats.into_values().collect();
     categories.sort_by(|a, b| (b.event + b.task + b.contact).cmp(&(a.event + a.task + a.contact)).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-    Ok(Values { categories, sources })
-}
-
-/// The events and tasks `keys` name, of all years, each once. Only these objects are read, not the whole corpus.
-pub async fn objects(state: &AppState, user: &Principal, keys: &std::collections::HashSet<String>, today: NaiveDate, tz: chrono_tz::Tz, lang: &str) -> AppResult<SearchResult> {
-    let mut res = SearchResult { jump: None, scope: None, events: vec![], contacts: vec![], tasks: vec![], totals: Totals::default() };
-    let (ix, evs) = Index::of_objects(state, user, keys, today, tz, lang).await?;
-    let all: Vec<(u8, usize, Match)> = (0..evs.len()).map(|i| (0, i)).chain((0..ix.tasks.len()).map(|i| (2, i))).map(|(k, i)| (k, i, Mode::All.score(&Doc::default()))).collect();
-    res.scope = if ix.tasks.is_empty() { Some("event") } else if evs.is_empty() { Some("task") } else { None };
-    rank(&ix, &evs, all, &Mode::All, &Query::new(""), today, keys.len(), &mut res);
-    Ok(res)
+    let mut colors: Vec<ColorValue> = colors.into_values().collect();
+    colors.sort_by_key(|c| std::cmp::Reverse(c.event + c.task));
+    Ok(Values { categories, sources, colors })
 }
 
 /// A past event offered as the template of a new one while its title is typed (`suggest`).

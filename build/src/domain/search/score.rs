@@ -122,6 +122,8 @@ pub(super) struct Doc {
     pub(super) phones: String,
     /// the categories, folded: what a `category:` filter compares whole (query.rs `split_filters`)
     pub(super) cats: Vec<String>,
+    /// an occurrence's own document (`alt_doc`), beside its series'
+    pub(super) alt: bool,
 }
 
 /// Optimal string alignment distance (a swap of two letters is one edit), on chars.

@@ -59,9 +59,9 @@
     if (b) { const f = b.form.elements[b.dataset.cpkFor]; f.value = v; paintBtn(b, v); }
     $$(`[data-cpk-swatch="${CSS.escape(kind + ':' + key)}"]`).forEach(s => { s.style.background = v; });
   };
-  // identical rows (kind, colour, name and origin alike: 26 × "Urlaub" in one calendar) are one row with a count
-  const merge = src => { const m = new Map(); for (const s of src) { const hex = hexOf(s), k = [s.kind, hex, s.name, s.cal || '', s.editable].join('\u0001'); if (!m.has(k)) m.set(k, { ...s, hex, keys: [], parents: new Map() }); const r = m.get(k), p = parentOf(s); r.keys.push(s.key); r.seen ||= s.seen; if (p) r.parents.set(p.hex + p.text, p); } return [...m.values()]; };
   const isEntry = s => s.kind === 'event' || s.kind === 'task';
+  // identical rows (kind, colour, name in any case and origin alike: 26 × "Urlaub" in one calendar) are one row with a count
+  const merge = src => { const m = new Map(); for (const s of src) { const hex = hexOf(s), k = [s.kind, hex, isEntry(s) ? practical.fold(s.name).trim() : s.name, s.cal || '', s.editable].join('\u0001'); if (!m.has(k)) m.set(k, { ...s, hex, keys: [], parents: new Map() }); const r = m.get(k), p = parentOf(s); r.keys.push(s.key); r.seen ||= s.seen; if (p) r.parents.set(p.hex + p.text, p); } return [...m.values()]; };
   // what a row falls back to; its entries may inherit from different categories: then nothing in particular
   const parentRow = s => VAR[s.kind] ? { hex: toHex(THEME[s.kind]), text: tr('js-color-std') } : s.parents.size === 1 ? [...s.parents.values()][0] : s.parents.size ? { hex: [...s.parents.values()][0].hex, text: tr('js-color-parents'), mixed: true } : null;
   // colour order: hue round the circle (OKLCH), lighter first; greys after the colours
@@ -113,7 +113,7 @@
     const v = $('#v-colors'); if (v) v.textContent = pal.length;
     if (was) { const b = spotNow(was); if (b) b.focus({ preventScroll: true }); }
   };
-  let offers = [];
+  let offers = [], looking = false;
   // one element's colour: collections, events and tasks through /api/colors, a category into its rule
   // (the setting keeps its mode), a holiday colour into its prefs field (autosave)
   const setOne = async (kind, key, v) => {
@@ -147,7 +147,7 @@
     const act = e.target.closest('[data-act]');
     if (act) {
       const s = rows[+act.closest('[data-row]').dataset.row];
-      if (act.dataset.act === 'search') { if (practical.searchAll) { const at = spotOf(act); practical.searchAll(tr('js-color-q-' + s.kind, { name: s.name }), () => spotNow(at) || $('.back', page), s.keys); } }
+      if (act.dataset.act === 'search') { if (practical.searchAll) { const at = spotOf(act); if (!looking) { looking = true; practical.searchText(s).finally(() => { looking = false; }).then(v => practical.searchAll(v, () => spotNow(at) || $('.back', page))); } } }
       else if (act.dataset.act === 'delete') dropRow(s);
       else open(act, { title: s.name || '–', sub: kindText(s.kind) + (s.keys.length > 1 ? ' · ' + tr('js-color-count', { n: s.keys.length }) : ''), what: label(s), value: s.color, inherit: parentRow(s), self: { kind: s.kind, keys: s.keys }, onDelete: () => dropRow(s), onPick: async v => { if (await setRow(s, v)) s.color = v; draw(true); } });
       return;

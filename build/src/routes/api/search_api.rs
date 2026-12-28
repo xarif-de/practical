@@ -1,4 +1,4 @@
-//! /api/search, /api/search/values, /api/search/objects, /api/events/suggest, /api/search/history.
+//! /api/search, /api/search/values, /api/events/suggest, /api/search/history.
 
 use super::*;
 
@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct SearchQuery {
     #[serde(deserialize_with = "crate::extract::text")]
     pub(super) q: String,
-    /// "1": the "all results" dialog (200 per kind, 2000 for a category or source filter) instead of the drop-down's 5;
+    /// "1": the "all results" dialog (200 per kind, 2000 with a filter) instead of the drop-down's 5;
     /// "max": 2000 whatever the query ("select all" beyond the 200)
     #[serde(default)]
     all: Option<String>,
@@ -16,10 +16,10 @@ pub(super) struct SearchQuery {
 }
 
 pub(super) async fn api_search(State(state): State<SharedState>, user: Principal, PageView(ctx, vc): PageView, Query(q): Query<SearchQuery>) -> AppResult<Json<search::SearchResult>> {
-    // a category's hits are listed whole in the dialog (the settings page links its count there)
+    // a filter's hits are listed whole in the dialog (the settings page links its count there)
     let limit = match q.all.as_deref() {
         Some("max") => crate::domain::bulk::MAX,
-        Some("1") if { let f = search::split_filters(&q.q); !f.cats.is_empty() || !f.sources.is_empty() } => crate::domain::bulk::MAX,
+        Some("1") if search::split_filters(&q.q).any() => crate::domain::bulk::MAX,
         Some("1") => 200,
         _ => 5,
     };
@@ -30,25 +30,9 @@ pub(super) async fn api_search(State(state): State<SharedState>, user: Principal
     Ok(Json(r))
 }
 
-/// The values the search field offers after `category:` and `source:` (`search::values`).
+/// The values the search field offers after `category:`, `source:` and `color:` (`search::values`).
 pub(super) async fn search_values(State(state): State<SharedState>, user: Principal) -> AppResult<Json<search::Values>> {
     Ok(Json(search::values(&state, &user).await?))
-}
-
-#[derive(Deserialize)]
-pub(super) struct ObjectKeys {
-    pub(super) keys: Vec<String>,
-}
-
-/// Exactly these events and tasks ("principal/calendar/object") as search results, of all years: what a colours-page row
-/// counts. A text search could not tell them from others of the same title. Only what the user sees is found.
-pub(super) async fn search_objects(State(state): State<SharedState>, user: Principal, PageView(ctx, vc): PageView, _: csrf::TokenOrBasic, Json(b): Json<ObjectKeys>) -> AppResult<Json<search::SearchResult>> {
-    if b.keys.len() > 5000 {
-        return Err(AppError::bad("err-too-many-changes"));
-    }
-    let mut r = search::objects(&state, &user, &b.keys.into_iter().collect(), vc.today, vc.tz, &ctx.lang).await?;
-    search::mark_read_only(&state, &user, &mut r).await?;
-    Ok(Json(r))
 }
 
 #[derive(Deserialize)]

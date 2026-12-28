@@ -98,7 +98,7 @@
     const r = await practical.req(key ? API + '/' + key : API, { method: key ? 'PUT' : 'POST', json: body });
     if (!r.ok) return r;
     const res = r.data || {}, saved = key || (res.id && body.principal && body.cal_id ? `${body.principal}/${body.cal_id}/${res.id}` : null);
-    ntInvalidate(); ctInvalidate(); close(); load(false, saved);
+    ntInvalidate(); practical.catIndexStale(); close(); load(false, saved);
     return r;
   }
   // Enter in a field and a click on Save (or two clicks) are one save: W.run hands the second the first one's answer

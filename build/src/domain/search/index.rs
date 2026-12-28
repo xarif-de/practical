@@ -270,41 +270,6 @@ pub(super) async fn index(state: &AppState, user: &Principal, today: NaiveDate, 
 }
 
 impl Index {
-    /// A corpus of only the events and tasks `keys` name (`rank::objects`), and the events' documents over all their
-    /// occurrences (at most `ical::EXPAND_CAP`): not cached. A key of a calendar the user does not see names nothing.
-    pub(super) async fn of_objects(state: &AppState, user: &Principal, keys: &std::collections::HashSet<String>, today: NaiveDate, tz: chrono_tz::Tz, lang: &str) -> AppResult<(Index, Vec<Arc<EvDoc>>)> {
-        let cals: Vec<_> = events::visible_calendars(state, user, None).await?.into_iter().filter(|c| keys.iter().any(|k| k.starts_with(&format!("{}/{}/", c.principal, c.id)))).collect();
-        let (lo, hi) = (NaiveDate::from_ymd_opt(1, 1, 1).unwrap(), NaiveDate::from_ymd_opt(9999, 12, 31).unwrap());
-        let mut evs = vec![];
-        for cal in cals.iter().filter(|c| c.components.iter().any(|c| c == "VEVENT")) {
-            let path = format!("{}/{}/", cal.principal, cal.id);
-            let mut objs = vec![];
-            for id in keys.iter().filter_map(|k| k.strip_prefix(&path)) {
-                match state.collections().object(&cal.auth, id).await {
-                    Ok(o) => objs.push((id.to_string(), o)),
-                    Err(AppError::NotFound | AppError::Store(rustical_store::Error::NotFound | rustical_store::Error::IcalError(_))) => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            let (c, i18n, lang) = (cal.clone(), state.i18n.clone(), lang.to_string());
-            evs.extend(
-                events::offload(move || {
-                    objs.into_iter()
-                        .filter_map(|(id, obj)| {
-                            let mut insts = events::object_instances(&obj, &c, &id, lo, hi, tz);
-                            insts.sort_by(|a, b| a.start.cmp(&b.start).then(b.all_day.cmp(&a.all_day)).then(a.summary.cmp(&b.summary)));
-                            (!insts.is_empty()).then(|| obj_part(&i18n, &lang, &insts, events::object_extra(&obj, &c, &id, tz)).doc)
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .await?,
-            );
-        }
-        let tasks = tasks::tasks_for(state, &cals, tz).await?.into_iter().filter(|t| keys.contains(&t.key())).map(|t| TkDoc { open: t.open(), hit: task_hit(&t), doc: Doc::default() }).collect();
-        let ix = Index { stamp: 0, used: Mutex::new(Instant::now()), base: (today, tz, lang.to_string()), cals: HashMap::new(), ab_stamp: vec![], events: vec![], contacts: Default::default(), tasks, past: Default::default(), cold: Default::default() };
-        Ok((ix, evs))
-    }
-
     /// The event documents of a search over all years: the window's, then those of every event or series that has no
     /// occurrence in it, each read over all its occurrences (at most `ical::EXPAND_CAP`). Their "related" field stays
     /// empty. Cost: one read of every calendar's objects and an expansion of the cold ones, once per index.
@@ -534,7 +499,7 @@ fn alt_doc(i18n: &crate::i18n::I18n, lang: &str, s: &Instance, o: &Instance, ox:
     fields.push(Field::new("geo", &geo_text(ox.geo), 0.25));
     fields.push(Field::collection(&o.cal_name).shown());
     let (occ, dates) = occurrences(members.iter().copied());
-    EvDoc { key: o.key(), uid: o.uid.clone(), summary: o.summary.to_string(), color: o.color.clone(), cal_name: o.cal_name.clone(), cancelled: o.cancelled, occ, older: 0, doc: Doc { fields, dates, cats: folded(&o.categories), ..Default::default() } }
+    EvDoc { key: o.key(), uid: o.uid.clone(), summary: o.summary.to_string(), color: o.color.clone(), cal_name: o.cal_name.clone(), cancelled: o.cancelled, occ, older: 0, doc: Doc { fields, dates, cats: folded(&o.categories), alt: true, ..Default::default() } }
 }
 
 /// A document's occurrences (start, time label) and its date field per occurrence.
@@ -572,7 +537,7 @@ async fn contact_docs(state: &AppState, abs: &[crate::domain::collections::AbInf
         let mut dates: Vec<DateField> = [DateField::vcard("bday", &c.birthday, 0.95), DateField::vcard("anniv", &c.anniversary, 0.8)].into_iter().flatten().collect();
         dates.extend(c.dates.iter().filter_map(|d| DateField::vcard("date", &d.date, 0.7).map(|mut f| { if !d.label.is_empty() { f.raw = format!("{}: {}", d.label, f.raw); } f })));
         let digits = c.phones.iter().map(|p| p.value.chars().filter(char::is_ascii_digit).collect::<String>()).filter(|d| d.len() >= 3).collect();
-        let doc = Doc { fields, dates, digits, phones: join(&c.phones), cats: folded(&c.categories) };
+        let doc = Doc { fields, dates, digits, phones: join(&c.phones), cats: folded(&c.categories), alt: false };
         cts.push(CtDoc { hit: ContactHit { bday, ..ContactHit::of(&c, sub) }, doc });
     }
     Ok(cts)

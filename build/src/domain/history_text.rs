@@ -465,6 +465,12 @@ pub fn revert(store: Store, current: &str, before: &str, keys: &[String]) -> Str
             }
             block.push(format!("END:{name}"));
             cur.blocks[mi] = block;
+            // a time back in place of a whole day names its zone, whose definition went with it (caldata refuses a TZID without)
+            let zone = |b: &[String]| (block_name(b) == "VTIMEZONE").then(|| b.iter().find(|l| prop_name(l) == "TZID").map(|l| split_value(rest(l)).1.trim().to_string())).flatten();
+            let have: Vec<String> = cur.blocks.iter().filter_map(|b| zone(b)).collect();
+            let named: Vec<String> = cur.blocks.iter().filter(|b| block_name(b) != "VTIMEZONE").flatten().flat_map(|l| ical::split_line(l).1).filter(|(k, _)| k == "TZID").map(|(_, v)| v).collect();
+            let back: Vec<Vec<String>> = old.blocks.iter().filter(|b| zone(b).is_some_and(|z| named.contains(&z) && !have.contains(&z))).cloned().collect();
+            cur.blocks.splice(0..0, back);
             let end = cur.head.iter().rposition(|l| prop_name(l) == "END").unwrap_or(cur.head.len());
             let mut lines: Vec<String> = cur.head[..end].to_vec();
             for b in &cur.blocks {

@@ -14,7 +14,7 @@
   // a lock holds in the user's own calendars, their groups' included (a group calendar is its members' own); in a share
   // the owner keeps the event and two people's locks would undo each other on every save: there it prefills a new event
   const personal = () => { const o = f.calendar.selectedOptions && f.calendar.selectedOptions[0]; return !o || !o.hasAttribute('data-share'); };
-  let CATS = [], CT_IDX = null, ctPop = null, RFX = {}, RFXL = { alarms: [], links: [] }, RLOCK = new Set(), ruleMode = null, ruleBack = null, ruleReturn = null, RM = {};
+  let CATS = [], RFX = {}, RFXL = { alarms: [], links: [] }, RLOCK = new Set(), ruleMode = null, ruleBack = null, ruleReturn = null, RM = {};
   const CTF = CTT.tFields.split('|');
   const FLD = { summary: ['title', 11], all_day: ['when', 0], calendar: ['when', 1], color: ['when', 2], location: ['where', 3], rrule: ['repeat', 5], status: ['status', 6], transp: ['status', 7], class: ['status', 8], priority: ['status', 9] };
   // the card a setting's footer row sits on: FLD[k][0] is also its group in the stored rule (catrules.rs StatusRule.class), which stays
@@ -52,21 +52,13 @@
     ctRows.innerHTML = CATS.map((c, i) => `<div class="ct-row" data-i="${i}" draggable="true"><span class="ct-grip edits" title="${esc(CTT.tUp)} / ${esc(CTT.tDown)}">⋮⋮</span><span class="ct-head"><span class="chip">${esc(c)}</span><button class="add edits ct-rule" type="button" data-ct-rule="${esc(c)}"><svg class="ico"><use href="${practical.sprite}#i-settings"/></svg> ${esc(CTT.tRule)}</button></span><button class="ct-x edits" type="button" data-ct-rm="${i}">×</button><span class="ct-fx">${ctFx(c, over)}</span></div>`).join('');
     ctCloudRender();
   }
-  // one fetch however often the index is asked for meanwhile (a fill renders the categories 3 times); a failed one is asked again next time
-  const ctIndex = () => { if (CT_IDX) return CT_IDX; const p = CT_IDX = fetch('/api/categories?scope=' + ED_SCOPE).then(r => r.ok ? r.json() : Promise.reject(r)).catch(() => { if (CT_IDX === p) CT_IDX = null; return []; }); return p; };
-  const ctInvalidate = () => { CT_IDX = null; };
-  async function ctCloudRender() { const idx = await ctIndex(); ctCloud.innerHTML = idx.filter(c => !CATS.some(x => x.toLowerCase() === c.name.toLowerCase())).slice(0, 24).map(c => `<button class="ct-tag" type="button" data-ct-add="${esc(c.name)}">${esc(c.name)}${c.count ? ` <small>${c.count}</small>` : ''}${c.rule ? ` <svg class="ico" style="width:10px;height:10px"><use href="${practical.sprite}#i-tag"/></svg>` : ''}</button>`).join(''); }
+  const ctHas = v => CATS.some(c => c.toLowerCase() === v.toLowerCase());
+  async function ctCloudRender() { ctCloud.innerHTML = practical.catTags(await practical.catIndex(ED_SCOPE), ctHas); }
   function catsInit(list) { CATS = (list || []).map(c => String(c).trim()).filter(Boolean); ctRender(); }
-  function catAdd(v) { v = String(v).replace(/,/g, '').trim(); if (!v || CATS.some(c => c.toLowerCase() === v.toLowerCase())) return; addCard('cats'); CATS.push(v); ctRender(); rulesApply('add'); refresh(); }
-  const ctClosePop = () => { if (ctPop) { ctPop.remove(); ctPop = null; } };
-  ctIn.addEventListener('input', async () => { const q = ctIn.value.replace(/,/g, '').trim().toLowerCase(); ctClosePop(); if (!q) return; const idx = await ctIndex(); if (ctIn.value.replace(/,/g, '').trim().toLowerCase() !== q) return; const hits = idx.filter(c => c.name.toLowerCase().includes(q) && !CATS.includes(c.name)).slice(0, 5); const exact = idx.some(c => c.name.toLowerCase() === q);
-    ctPop = document.createElement('div'); ctPop.className = 'rrpop'; ctPop.innerHTML = hits.map(c => `<button type="button" class="ct-hit" data-v="${esc(c.name)}">${esc(c.name)}<small>${esc(CTT.tExisting)}${c.count ? ' · ' + c.count : ''}</small></button>`).join('') + (exact ? '' : `<button type="button" class="ct-hit new" data-v="${esc(ctIn.value.replace(/,/g, '').trim())}">${esc(CTT.tNew.replace('{n}', () => ctIn.value.replace(/,/g, '').trim()))}</button>`);
-    document.body.appendChild(ctPop); placeUnder(ctPop, ctIn);
-    ctPop.addEventListener('mousedown', e => e.preventDefault()); ctPop.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { catAdd(b.dataset.v); ctIn.value = ''; ctClosePop(); } }); });
-  ctIn.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); const first = ctPop && $('.ct-hit:not(.new)', ctPop); if (first && e.key === 'Enter') catAdd(first.dataset.v); else catAdd(ctIn.value); ctIn.value = ''; ctClosePop(); } else if (e.key === 'Escape') ctClosePop(); }); /* Enter takes the first existing suggestion; a new name is created via the last entry or a comma */
-  ctIn.addEventListener('blur', () => { setTimeout(ctClosePop, 150); if (ctIn.value.trim()) { catAdd(ctIn.value); ctIn.value = ''; } });
+  function catAdd(v) { v = String(v).replace(/,/g, '').trim(); if (!v || ctHas(v)) return; addCard('cats'); CATS.push(v); ctRender(); rulesApply('add'); refresh(); }
+  practical.catPick(ctIn, { index: () => practical.catIndex(ED_SCOPE), has: ctHas, add: catAdd, blur: true });
   CT.addEventListener('click', e => { const rm = e.target.closest('[data-ct-rm]'); if (rm) { CATS.splice(+rm.dataset.ctRm, 1); ctRender(); rulesApply('change'); refresh(); return; }
-    const add = e.target.closest('[data-ct-add]'); if (add) { catAdd(add.dataset.ctAdd); return; }
+    const add = e.target.closest('[data-cat-add]'); if (add) { catAdd(add.dataset.catAdd); return; }
     const rl = e.target.closest('[data-ct-rule]'); if (rl) { openRuleEditor(rl.dataset.ctRule, true); return; }
     const grip = e.target.closest('.ct-grip'); if (grip) { const i = +grip.closest('.ct-row').dataset.i; rrPop(grip, [{ v: 'up', label: CTT.tUp }, { v: 'down', label: CTT.tDown }], null, v => { const j = v === 'up' ? i - 1 : i + 1; if (j < 0 || j >= CATS.length) return; [CATS[i], CATS[j]] = [CATS[j], CATS[i]]; ctRender(); rulesApply('change'); refresh(); }); } });
   let ctDrag = null;

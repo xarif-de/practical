@@ -258,3 +258,138 @@ async fn a_task_in_progress_can_be_set_open_again() {
     let t = ics(&s.app, "alice", &s.aufgaben, "halb").await.unwrap();
     assert!(t.contains("STATUS:NEEDS-ACTION") && !t.contains("PERCENT-COMPLETE"), "{t}");
 }
+
+/// "All day": the days stay, the times go, exceptions and the end of a series follow; back again only with a beginning.
+#[tokio::test]
+async fn all_day_keeps_the_days_and_needs_a_beginning_to_go_back() {
+    let s = seed().await;
+    let (mut c, a) = (s.app.login("alice").await, &s.app);
+    let at = |from: &str, to: &str| format!("DTSTART;TZID=Europe/Berlin:{from}\nDTEND;TZID=Europe/Berlin:{to}");
+    for (id, props) in [
+        ("hour", at("20261103T200000", "20261103T210000")),
+        ("late", at("20261103T200000", "20261104T000000")),
+        ("days", at("20261103T080000", "20261105T170000")),
+        ("point", "DTSTART;TZID=Europe/Berlin:20261103T080000".into()),
+        ("whole", "DTSTART;VALUE=DATE:20261103\nDTEND;VALUE=DATE:20261105".into()),
+        ("kurs", format!("{}\nRRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261026T080000Z\nEXDATE;TZID=Europe/Berlin:20261012T090000", at("20261005T090000", "20261005T103000"))),
+    ] {
+        a.put_ics("alice", &s.privat, id, &vevent(id, id, &props)).await;
+    }
+    let key = |id: &str| format!("alice/{}/{id}", s.privat);
+    let ids = ["hour", "late", "days", "point", "whole", "kurs"];
+    let f = c.json(axum::http::Method::POST, "/api/bulk/read", json!({ "kind": "event", "keys": [key("hour"), key("whole")] })).await.ok().json();
+    assert_eq!(f["fields"]["allday"], Value::Null, "{f}");
+    let r = edit!(c, "event", ids.map(key), json!({ "set": { "allday": "1" } }));
+    assert_eq!((&r["changed"], &r["same"], r["failed"].as_array().unwrap().len()), (&json!(5), &json!(1), 0), "{r}");
+    for (id, from, to) in [("hour", "20261103", "20261104"), ("late", "20261103", "20261104"), ("days", "20261103", "20261106"), ("point", "20261103", "20261104"), ("whole", "20261103", "20261105"), ("kurs", "20261005", "20261006")] {
+        let t = ics(a, "alice", &s.privat, id).await.unwrap();
+        assert!(t.contains(&format!("DTSTART;VALUE=DATE:{from}")) && t.contains(&format!("DTEND;VALUE=DATE:{to}")), "{id}: {t}");
+    }
+    let t = ics(a, "alice", &s.privat, "kurs").await.unwrap();
+    assert!(t.contains("EXDATE;VALUE=DATE:20261012") && t.contains("UNTIL=20261026"), "{t}");
+    let n = c.get_json("/api/events?start=2026-10-01&end=2026-11-30").await.ok().json().as_array().unwrap().iter().filter(|e| e["summary"] == "kurs").count();
+    assert_eq!(n, 3, "5, 19 and 26 October");
+    // one undo: the times are back, with their zone
+    let u = c.json(axum::http::Method::POST, &format!("/api/history/{}/undo", r["change"]), json!({ "confirm": false })).await;
+    assert_eq!(u.status, StatusCode::OK, "{}", u.body);
+    let t = ics(a, "alice", &s.privat, "hour").await.unwrap();
+    assert!(t.contains("DTSTART;TZID=Europe/Berlin:20261103T200000") && t.contains("BEGIN:VTIMEZONE"), "{t}");
+    edit!(c, "event", ["hour", "kurs"].map(key), json!({ "set": { "allday": "1" } }));
+    // a series split at 26 October ends a second before it: that day does not come back; a rule in another zone's days is refused
+    a.put_ics("alice", &s.privat, "teil", &vevent("teil", "teil", &format!("{}\nRRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261026T075959Z", at("20261012T090000", "20261012T103000")))).await;
+    a.put_ics("alice", &s.privat, "utc", &vevent("utc", "utc", "DTSTART:20261004T220000Z\nDTEND:20261004T230000Z\nRRULE:FREQ=WEEKLY;BYDAY=SU")).await;
+    let r = edit!(c, "event", [key("teil"), key("utc")], json!({ "set": { "allday": "1" } }));
+    assert_eq!((&r["changed"], &r["failed"][0]["title"]), (&json!(1), &json!("utc")), "{r}");
+    let t = ics(a, "alice", &s.privat, "teil").await.unwrap();
+    assert!(t.contains("UNTIL=20261025") && t.contains("DTSTART;VALUE=DATE:20261012"), "{t}");
+    // stored in UTC, 08:00Z is 10:00 here before the DST change and 09:00 after it: 26 October stays the last (UNTIL on
+    // the occurrence) or stays out (an hour before it); several days named, one of them the one it is here, are refused too
+    for (id, until) in [("z-on", "20261026T080000Z"), ("z-off", "20261026T070000Z")] {
+        a.put_ics("alice", &s.privat, id, &vevent(id, id, &format!("DTSTART:20261005T080000Z\nDTEND:20261005T090000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL={until}"))).await;
+    }
+    for (id, rule) in [("z-days", "FREQ=WEEKLY;BYDAY=SU,MO"), ("z-last", "FREQ=MONTHLY;BYMONTHDAY=-28")] {
+        a.put_ics("alice", &s.privat, id, &vevent(id, id, &format!("DTSTART:20261004T220000Z\nDTEND:20261004T230000Z\nRRULE:{rule}"))).await;
+    }
+    // no day named: 22:00Z on Sundays is a Monday here, the last one 19 October
+    a.put_ics("alice", &s.privat, "z-plain", &vevent("z-plain", "z-plain", "DTSTART:20261004T220000Z\nDTEND:20261004T230000Z\nRRULE:FREQ=WEEKLY;UNTIL=20261018T220000Z")).await;
+    let r = edit!(c, "event", ["z-on", "z-off", "z-days", "z-last", "z-plain"].map(key), json!({ "set": { "allday": "1" } }));
+    assert_eq!((&r["changed"], r["failed"].as_array().unwrap().len()), (&json!(3), 2), "{r}");
+    for (id, start, until) in [("z-on", "20261005", "20261026"), ("z-off", "20261005", "20261025"), ("z-plain", "20261005", "20261019")] {
+        let t = ics(a, "alice", &s.privat, id).await.unwrap();
+        assert!(t.contains(&format!("DTSTART;VALUE=DATE:{start}")) && t.contains(&format!("UNTIL={until}")), "{id}: {t}");
+    }
+    // Sundays 22:30Z are Sundays here in winter, Mondays in summer: neither whole days nor other times keep them all. The
+    // same on a Monday here all the time (23:00Z): its hour may change, not to one that is a Monday there too
+    a.put_ics("alice", &s.privat, "z-dst", &vevent("z-dst", "z-dst", "DTSTART:20260301T223000Z\nDTEND:20260301T224000Z\nRRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20260405T223000Z\nEXDATE:20260405T223000Z")).await;
+    a.put_ics("alice", &s.privat, "z-mon", &vevent("z-mon", "z-mon", "DTSTART:20261004T230000Z\nDTEND:20261004T233000Z\nRRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20261025T230000Z")).await;
+    // monthly on the 31st there is the 1st here in some months only; several times a day the end is no day before
+    a.put_ics("alice", &s.privat, "z-month", &vevent("z-month", "z-month", "DTSTART:20260131T230000Z\nDTEND:20260131T233000Z\nRRULE:FREQ=MONTHLY")).await;
+    a.put_ics("alice", &s.privat, "oft", &vevent("oft", "oft", &format!("{}\nRRULE:FREQ=DAILY;BYHOUR=8,20;UNTIL=20261007T060000Z", at("20261005T200000", "20261005T201500")))).await;
+    for (id, set, changed) in [("z-dst", json!({ "allday": "1" }), 0), ("z-dst", json!({ "from": "23:15" }), 0), ("z-dst", json!({ "to": "23:45" }), 1), ("z-month", json!({ "allday": "1" }), 0), ("oft", json!({ "from": "19:30" }), 1), ("z-mon", json!({ "from": "09:00" }), 0), ("z-mon", json!({ "to": "02:00" }), 1)] {
+        let r = edit!(c, "event", [key(id)], json!({ "set": set }));
+        assert_eq!((&r["changed"], r["failed"].as_array().unwrap().len()), (&json!(changed), 1 - changed), "{id}: {r}");
+    }
+    let n = c.get_json("/api/events?start=2026-10-01&end=2026-11-30").await.ok().json().as_array().unwrap().iter().filter(|e| e["summary"] == "z-mon").count();
+    assert_eq!(n, 4, "5, 12, 19 and 26 October");
+    assert!(ics(a, "alice", &s.privat, "z-dst").await.unwrap().contains("UNTIL=20260405T223000Z"));
+    assert!(ics(a, "alice", &s.privat, "oft").await.unwrap().contains("UNTIL=20261007T215959Z"));
+    // the hour a DST change repeats: the end on the occurrence keeps it
+    a.put_ics("alice", &s.privat, "z-rep", &vevent("z-rep", "z-rep", "DTSTART:20261004T013000Z\nDTEND:20261004T014000Z\nRRULE:FREQ=WEEKLY;UNTIL=20261025T013000Z")).await;
+    edit!(c, "event", [key("z-rep")], json!({ "set": { "allday": "1" } }));
+    assert!(ics(a, "alice", &s.privat, "z-rep").await.unwrap().contains("UNTIL=20261025"));
+    // back: a time needs its beginning, and whole days have none
+    let r = edit!(c, "event", [key("hour")], json!({ "set": { "allday": "0" } }));
+    assert_eq!((&r["changed"], r["failed"].as_array().unwrap().len()), (&json!(0), 1), "{r}");
+    let r = edit!(c, "event", [key("hour")], json!({ "set": { "allday": "0", "from": "09:00", "to": "10:30" } }));
+    assert_eq!(r["changed"], 1, "{r}");
+    let t = ics(a, "alice", &s.privat, "hour").await.unwrap();
+    assert!(t.contains("20261103T090000") && t.contains("20261103T103000"), "{t}");
+    for set in [json!({ "allday": "1", "from": "09:00" }), json!({ "allday": "ja" })] {
+        let r = c.json(axum::http::Method::POST, "/api/bulk/edit", json!({ "kind": "event", "items": [], "set": set })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    }
+}
+
+/// A category added brings its rule's locks along, as in the event editor; not into a calendar someone shares.
+#[tokio::test]
+async fn an_added_category_applies_its_locks() {
+    let w = seed_shared().await;
+    let (mut c, a) = (w.s.app.login("alice").await, &w.s.app);
+    let privat = &w.s.privat;
+    c.json(axum::http::Method::PUT, "/api/category-rules/Dienst?scope=event", json!({ "title": { "mode": "lock", "value": "Bereitschaft" }, "when": { "all_day": { "mode": "lock", "value": true }, "color": { "mode": "lock", "value": "#00c7be" } },
+        "where": { "mode": "lock", "location": "Zuhause", "geo": [51.0, 13.7] }, "status": { "transp": { "mode": "lock", "value": "TRANSPARENT" }, "class": { "mode": "default", "value": "PRIVATE" } } })).await.ok();
+    c.json(axum::http::Method::PUT, "/api/category-rules/Erste?scope=event", json!({ "title": { "mode": "lock", "value": "Zuerst" } })).await.ok();
+    let at = "DTSTART;TZID=Europe/Berlin:20261103T200000\nDTEND;TZID=Europe/Berlin:20261103T210000";
+    a.put_ics("alice", privat, "a", &vevent("a", "RB", &format!("{at}\nCOLOR:#34c759"))).await;
+    a.put_ics("alice", privat, "b", &vevent("b", "RB", &format!("{at}\nCATEGORIES:Erste"))).await;
+    let keys = [format!("alice/{privat}/a"), format!("alice/{privat}/b")];
+    let f = c.json(axum::http::Method::POST, "/api/bulk/read", json!({ "kind": "event", "keys": keys })).await.ok().json();
+    assert_eq!((&f["locks"]["dienst"], &f["shared"]), (&json!({ "title": "Bereitschaft", "allday": "1", "location": "Zuhause", "transp": "TRANSPARENT" }), &json!(0)), "{f}");
+    // what the form sets gives way where a lock holds
+    let r = edit!(c, "event", keys, json!({ "add": ["dienst"], "set": { "title": "Anders", "from": "08:00", "status": "CONFIRMED" } }));
+    assert_eq!(r["changed"], 2, "{r}");
+    for (id, title) in [("a", "Bereitschaft"), ("b", "Zuerst")] {
+        let t = ics(a, "alice", privat, id).await.unwrap();
+        assert!(t.contains(&format!("SUMMARY:{title}")), "the entry's first category wins: {t}");
+        assert!(t.contains("DTSTART;VALUE=DATE:20261103") && t.contains("LOCATION:Zuhause") && t.contains("GEO:51") && t.contains("TRANSP:TRANSPARENT") && t.contains("STATUS:CONFIRMED"), "{t}");
+        assert!(!t.contains("CLASS:") && !t.contains("00c7be"), "no template, the colour is inherited: {t}");
+    }
+    assert!(ics(a, "alice", privat, "a").await.unwrap().contains("COLOR:#34c759"), "its own colour stays stored");
+    // a share: the owner's entries keep their values
+    let mut erin = a.login("erin").await;
+    erin.json(axum::http::Method::PUT, "/api/category-rules/Dienst?scope=event", json!({ "title": { "mode": "lock", "value": "Bereitschaft" } })).await.ok();
+    let key = format!("group.team/{}/plan", w.team_copy);
+    let f = erin.json(axum::http::Method::POST, "/api/bulk/read", json!({ "kind": "event", "keys": [key] })).await.ok().json();
+    assert_eq!(f["shared"], 1, "{f}");
+    let r = edit!(erin, "event", [key], json!({ "add": ["Dienst"], "confirm_alarms": true, "confirm_visibility": true }));
+    assert_eq!(r["changed"], 1, "{r}");
+    let t = ics(a, "bob", &w.team, "plan").await.unwrap();
+    assert!(t.contains("Dienst") && !t.contains("SUMMARY:Bereitschaft"), "{t}");
+    // tasks have rules of their own
+    c.json(axum::http::Method::PUT, "/api/category-rules/Dienst?scope=task", json!({ "status": { "priority": { "mode": "lock", "value": 1 } } })).await.ok();
+    a.put_ics("alice", &w.s.aufgaben, "t", &crate::testkit::vtodo("t", "Aufgabe", "PRIORITY:9")).await;
+    let r = edit!(c, "task", [format!("alice/{}/t", w.s.aufgaben)], json!({ "add": ["Dienst"] }));
+    assert_eq!(r["changed"], 1, "{r}");
+    let t = ics(a, "alice", &w.s.aufgaben, "t").await.unwrap();
+    assert!(t.contains("PRIORITY:1") && t.contains("SUMMARY:Aufgabe"), "{t}");
+}

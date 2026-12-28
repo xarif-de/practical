@@ -12,6 +12,11 @@
 //! - Entries are independent: one refused (changed meanwhile, end before start) is named with its reason, the others
 //!   are written. A write that needs a confirmation ([`events::Confirmed`]) is named apart ([`Done::ask`]) with its
 //!   question, so the client can ask once per question and send those again.
+//! - "allday": "1" makes an event last whole days (its days stay, its times go), "0" gives it times ("from" is needed then).
+//! - A category added brings the locks of its rule along ([`locked`]), as the event editor does: they win over what the
+//!   form sets, among several the entry's first category; not in a calendar someone shares ([`Form::shared`]), where the
+//!   owner's entries stay theirs. A rule's templates, reminders, links and recurrence are not applied, its colour is
+//!   inherited anyway.
 //! - The caller holds the history guard: all entries are one change, undone in one step.
 
 use crate::domain::categories::key as cat_key;
@@ -19,7 +24,7 @@ use crate::domain::contacts::{self, Address, Contact, ContactInput, Typed};
 use crate::domain::events::{self, Alarm, EventDetail, EventInput};
 use crate::domain::history_text::Store;
 use crate::domain::tasks::{self, TaskDetail, TaskInput};
-use crate::domain::{collections, prefs};
+use crate::domain::{catrules, collections, prefs};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
@@ -44,7 +49,7 @@ impl Kind {
     /// what [`edit`] accepts in `set`
     fn fields(self) -> &'static [&'static str] {
         match self {
-            Kind::Event => &["title", "date", "from", "to", "source", "color", "location", "alarm", "status", "transp", "priority", "class", "note"],
+            Kind::Event => &["title", "date", "allday", "from", "to", "source", "color", "location", "alarm", "status", "transp", "priority", "class", "note"],
             Kind::Task => &["title", "date", "source", "color", "location", "alarm", "status", "priority", "class", "note"],
             Kind::Contact => &["source", "org", "department", "job", "street", "code", "city", "web", "note"],
         }
@@ -76,6 +81,10 @@ pub struct Form {
     /// field → the value all share; null: they differ
     pub fields: BTreeMap<&'static str, Option<String>>,
     pub categories: Vec<CatCount>,
+    /// category (`categories::key`) → what its rule locks: field → value ([`locked`])
+    pub locks: BTreeMap<String, BTreeMap<&'static str, String>>,
+    /// how many of `items` lie in a calendar someone shares: no lock holds there
+    pub shared: usize,
 }
 
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -151,12 +160,70 @@ fn time(v: &str) -> AppResult<NaiveTime> {
 }
 
 type Fields = Vec<(&'static str, String)>;
+type Rules = BTreeMap<String, catrules::Rule>;
+
+/// The category rules of the kind; contacts have none.
+async fn rules(state: &AppState, user: &Principal, kind: Kind) -> AppResult<Rules> {
+    match kind {
+        Kind::Event => catrules::all(&state.db, &user.id, "event").await,
+        Kind::Task => catrules::all(&state.db, &user.id, "task").await,
+        Kind::Contact => Ok(Rules::default()),
+    }
+}
+
+/// What the rules of `cats` lock of the form's fields, the first category first (js/editor/categories.js `effective`).
+fn locked(rules: &Rules, cats: &[String], kind: Kind) -> BTreeMap<&'static str, String> {
+    let mut out = BTreeMap::new();
+    for r in cats.iter().filter_map(|c| catrules::find(rules, c)).map(|(_, r)| r) {
+        let text = |s: &Option<catrules::Setting<String>>| s.as_ref().filter(|s| s.mode == "lock").map(|s| s.value.trim().to_string());
+        let set = [
+            ("title", text(&r.title).filter(|t| !t.is_empty())),
+            ("allday", r.when.all_day.as_ref().filter(|s| s.mode == "lock").map(|s| if s.value { "1" } else { "0" }.to_string())),
+            ("location", (r.where_.mode == "lock" && !r.where_.v.location.trim().is_empty()).then(|| r.where_.v.location.trim().to_string())),
+            ("status", text(&r.status.status)),
+            ("transp", text(&r.status.transp)),
+            ("class", text(&r.status.class)),
+            ("priority", r.status.priority.as_ref().filter(|s| s.mode == "lock").map(|s| prio(Some(s.value)))),
+        ];
+        for (f, v) in set {
+            if let Some(v) = v.filter(|_| kind.fields().contains(&f)) {
+                out.entry(f).or_insert(v);
+            }
+        }
+    }
+    out
+}
+
+/// The coordinates of the first rule of `cats` that locks the place.
+fn locked_geo(rules: &Rules, cats: &[String]) -> Option<(f64, f64)> {
+    cats.iter().filter_map(|c| catrules::find(rules, c)).find(|(_, r)| r.where_.mode == "lock" && !r.where_.v.location.trim().is_empty()).and_then(|(_, r)| r.where_.v.geo)
+}
+
+/// What the added categories' locks make of the asked values, for an entry that carries `now` before.
+fn with_locks(rules: &Rules, kind: Kind, now: &[String], p: &Patch, asked: &BTreeMap<&str, &str>) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = asked.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let after = categories(now, p).unwrap_or_else(|| now.to_vec());
+    let all = locked(rules, &after, kind);
+    for (f, v) in locked(rules, &p.add, kind) {
+        out.insert(f.into(), all.get(f).cloned().unwrap_or(v));
+    }
+    if out.get("allday").is_some_and(|v| v == "1") {
+        out.retain(|k, _| k != "from" && k != "to");
+    }
+    out
+}
+
+/// The calendars someone shares with the user ("home/calendar"): no lock holds there.
+async fn shares(state: &AppState, user: &Principal) -> AppResult<HashSet<String>> {
+    Ok(collections::calendars_for(state, user, false).await?.into_iter().filter(|c| c.view.is_copy()).map(|c| format!("{}/{}", c.principal, c.id)).collect())
+}
 
 fn event_fields(d: &EventDetail) -> Fields {
     let t = |x: NaiveDateTime| if d.all_day { String::new() } else { x.format("%H:%M").to_string() };
     vec![
         ("title", d.summary.clone()),
         ("date", d.start.format("%Y-%m-%d").to_string()),
+        ("allday", if d.all_day { "1" } else { "0" }.into()),
         ("from", t(d.start)),
         ("to", t(d.end)),
         ("source", format!("{}/{}", d.principal, d.cal_id)),
@@ -209,6 +276,9 @@ pub async fn read(state: &AppState, user: &Principal, kind: Kind, keys: &[String
     let mut seen = HashSet::new();
     let mut names: BTreeMap<String, CatCount> = BTreeMap::new();
     let abs = if kind == Kind::Contact { collections::addressbooks_for(state, user, false).await? } else { vec![] };
+    let rules = rules(state, user, kind).await?;
+    form.locks = rules.keys().map(|c| (cat_key(c), locked(&rules, std::slice::from_ref(c), kind))).filter(|(_, l)| !l.is_empty()).collect();
+    let shares = if form.locks.is_empty() { HashSet::new() } else { shares(state, user).await? };
     for k in keys.iter().filter(|k| seen.insert(k.as_str())) {
         let Some((p, c, id)) = split(k) else { form.skipped += 1; continue };
         let got = match kind {
@@ -243,6 +313,7 @@ pub async fn read(state: &AppState, user: &Principal, kind: Kind, keys: &[String
             }
         }
         form.series += usize::from(series);
+        form.shared += usize::from(shares.contains(&format!("{p}/{c}")));
         form.items.push(Item { key: k.clone(), etag });
     }
     form.categories = names.into_values().collect();
@@ -271,7 +342,7 @@ fn number(v: &str) -> Option<i64> {
     v.parse().ok()
 }
 
-fn change_event(d: &EventDetail, i: &mut EventInput, p: &Patch, set: &BTreeMap<&str, &str>) -> AppResult<bool> {
+fn change_event(d: &EventDetail, i: &mut EventInput, p: &Patch, set: &BTreeMap<&str, &str>, tz: chrono_tz::Tz) -> AppResult<bool> {
     for (k, v) in set {
         match *k {
             "title" => i.summary = v.to_string(),
@@ -288,9 +359,17 @@ fn change_event(d: &EventDetail, i: &mut EventInput, p: &Patch, set: &BTreeMap<&
         }
     }
     let (from, to) = (set.get("from").map(|v| time(v)).transpose()?, set.get("to").map(|v| time(v)).transpose()?);
-    if from.is_some() || to.is_some() {
+    let all_day = set.get("allday").copied();
+    if all_day == Some("0") && from.is_none() {
+        return Err(AppError::bad("err-bulk-allday"));
+    }
+    if all_day == Some("1") || from.is_some() || to.is_some() {
         // a day-long event becomes one with a time only with a beginning; its last day is the one before DTEND
-        let (start, end) = if d.all_day {
+        let (start, end) = if all_day == Some("1") {
+            // the days it touches; one that ends at midnight ended the day before
+            let last = if d.end.time() == NaiveTime::MIN && d.end.date() > d.start.date() { d.end.date() - Duration::days(1) } else { d.end.date() };
+            (d.start.date().and_time(NaiveTime::MIN), (last + Duration::days(1)).and_time(NaiveTime::MIN))
+        } else if d.all_day {
             let from = from.ok_or(AppError::bad("err-bulk-allday"))?;
             let last = if d.end.date() > d.start.date() { d.end.date() - Duration::days(1) } else { d.start.date() };
             let start = d.start.date().and_time(from);
@@ -310,15 +389,22 @@ fn change_event(d: &EventDetail, i: &mut EventInput, p: &Patch, set: &BTreeMap<&
             };
             (start, end)
         };
-        // the exceptions name occurrences by their start: they follow it, as the editor sends them
-        let follow = |v: &String| if d.all_day || v.get(11..16) == Some(d.start.format("%H:%M").to_string().as_str()) { format!("{}T{}", v.get(..10).unwrap_or(v), start.format("%H:%M:%S")) } else { v.clone() };
-        i.exdates = d.exdates.iter().map(follow).collect();
-        i.rdates = d.rdates.iter().map(follow).collect();
-        // UNTIL as its day (`normalize_until`: that day's end): a later time would cut the last occurrence off
-        if let (Some(r), Some(u)) = (&d.rrule, d.rrule_until) {
-            i.rrule = Some(r.split(';').map(|x| if x.starts_with("UNTIL=") { format!("UNTIL={}", u.format("%Y%m%d")) } else { x.to_string() }).collect::<Vec<_>>().join(";"));
+        // the end alone changes nothing about a series' days
+        if start != d.start || d.all_day || all_day == Some("1") {
+            // the exceptions name occurrences by their start: they follow it, as the editor sends them
+            let follow = |v: &String| if d.all_day || all_day == Some("1") || v.get(11..16) == Some(d.start.format("%H:%M").to_string().as_str()) { format!("{}T{}", v.get(..10).unwrap_or(v), start.format("%H:%M:%S")) } else { v.clone() };
+            i.exdates = d.exdates.iter().map(follow).collect();
+            i.rdates = d.rdates.iter().map(follow).collect();
+            // a series of another zone whose days would come out wrong: the editor, one at a time
+            if !events::rrule_keeps_days(d, start, all_day == Some("1"), tz) {
+                return Err(AppError::bad("err-bulk-series-zone"));
+            }
+            // UNTIL as its day (`normalize_until`: that day's end): a later time would cut the last occurrence off
+            if let Some((r, u)) = d.rrule.as_ref().zip(events::rrule_last_day(d, tz)) {
+                i.rrule = Some(r.split(';').map(|x| if x.starts_with("UNTIL=") { format!("UNTIL={}", u.format("%Y%m%d")) } else { x.to_string() }).collect::<Vec<_>>().join(";"));
+            }
         }
-        (i.start, i.end, i.all_day) = (start, end, false);
+        (i.start, i.end, i.all_day) = (start, end, all_day == Some("1"));
     }
     let cats = categories(&d.categories, p);
     let edited = cats.is_some() || set.keys().any(|k| !matches!(*k, "date" | "source"));
@@ -414,18 +500,32 @@ fn differing<'a>(now: &Fields, asked: &BTreeMap<&'a str, &'a str>) -> BTreeMap<&
     asked.iter().filter(|(k, v)| !now.iter().any(|(f, x)| f == *k && x == *v)).map(|(k, v)| (*k, *v)).collect()
 }
 
+fn refs(m: &BTreeMap<String, String>) -> BTreeMap<&str, &str> {
+    m.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
+}
+
 /// Writes the patch into every entry (module doc).
 pub async fn edit(state: &AppState, user: &Principal, kind: Kind, items: &[Item], p: &Patch, tz: chrono_tz::Tz) -> AppResult<Done> {
     let asked: BTreeMap<&str, &str> = p.set.iter().map(|(k, v)| (k.as_str(), v.trim())).collect();
     if asked.keys().any(|k| !kind.fields().contains(k)) || p.add.iter().any(|c| !crate::domain::categories::valid_name(c)) {
         return Err(AppError::bad("err-bulk-field"));
     }
+    // whole days have no times
+    if asked.get("allday").is_some_and(|v| !matches!(*v, "0" | "1") || (*v == "1" && (asked.contains_key("from") || asked.contains_key("to")))) {
+        return Err(AppError::bad("err-bulk-field"));
+    }
+    let rules = if p.add.is_empty() { Rules::default() } else { rules(state, user, kind).await? };
+    let shares = if locked(&rules, &p.add, kind).is_empty() { HashSet::new() } else { shares(state, user).await? };
+    let none = Rules::default();
     let mut done = Done::default();
     for it in items {
         let Some(at) = split(&it.key) else { continue };
+        // where it lies in the end decides
+        let home = asked.get("source").map_or_else(|| format!("{}/{}", at.0, at.1), |s| s.to_string());
+        let rules = if shares.contains(&home) { &none } else { &rules };
         let r = match kind {
-            Kind::Event => edit_event(state, user, at, &it.etag, p, &asked, tz).await,
-            Kind::Task => edit_task(state, user, at, &it.etag, p, &asked, tz).await,
+            Kind::Event => edit_event(state, user, at, &it.etag, p, &asked, rules, tz).await,
+            Kind::Task => edit_task(state, user, at, &it.etag, p, &asked, rules, tz).await,
             Kind::Contact => change_contact(state, user, at, &it.etag, p, &asked).await,
         };
         match r {
@@ -446,23 +546,33 @@ pub async fn edit(state: &AppState, user: &Principal, kind: Kind, items: &[Item]
     Ok(done)
 }
 
-async fn edit_event(state: &AppState, user: &Principal, at: (&str, &str, &str), etag: &str, p: &Patch, asked: &BTreeMap<&str, &str>, tz: chrono_tz::Tz) -> AppResult<Option<(String, String, String)>> {
+#[allow(clippy::too_many_arguments)]
+async fn edit_event(state: &AppState, user: &Principal, at: (&str, &str, &str), etag: &str, p: &Patch, asked: &BTreeMap<&str, &str>, rules: &Rules, tz: chrono_tz::Tz) -> AppResult<Option<(String, String, String)>> {
     let day = asked.get("date").map(|v| date(v)).transpose()?;
     let to = asked.get("source").map(|v| v.split_once('/').ok_or(AppError::NotFound)).transpose()?;
     events::patch_event(state, user, at, etag, day, to, p.confirm, tz, |d, i| {
+        let asked = with_locks(rules, Kind::Event, &d.categories, p, asked);
+        let asked = &refs(&asked);
         let mut set = differing(&event_fields(d), asked);
         // both times are one statement: an entry that has one of them already still gets both
         if set.contains_key("from") || set.contains_key("to") {
             set.extend(asked.iter().filter(|(k, _)| matches!(**k, "from" | "to")));
         }
-        change_event(d, i, p, &set)
+        let edited = change_event(d, i, p, &set, tz)?;
+        if set.contains_key("location") && locked(rules, &p.add, Kind::Event).contains_key("location") {
+            i.geo = locked_geo(rules, &i.categories);
+        }
+        Ok(edited)
     })
     .await
 }
 
-async fn edit_task(state: &AppState, user: &Principal, at: (&str, &str, &str), etag: &str, p: &Patch, asked: &BTreeMap<&str, &str>, tz: chrono_tz::Tz) -> AppResult<Option<(String, String, String)>> {
+#[allow(clippy::too_many_arguments)]
+async fn edit_task(state: &AppState, user: &Principal, at: (&str, &str, &str), etag: &str, p: &Patch, asked: &BTreeMap<&str, &str>, rules: &Rules, tz: chrono_tz::Tz) -> AppResult<Option<(String, String, String)>> {
     let to = asked.get("source").map(|v| v.split_once('/').ok_or(AppError::NotFound)).transpose()?;
     tasks::patch_task(state, user, at, etag, to, p.confirm, tz, |d, i| {
+        let asked = with_locks(rules, Kind::Task, &d.categories, p, asked);
+        let asked = &refs(&asked);
         let mut set = differing(&task_fields(d), asked);
         // a reminder counts from the due date, or from the start without one: a first (or no more) due date moves its anchor,
         // so one that reads the same is written anew
@@ -471,7 +581,11 @@ async fn edit_task(state: &AppState, user: &Principal, at: (&str, &str, &str), e
         {
             set.insert("alarm", a);
         }
-        change_task(d, i, p, &set)
+        let edited = change_task(d, i, p, &set)?;
+        if set.contains_key("location") && locked(rules, &p.add, Kind::Task).contains_key("location") {
+            i.geo = locked_geo(rules, &i.categories);
+        }
+        Ok(edited)
     })
     .await
 }

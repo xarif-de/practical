@@ -44,7 +44,12 @@ test('an entry row: exactly its events in the search, the bin takes their colour
   await expect(r).toHaveCount(1);
   await r.locator('[data-act="search"]').click();
   await expect(page.locator('.sdlg .sd-list a.r')).toHaveCount(2);
+  // the text says it all: typed at the top of the page it finds the same
+  const text = await page.locator('.sdlg input[type=search]').inputValue();
+  expect(text).toMatch(/^termin: title:"F2 Serie" source:.+ color:#6d4c41$/);
   await page.keyboard.press('Escape');
+  await expect(page.locator('.sdlg')).toHaveCount(0);
+  expect((await api(page, 'GET', '/api/search?all=1&q=' + encodeURIComponent(text))).totals.events).toBe(2);
   await expect(r.locator('[data-act="search"]')).toBeFocused();
   await r.locator('[data-act="delete"]').click();
   await expect(page.locator('.ask p')).toContainText('F2 Serie');

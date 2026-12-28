@@ -412,7 +412,7 @@ pub(super) fn snap_exdates(values: &[String], start: NaiveDateTime, rrule: Optio
         TimeForm::Zone(z) => ical::to_utc(s, z).with_timezone(&tz).naive_local(),
         _ => chrono::Utc.from_utc_datetime(&s).with_timezone(&tz).naive_local(),
     };
-    let daily = rrule.map(ical::rrule_canon).is_some_and(|r| r.split(';').all(|p| !p.starts_with("BYHOUR=") && !p.starts_with("BYMINUTE=") && !p.starts_with("BYSECOND=") && !matches!(p, "FREQ=HOURLY" | "FREQ=MINUTELY" | "FREQ=SECONDLY")));
+    let daily = rrule.is_some_and(once_a_day);
     let Some(t0) = (if all_day || !daily { None } else { stored(start).map(|s| s.time()) }) else { return values.to_vec() };
     let parse = |v: &str| NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%dT%H:%M:%S").or_else(|_| NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%dT%H:%M")).ok();
     let extra: Vec<NaiveDateTime> = rdates.iter().filter_map(|v| parse(v)).collect();
@@ -425,6 +425,12 @@ pub(super) fn snap_exdates(values: &[String], start: NaiveDateTime, rrule: Optio
     values.iter().map(|v| snap(v).unwrap_or_else(|| v.clone())).collect()
 }
 
+/// Whether every occurrence of a rule starts at DTSTART's time of day.
+fn once_a_day(rrule: &str) -> bool {
+    let r = ical::rrule_canon(rrule);
+    r.split(';').all(|p| !p.starts_with("BYHOUR=") && !p.starts_with("BYMINUTE=") && !p.starts_with("BYSECOND=") && !matches!(p, "FREQ=HOURLY" | "FREQ=MINUTELY" | "FREQ=SECONDLY"))
+}
+
 /// The RRULE's UNTIL as a local date, whatever form it was written in.
 pub(super) fn rrule_until_local(rrule: &str, tz: chrono_tz::Tz) -> Option<NaiveDate> {
     let rrule = ical::rrule_canon(rrule);
@@ -433,6 +439,47 @@ pub(super) fn rrule_until_local(rrule: &str, tz: chrono_tz::Tz) -> Option<NaiveD
         return Some(if v.ends_with('Z') { chrono::Utc.from_utc_datetime(&dt).with_timezone(&tz).date_naive() } else { dt.date() });
     }
     NaiveDate::parse_from_str(v.get(..v.len().min(8))?, "%Y%m%d").ok()
+}
+
+/// The last day (`tz`) the UNTIL of `d`'s rule lets it happen on, None without one. Counted on the wall clock the series
+/// repeats on (`EventDetail::form`; a UTC one stands an hour elsewhere here after a DST change): the UNTIL's day there,
+/// or the day before where it ends earlier in the day than an occurrence begins (a series split there ends a second
+/// before it), moved by as many days as the beginning is on another date here.
+pub fn rrule_last_day(d: &EventDetail, tz: chrono_tz::Tz) -> Option<NaiveDate> {
+    let rrule = ical::rrule_canon(d.rrule.as_deref()?);
+    let v = rrule.split(';').find_map(|p| p.strip_prefix("UNTIL="))?;
+    let start = series_wall(d.start, d.form, tz);
+    let day = match NaiveDateTime::parse_from_str(v.trim_end_matches('Z'), "%Y%m%dT%H%M%S") {
+        Ok(u) => {
+            let u = match d.form {
+                _ if !v.ends_with('Z') => u,
+                TimeForm::Zone(z) => chrono::Utc.from_utc_datetime(&u).with_timezone(&z).naive_local(),
+                TimeForm::Utc => u,
+                TimeForm::Floating => chrono::Utc.from_utc_datetime(&u).with_timezone(&tz).naive_local(),
+            };
+            if u.time() < start.time() && once_a_day(&rrule) { u.date().pred_opt()? } else { u.date() }
+        }
+        Err(_) => rrule_until_local(&rrule, tz)?,
+    };
+    day.checked_add_signed(d.start.date() - start.date())
+}
+
+/// Whether `d`'s series, stored in another zone than `tz`, can begin at `start` instead (its time changed; `whole`: all
+/// day) with its rule, exceptions and end as they are. Not where a DST change puts some occurrences on another date here
+/// than others, nor where the rule names days (BYDAY, BYMONTHDAY, …; a monthly or yearly one the beginning's own) and those would be other days than before:
+/// a Sunday 22:00 UTC is a Monday in Berlin.
+pub fn rrule_keeps_days(d: &EventDetail, start: NaiveDateTime, whole: bool, tz: chrono_tz::Tz) -> bool {
+    let Some(r) = d.rrule.as_deref() else { return true };
+    // how many days later an occurrence is here than there, over a year or until it ends; None: not always the same
+    let off = |start: NaiveDateTime| {
+        let w = series_wall(start, d.form, tz);
+        let mut days = (0..366).filter_map(|k| w.checked_add_signed(Duration::days(k))).take_while(|w| d.rrule_until.is_none_or(|u| w.date() <= u.max(d.start.date()) + Duration::days(1))).map(|w| series_instant(w, d.form).map_or(0, |i| (i.with_timezone(&tz).date_naive() - w.date()).num_days()));
+        let first = days.next()?;
+        days.all(|x| x == first).then_some(first)
+    };
+    let (Some(was), Some(now)) = (off(d.start), if whole { Some(0) } else { off(start) }) else { return false };
+    let names = ical::rrule_canon(r).split(';').any(|p| matches!(p, "FREQ=MONTHLY" | "FREQ=YEARLY") || p.starts_with("BY") && !["BYHOUR=", "BYMINUTE=", "BYSECOND="].iter().any(|k| p.starts_with(k)));
+    was == now || !names
 }
 
 /// A bare `UNTIL=YYYYMMDD` on a timed event becomes the end of that local day in UTC — floating for a floating DTSTART
