@@ -1002,6 +1002,7 @@ v-more = weitere
 v-new-year = Neues Jahr
 v-no-bridge-days-this-year = Keine Brückentage in diesem Jahr.
 v-no-events = Keine Termine
+v-new-event = Neuer Termin
 v-no-events-on-this-day = Keine Termine an diesem Tag.
 v-not-congratulated-yet = noch nicht gratuliert?
 v-over = vorbei

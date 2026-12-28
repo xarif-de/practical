@@ -190,14 +190,14 @@ fn week_axis_folds_free_hours() {
     assert!(html.contains("<span class=\"seam\" aria-hidden=\"true\" style=\"--y:1;--z:0;--g:3\"></span>") && !html.contains("frei"), "{html}");
     assert!(html.contains("style=\"--c:#0a84ff;--y:1.5;--z:3;--d:0.5;--l:0;--w:1\" title=\"Spät\" data-key=\"alice/a/y\"><b>Spät</b> <small>13:30</small>"), "{html}");
     assert!(html.contains("<span class=\"ev blk long\" style=\"--c:#0a84ff;--y:0;--z:0;--d:1;"), "{html}");
-    // the day view's axis keeps every hour, pads one on each side and only mirrors the list (no keys, no times)
+    // the day view's axis holds the whole day and only mirrors the list (no keys, no times)
     let day = timeline::day_axis(&timeline::slots(&refs, d), d, false, false, false, " day");
-    assert!(day.starts_with("<div class=\"dtl day\" data-date=\"2026-10-14\" data-a=\"8\" data-u=\"1111111\" style=\"--ty:7;--tz:0\" aria-hidden=\"true\">"), "{day}");
+    assert!(day.starts_with("<div class=\"dtl day\" data-date=\"2026-10-14\" data-a=\"0\" data-u=\"111111111111111111111111\" style=\"--ty:24;--tz:0\" aria-hidden=\"true\">"), "{day}");
     assert!(!day.contains("data-key") && day.contains("data-k=\"alice/a/x\"") && !day.contains("<small>"), "{day}");
 }
 
 /// The day view puts its timed entries beside the axis with what the metro lines need (data-m), all-day ones without;
-/// a day with nothing timed keeps the plain document.
+/// a day with nothing timed has the axis alone.
 #[test]
 fn day_view_carries_metro_data() {
     use crate::testkit::{date, instance, lang};
@@ -206,11 +206,15 @@ fn day_view_carries_metro_data() {
     let evs = [instance("a", "f", "Feiertag", "2026-10-14", "2026-10-15"), instance("a", "b", "B", "2026-10-14T10:00", "2026-10-14T11:00"), instance("a", "a", "A", "2026-10-14T10:45", "2026-10-14T13:30"), c];
     let d = date("2026-10-14");
     let html = day_view(d, d, &evs, &lang("de"), "", &HashMap::new(), &HashMap::new());
+    assert_eq!(html.matches("class=\"newrow\"").count(), 2, "before and after the entries");
+    assert!(html.contains("data-a=\"0\"") && html.contains("23:00</span>"), "the axis holds the whole day");
     assert!(html.contains("<div class=\"dbody\"><div class=\"mbox\" style=\"--mc:2\"><svg class=\"metro\" aria-hidden=\"true\"></svg>"), "{html}");
     assert!(html.contains("data-key=\"alice/a/a\" data-date=\"2026-10-14\" data-m=\"10.75 13.5 1 0\" style=\"--c:#0a84ff\">"), "{html}");
     assert!(html.contains("data-key=\"alice/b/c\" data-date=\"2026-10-14\" data-m=\"13 14 0 1\" style=\"--c:#30b46c\">"), "{html}");
     assert!(html.contains("data-key=\"alice/a/f\" data-date=\"2026-10-14\"><time>"), "{html}");
     assert!(html.contains("<button class=\"dl-bar\" type=\"button\" title=\"Tagesleiste ein-/ausklappen\""), "{html}");
     let plain = day_view(d, d, &evs[..1], &lang("de"), "", &HashMap::new(), &HashMap::new());
-    assert!(!plain.contains("dbody") && !plain.contains("dtl"), "{plain}");
+    assert!(plain.contains("<div class=\"dbody none\">") && plain.contains("dtl day") && !plain.contains("ev blk"), "an axis without an entry too: {plain}");
+    let empty = day_view(d, d, &[], &lang("de"), "", &HashMap::new(), &HashMap::new());
+    assert_eq!((empty.matches("class=\"newrow\"").count(), empty.matches("dtl day").count()), (1, 1), "{empty}");
 }

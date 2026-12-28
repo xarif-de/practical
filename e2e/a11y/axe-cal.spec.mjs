@@ -1,5 +1,5 @@
 // axe over the calendar's views, the editor and its questions, the search (a11y/_axe.mjs).
-import { DEMO, a11y, go, phone } from './_axe.mjs';
+import { DEMO, a11y, go } from './_axe.mjs';
 
 a11y('calendar views', async (page, check) => {
   for (const v of ['month', 'week', 'day', 'planner']) {
@@ -8,7 +8,7 @@ a11y('calendar views', async (page, check) => {
   }
 });
 
-a11y('editor: view, edit, new, the delete question, the colour popover', async (page, check, testInfo) => {
+a11y('editor: view, edit, new, the delete question, the colour popover', async (page, check) => {
   await go(page, `/calendar?view=day&date=${DEMO[1]}`, '#viewroot');
   await page.locator(`article.lnk[data-key="${DEMO[0]}"] h3`).click();
   await page.locator('#ed:not([hidden])').waitFor();
@@ -32,7 +32,7 @@ a11y('editor: view, edit, new, the delete question, the colour popover', async (
   if (await page.locator('#ed-confirm:not([hidden])').count()) await page.locator('#ed-discard').click();
   if (await page.locator('#ed').isVisible()) await page.locator('#ed-close').click(); // edit mode went back to the view
   await page.locator('#ed').waitFor({ state: 'hidden' });
-  const h2 = page.locator('.doc h2'); if (!phone(testInfo)) await h2.hover(); await h2.locator('.add').click(); // a phone shows it without hover
+  await page.locator('.newrow').first().click();
   await page.locator('#ed:not([hidden])').waitFor();
   await check('ed-new');
 });

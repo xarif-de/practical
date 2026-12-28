@@ -34,8 +34,7 @@ fn year(today: &str) -> YearData {
         public,
         school,
         marks: vec![MarkInfo { label: "Urlaub".into(), color: "#32ade6".into(), icon: None, by: None }],
-        mark_of: [&sommer, &urlaub].iter().map(|i| ((i.key(), i.start), 0)).collect(),
-        marked: vec![sommer.clone(), urlaub.clone()],
+        mark_of: [&sommer, &urlaub].iter().map(|i| ((i.key(), i.start), vec![0])).collect(),
         countdown: vec![(sommer.clone(), "luggage".into()), (urlaub.clone(), "luggage".into())],
         others: vec![],
         vacations: vec![sommer, urlaub],
@@ -54,18 +53,50 @@ fn planner_golden() {
     assert_eq!(html.matches("<div class=\"mcol\">").count(), 12);
     assert_eq!(html.matches("<div class=\"c x\"></div>").count(), 31 * 12 - 365, "the days a month lacks");
     // a holiday names the cell before a vacation, a vacation before an event
-    assert!(html.contains("<div class=\"c we hol\" data-date=\"2026-10-31\" title=\"Reformationstag (SN)\">"), "{html}");
-    assert!(html.contains("data-date=\"2026-10-27\" title=\"Urlaub Ostsee\"><b>27</b><s>D</s><span class=\"u\" style=\"--u:#32ade6\">Urlaub Ostsee</span>"), "{html}");
+    assert!(html.contains("<div class=\"c we hol\" data-date=\"2026-10-31\" data-e=\""), "{html}");
+    assert!(html.contains("<b>27</b><s>D</s><span class=\"u\" style=\"--u:#32ade6\">Urlaub Ostsee</span>"), "{html}");
+    // the day's pop-up: the holiday first, marked before unmarked entries, the school holiday last; whole titles and times
+    let lines: Vec<&str> = html.split_once("<ul class=\"yl\" hidden>").unwrap().1.split_once("</ul>").unwrap().0.split("<li").skip(1).map(str::trim_start).collect();
+    let day = |d: &str| -> Vec<&str> {
+        let at = html.split_once(&format!("data-date=\"{d}\"")).unwrap().1.split_once('>').unwrap().0;
+        at.split_once("data-e=\"").map(|x| x.1.trim_end_matches('"').split(' ').map(|n| lines[n.parse::<usize>().unwrap()]).collect()).unwrap_or_default()
+    };
+    assert_eq!(day("2026-10-27"), ["style=\"--c:#32ade6\"><i></i><span>Urlaub Ostsee<small>Urlaub · 26.10. – 1.11.</small></span></li>"]);
+    assert_eq!(day("2026-10-14").iter().map(|x| x.split_once("<span>").unwrap().1).collect::<Vec<_>>(), ["Standup<small>09:00–09:15</small></span></li>", "Herbstferien<small>Schulferien</small></span></li>"]);
+    assert!(day("2026-10-31")[0].contains("Reformationstag (SN)<small>Feiertag</small>") && day("2026-10-31")[1].contains("Urlaub Ostsee"), "{:?}", day("2026-10-31"));
+    assert!(day("2026-12-31")[0].contains("Silvester<small>31.12.2026 20:00 – 01.01.2027 02:00</small>"), "{:?}", day("2026-12-31"));
+    assert!(day("2026-10-20").is_empty() && !html.contains("Vorjahr"), "an empty day has none");
     // the legend: one entry per rule; an adopted one names whose it is, an icon leads
     assert!(html.contains("<span><i style=\"background:color-mix(in srgb,#32ade6 35%,var(--bg))\"></i>Urlaub</span>"), "{html}");
     let mut y = year("2026-10-14");
     y.marks.push(MarkInfo { label: "Reise".into(), color: "#ff9f0a".into(), icon: Some("plane".into()), by: Some("Anna".into()) });
     y.marks.push(MarkInfo { label: "Nichts davon".into(), color: "#123456".into(), icon: None, by: None });
-    y.mark_of.insert((y.marked[1].key(), y.marked[1].start), 1);
+    let ostsee = y.vacations[1].clone();
+    y.mark_of.insert((ostsee.key(), ostsee.start), vec![1]);
     let html = planner(&y, &lang("de"));
     assert!(html.contains("i-plane\"/></svg>Reise <small>(Anna)</small></span>"), "{html}");
     assert!(!html.contains("Nichts davon"), "a rule that marks no day this year stays out of the legend");
-    assert!(html.contains("data-date=\"2026-10-27\" title=\"Urlaub Ostsee\"><b>27</b><s>D</s><span class=\"u\" style=\"--u:#ff9f0a\"><svg"), "the event's rule tints its days: {html}");
+    assert!(html.contains("<b>27</b><s>D</s><span class=\"u\" style=\"--u:#ff9f0a\"><svg"), "the event's rule tints its days: {html}");
+    // several rules on a day, by one entry or by several: all of them share it, in the rules' order
+    y.mark_of.insert((ostsee.key(), ostsee.start), vec![0, 1]);
+    let theater = y.instances.iter().find(|i| &*i.summary == "Theater").unwrap().clone();
+    let mut brunch = theater.clone();
+    (brunch.start, brunch.end, brunch.object_id) = (date("2026-10-28").and_hms_opt(9, 0, 0).unwrap(), date("2026-10-28").and_hms_opt(10, 0, 0).unwrap(), "x".into());
+    y.mark_of.insert((brunch.key(), brunch.start), vec![2]);
+    y.instances.push(brunch);
+    let html = planner(&y, &lang("de"));
+    let cell = |d: &str| html.split_once(&format!("data-date=\"{d}\"")).unwrap().1.split_once("<div class=\"c").unwrap().0.to_string();
+    assert!(cell("2026-10-27").contains("<div class=\"us\" role=\"img\" aria-label=\"Urlaub Ostsee\"><span class=\"u\" style=\"--u:#32ade6\"></span><span class=\"u\" style=\"--u:#ff9f0a\"><svg"), "{}", cell("2026-10-27"));
+    assert_eq!(cell("2026-10-28").matches("class=\"u\"").count(), 3, "{}", cell("2026-10-28"));
+    assert!(html.contains("Nichts davon</span>"), "in the legend now");
+    // a series at its time of day reads the same every day: one line; a cancelled entry is struck through
+    let mut y = year("2026-10-14");
+    let mut next = y.instances.iter().find(|i| &*i.summary == "Standup").unwrap().clone();
+    (next.start, next.end) = (next.start + Duration::days(1), next.end + Duration::days(1));
+    y.instances.push(next);
+    y.instances.iter_mut().find(|i| &*i.summary == "Theater").unwrap().cancelled = true;
+    let html = planner(&y, &lang("de"));
+    assert_eq!((html.matches("Standup<small>").count(), html.matches("<li class=\"x\"").count()), (1, 1), "{html}");
     assert!(html.contains("<div class=\"c t fer\"") || html.contains("<div class=\"c fer t\""), "today is marked");
 }
 

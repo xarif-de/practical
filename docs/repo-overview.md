@@ -45,7 +45,7 @@ pipeline live there. This file covers only what rustdoc does not. Line 1 of ever
 ### build/assets
 - `js/**`, `css/**` = parts of app.js / style.css, order = src/bundle.rs `BUNDLES` (a new part must be listed there).
   app.js: core.js, prefetch.js, req.js, combo.js, cat-pick.js, IIFE(shell/base, settings-pages, settings-views, settings-sharing, settings-connect, popovers-stream), IIFE(colors/picker,
-  fields, optimise), calendar.js, `practical.editorInit = function` (editor/setup … wiring, 18 parts; runs at load
+  fields, optimise), timelines.js (day axes, new events from them), year-pop.js (a day of the year planner), calendar.js, `practical.editorInit = function` (editor/setup … wiring, 18 parts; runs at load
   and again after GET /editor), search-fill.js, bulk.js, search.js, contacts.js, tasks.js, settings.js, IIFE(onboarding/steps, guide).
   style.css: base, frame, grid, chrome, dialogs, generic, views, icon-buttons, card-form, reminders, recurrence,
   editor-cards, links-location, bulk, tasks, settings, connect, onboarding, color-picker, color-optimiser. A Wrap part is a

@@ -1005,6 +1005,7 @@ v-more = más
 v-new-year = Año nuevo
 v-no-bridge-days-this-year = No hay puentes este año.
 v-no-events = Sin eventos
+v-new-event = Nuevo evento
 v-no-events-on-this-day = No hay eventos este día.
 v-not-congratulated-yet = ¿aún no has felicitado?
 v-over = terminado

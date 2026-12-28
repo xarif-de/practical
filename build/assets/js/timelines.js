@@ -1,5 +1,5 @@
 // js/timelines.js — the day axes of render/timeline.rs: the now line on today's axis, the day view's metro lines beside its
-// entries (article[data-m]) and the axis toggle; window.practical.timelines.mount(scope) (calendar.js `wire`, `wireItems`)
+// entries (article[data-m]), the axis toggle and new entries from the axis; window.practical.timelines.mount(scope) (calendar.js `wire`, `wireItems`)
 (function () {
   const { $, $$, ymd } = practical;
   const SVG = 'http://www.w3.org/2000/svg', LANE = 14;
@@ -62,13 +62,58 @@
     const top = body.getBoundingClientRect().top - m.getBoundingClientRect().top + m.scrollTop;
     body.style.setProperty('--vis', Math.max(240, m.clientHeight - top - 28) + 'px');
   };
-  addEventListener('resize', () => $$('.dbody').forEach(fit));
+  addEventListener('resize', () => { $$('.dbody').forEach(fit); $$('.axbox').forEach(place); });
+  /* the day view's axis holds the whole day and scrolls in its box: to an hour before the first entry, else to now (today)
+     or the morning; a redraw of the same day (a save, a change elsewhere) leaves it where the user had it */
+  let at = { date: '', h: 0 }; // h: the axis' first hour in sight (not pixels: an hour is lower on a phone)
+  const wired = new WeakSet();
+  function place(box) {
+    const ax = $('.dtl', box); if (!ax || !box.clientHeight) return; // folded away or hidden (a phone): placed when it is shown
+    // an entry that runs on from the day before says nothing about this one
+    const date = ax.dataset.date, first = Math.min(...$$('article[data-m]', box.parentNode).filter(a => a.dataset.date === date).map(a => parseFloat(a.dataset.m))), { day, h } = hoursNow();
+    if (at.date !== date) at = { date, h: Math.max(0, (isFinite(first) ? first : date === day ? h : 8) - 1) };
+    box.scrollTop = at.h * hourPx(ax);
+  }
+  const hourPx = ax => { const l = $$('.hl', ax); return (l[l.length - 1].getBoundingClientRect().top - l[0].getBoundingClientRect().top) / (l.length - 1); }; // between its hour lines: the axis itself is a little taller
+  /* a new entry from the axis: a click on a free half hour takes an hour from there, a press drawn over the axis its
+     quarters; what it would be shows under the pointer. A finger taps (a drag scrolls) */
+  const hm = x => `${String(Math.floor(x)).padStart(2, '0')}:${String(Math.round(x % 1 * 60)).padStart(2, '0')}`, DRAG_MIN = 6;
+  function axisNew(box) {
+    const ax = $('.dtl', box), blks = $('.blks', ax); let ghost = null, press = null, free = false; // free: the press began on no entry
+    const hour = e => Math.max(0, Math.min(23.75, Math.floor((e.clientY - blks.getBoundingClientRect().top) / hourPx(ax) * 4) / 4));
+    const hide = () => { if (ghost) ghost.remove(); ghost = null; };
+    const show = (a, b, text) => { if (!ghost) { ghost = document.createElement('span'); ghost.className = 'ghost'; blks.append(ghost); } ghost.style.setProperty('--y', a); ghost.style.setProperty('--d', b - a); ghost.textContent = text; };
+    const slot = e => { const a = Math.min(23, Math.floor(hour(e) * 2) / 2); return [a, a + 1]; };
+    const open = (a, b) => { hide(); if (window.rusticalEd) window.rusticalEd.open(null, { day: ax.dataset.date, start: hm(a), end: hm(b) }); };
+    const end = () => { const p = press; press = null; removeEventListener('keydown', key, true); return p; }, drop = () => { end(); hide(); };
+    // Escape drops a drawn time; the release and the click that still follow create nothing
+    const key = e => { if (!ax.isConnected) { end(); return; } if (e.key !== 'Escape' || !press || !press.on) return; e.preventDefault(); e.stopPropagation(); free = false; drop(); };
+    blks.addEventListener('pointermove', e => {
+      if (e.pointerType === 'touch') return;
+      if (press && !(e.buttons & 1)) end(); // released outside the window
+      if (press) {
+        if (!press.on && Math.abs(e.clientY - press.y) < DRAG_MIN) return;
+        const x = hour(e); press.on = true; press.a = Math.min(press.h, x); press.b = Math.max(press.h, x) + .25; show(press.a, press.b, `${hm(press.a)}–${hm(press.b)}`); return;
+      }
+      if (e.target.closest('.blk')) { hide(); return; }
+      const [a, b] = slot(e); show(a, b, '+ ' + hm(a));
+    });
+    blks.addEventListener('pointerleave', () => { if (!press) hide(); });
+    blks.addEventListener('pointerdown', e => { free = !e.button && !e.target.closest('.blk'); if (!free || e.pointerType === 'touch') return; e.preventDefault(); end(); press = { h: hour(e), y: e.clientY, on: false }; addEventListener('keydown', key, true); blks.setPointerCapture(e.pointerId); });
+    blks.addEventListener('pointerup', () => { const p = end(); if (!p || !p.on) return; free = false; open(p.a, p.b); }); // the click that follows is none
+    blks.addEventListener('pointercancel', drop);
+    blks.addEventListener('click', e => { if (!free || e.target.closest('.blk')) return; free = false; open(...slot(e)); });
+    blks.addEventListener('mousedown', e => e.preventDefault()); // the focus stays where it was, the editor hands it back there
+    box.addEventListener('scroll', () => { if (box.clientHeight) at = { date: ax.dataset.date, h: box.scrollTop / hourPx(ax) }; if (!press) hide(); }, { passive: true });
+  }
   function toggle(body) {
     fit(body);
     const bar = $(':scope > .dl-bar', body); if (!bar) return;
     const set = on => { body.classList.toggle('no-tl', !on); bar.setAttribute('aria-expanded', on ? 'true' : 'false'); };
     set(localStorage.daytl !== '0');
-    bar.onclick = () => { const on = body.classList.contains('no-tl'); localStorage.daytl = on ? '1' : '0'; set(on); };
+    const box = $(':scope > .axbox', body);
+    bar.onclick = () => { const on = body.classList.contains('no-tl'); localStorage.daytl = on ? '1' : '0'; set(on); if (on && box) place(box); };
+    if (box && !wired.has(box)) { wired.add(box); place(box); axisNew(box); }
   }
   function mount(scope) {
     $$('.dbody', scope).forEach(toggle);

@@ -94,7 +94,7 @@ async fn a_long_occurrence_that_began_before_the_window_shows() {
     let mut c = app.login("alice").await;
     assert!(c.get("/calendar?view=month&date=2027-01-15&fragment=1").await.ok().body.contains("Winterferien"));
     let p = c.get("/calendar?view=planner&date=2027-01-03&fragment=1").await.ok().body.clone();
-    assert!(p.contains("data-date=\"2027-01-04\" title=\"Winterferien\""), "planner 2027 lacks 4 Jan");
+    assert!(p.split_once("data-date=\"2027-01-04\"").unwrap().1.split_once("</div>").unwrap().0.contains("Winterferien"), "planner 2027 lacks 4 Jan");
     assert!(c.get("/calendar?view=vacation&date=2027-01-10").await.ok().body.contains("Winterferien"));
 }
 

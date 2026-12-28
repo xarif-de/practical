@@ -12,6 +12,7 @@
   // date = the picked day, which every view shows as selected; month (YYYY-MM) / week (its Monday) = what the
   // month / week view has on screen once scrolling left the picked day's — scrolling never changes the picked day
   const q0 = new URL(location.href).searchParams;
+  const yearPop = practical.yearPop(root);
   let state = { view: root.dataset.view, date: root.dataset.date, cals: root.dataset.cals || '', month: q0.get('month'), week: q0.get('week') };
   const shown = (s = state) => s.view === 'month' && s.month ? s.month + '-01' : s.view === 'week' && s.week ? s.week : s.date; // the date whose month or week is on screen
   root.dataset.date = shown();
@@ -63,7 +64,7 @@
       ledScroll = ledNode ? ledNode.scrollTop : null; // the ledger is carried over, and a detached node forgets where it stood
       if (flip) flip.end(); const from = root.dataset.date, turn = turnOf(from), oldMonth = $('.month', root);
       const between = !turn ? [] : from === from0 ? between0 : monthsBetween(from, shown()); // another load swapped meanwhile: the prefetched months no longer fit
-      root.innerHTML = html;
+      yearPop.hide(); root.innerHTML = html;
       root.dataset.view = s.view; root.dataset.date = shown();
       const h1 = root.querySelector('#title'); if (h1) document.title = h1.textContent.trim() + ' · ' + document.title.split(' · ').slice(1).join(' · ');
       if (push) history.pushState(s, '', url(false).pathname + url(false).search);
@@ -148,7 +149,7 @@
     return { step, r: Math.min(k.r, step * 0.3), ring: Math.max(4.5, Math.min(7.5, step * 0.62)), chunk: Math.max(k.chunk, Math.ceil(h / step)) }; }
   const fmt = ymd;
   const dm = d => dfmt(d, { day: 'numeric', month: 'numeric' });
-  const isoWeek = d => { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const day = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - day); return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7); };
+  const { isoWeek } = practical;
   const weekStart = d => { const w = new Date(d); w.setDate(w.getDate() - ((w.getDay() + 6) % 7)); return w; };
   const stepDate = (kind, d, n) => { const x = new Date(d); if (kind === 'weeks') x.setDate(x.getDate() + 7 * n); else x.setMonth(x.getMonth() + n); return x; };
   const periodOf = (kind, d) => kind === 'weeks' ? weekStart(d) : new Date(d.getFullYear(), d.getMonth(), 1);
@@ -464,7 +465,7 @@
   document.addEventListener('pointerdown', e => $$('.day.open', root).forEach(d => { if (!d.contains(e.target)) dayClose(d); }));
   function wireItems(scope) { // everything a fetched week block or a rebuilt heat grid brings along; assignments only, so a second call is harmless
     $$('.heat i[data-date], .we[data-date]', scope).forEach(el => el.onclick = () => state.view === 'week' ? goWeek(el.dataset.date) : go('day', el.dataset.date));
-    $$('.planner .c[data-date]', scope).forEach(el => el.onclick = () => { if (el.dataset.date !== state.date) pickDay(el.dataset.date); }); // the year planner picks the day; the view stays
+    $$('.planner .c[data-date]', scope).forEach(el => el.onclick = () => { if (el.dataset.date !== state.date) pickDay(el.dataset.date); yearPop.tap(el); }); // the year planner picks the day; the view stays
     $$('.lrow[data-date]', scope).forEach(el => { el.onclick = e => { if (e.target.classList.contains('add')) return; e.preventDefault(); if (touch() && el.dataset.date === state.date) { edOpen(null, el.dataset.date); return; } ledPin = true; go('day', el.dataset.date); }; el.tabIndex = -1; const a = $('.add', el); if (a) a.tabIndex = -1; }); // picking in the ledger leaves it exactly where it is
     ledgerStop();
     dayFit(scope); dotFit(scope); practical.timelines.mount(scope);
@@ -481,6 +482,7 @@
       window.open(b.dataset.map === 'osm' ? 'https://www.openstreetmap.org/search?query=' + q : 'https://www.google.com/maps/search/?api=1&query=' + q, '_blank', 'noopener'); });
     $$('.doc a.lk', scope).forEach(a => a.onclick = e => e.stopPropagation());
     $$('.doc .note a', scope).forEach(a => { a.target = '_blank'; a.rel = 'noopener'; a.onclick = e => e.stopPropagation(); }); // a formatted note's links open, not the entry
+    $$('.newrow', scope).forEach(b => b.onclick = () => edOpen(null, b.closest('[data-date]').dataset.date));
     $$('.add', scope).forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); const d = b.closest('[data-date]'); edOpen(null, d ? d.dataset.date : state.date); });
   }
   function wire() {
@@ -604,14 +606,15 @@
      a press on a free spot swept across several days creates an all-day event over them (from the first to the last day
      marked, either direction). Free = not an entry, a link or a button (a ledger row is a link, but a free one). The
      double click is judged where the pointer is at its end: a first click that picked a month day redrew the grid. Mouse
-     and pen only, as the drag of an entry: a finger scrolls. ---- */
+     and pen only, as the drag of an entry: a finger scrolls. The day view's document has its free spots between and below
+     the texts; its axis takes a time of its own (js/timelines.js). ---- */
   const NEW_CELLS = '.v-month > .month > .day[data-date], .v-week .dayblock[data-date], .planner .c[data-date], .lrow[data-date]';
   const newCell = t => { const c = t && t.closest && t.closest(NEW_CELLS); return c && root.contains(c) && !t.closest('[data-key], button, input, select, textarea, a:not(.lrow), .dmore') ? c : null; };
   let sweep = null; // { id, a, b, x0, y0, on }
   const sweepMark = () => { $$('.new-on', root).forEach(x => x.classList.remove('new-on')); if (!sweep || !sweep.on) return;
     const [a, b] = sweep.a <= sweep.b ? [sweep.a, sweep.b] : [sweep.b, sweep.a]; $$(NEW_CELLS, root).forEach(c => { if (c.dataset.date >= a && c.dataset.date <= b) c.classList.add('new-on'); }); };
   const sweepEnd = () => { const s = sweep; sweep = null; document.body.classList.remove('new-drag'); $$('.new-on', root).forEach(x => x.classList.remove('new-on')); return s; };
-  root.addEventListener('dblclick', e => { if (touch()) return; const c = newCell(document.elementFromPoint(e.clientX, e.clientY)); if (!c) return; e.preventDefault(); getSelection().removeAllRanges(); edOpen(null, c.dataset.date); });
+  root.addEventListener('dblclick', e => { if (touch()) return; const t = document.elementFromPoint(e.clientX, e.clientY), c = newCell(t) || (t && t.matches('.doc, .doc .hols, .doc .dbody, .doc .mbox') && t.closest('.doc[data-date]')); if (!c) return; e.preventDefault(); getSelection().removeAllRanges(); edOpen(null, c.dataset.date); });
   root.addEventListener('pointerdown', e => {
     if (e.button !== 0 || e.ctrlKey || e.pointerType === 'touch' || drag || sweep) return;
     const c = newCell(e.target); if (c) sweep = { id: e.pointerId, a: c.dataset.date, b: c.dataset.date, x0: e.clientX, y0: e.clientY, on: false };

@@ -28,9 +28,10 @@
       if (state.cals) { const first = state.cals.split(',')[0]; if ([...f.calendar.options].some(o => o.value === first)) f.calendar.value = first; }
       stRender();
     } else {
-      // `date`: a day (the + buttons, a double click) or { from, to } (days swept in the grid: an all-day event over them)
-      const days = date && typeof date === 'object' ? date : null;
-      f.date.value = (days ? days.from : date) || state.date; f.end_date.value = days ? days.to : f.date.value; f.from.value = '09:00'; f.to.value = '10:00'; setAllDay(!!days); rrInit(null, null, [], []); setColor(''); alarmsInit([]); peopleInit(null, []); stRender(); linksInit([], []); $('#ed-hint').textContent = '';
+      // `date`: a day (the + buttons, a double click), { from, to } (days swept in the grid: an all-day event over them) or
+      // { day, start, end } (a time on the day view's axis, "24:00" = the end of the day)
+      const days = date && date.from ? date : null, slot = date && date.day ? date : null, late = !!slot && slot.end === '24:00';
+      f.date.value = (days ? days.from : slot ? slot.day : date) || state.date; f.end_date.value = days ? days.to : late ? nextDay(slot.day) : f.date.value; f.from.value = slot ? slot.start : '09:00'; f.to.value = late ? '00:00' : slot ? slot.end : '10:00'; setAllDay(!!days); rrInit(null, null, [], []); setColor(''); alarmsInit([]); peopleInit(null, []); stRender(); linksInit([], []); $('#ed-hint').textContent = '';
       if (state.cals) { const first = state.cals.split(',')[0]; if ([...f.calendar.options].some(o => o.value === first)) f.calendar.value = first; }
     }
     if (!old && f.calendar.selectedOptions[0] && f.calendar.selectedOptions[0].disabled) { const o = [...f.calendar.options].find(x => !x.disabled); if (o) f.calendar.value = o.value; } // a new entry never lands in a read-only calendar

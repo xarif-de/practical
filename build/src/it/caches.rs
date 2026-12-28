@@ -233,7 +233,7 @@ async fn year_views_follow_writes_renames_recolours_and_zones() {
         out
     }
     let first = both(&app, &mut c, &views).await;
-    assert!(first[0].contains("title=\"Serie\"") && first[2].contains("Urlaub Meer") && !first[4].contains("--c:tomato"), "{}", first[4]);
+    assert!(first[0].contains("<span>Serie</span>") && first[2].contains("Urlaub Meer") && !first[4].contains("--c:tomato"), "{}", first[4]);
     assert_eq!(app.state.caches.years.len(), 2, "one entry per calendar");
     let n0 = first.clone();
     assert_eq!(both(&app, &mut c, &views).await, n0, "served again from the cache");
@@ -242,7 +242,7 @@ async fn year_views_follow_writes_renames_recolours_and_zones() {
     let over = "BEGIN:VEVENT\nUID:y1\nDTSTAMP:20260901T000000Z\nRECURRENCE-ID;TZID=Europe/Berlin:20261012T090000\nSUMMARY:Ausnahme\nDTSTART;TZID=Europe/Berlin:20261012T090000\nDTEND;TZID=Europe/Berlin:20261012T100000\nEND:VEVENT";
     app.put_ics("alice", &a, "y1", &crate::testkit::ics(&format!("{series}\n{over}"))).await;
     let after = both(&app, &mut c, &views).await;
-    assert!(after[0].contains("title=\"Ausnahme\"") && after[0].contains("title=\"Serie\""), "{}", after[0]);
+    assert!(after[0].contains("<span>Ausnahme</span>") && after[0].contains("<span>Serie</span>"), "{}", after[0]);
     // rename and recolour move no synctoken
     crate::domain::collections::update_calendar(&app.state, &user, "alice", &b, "Freizeit", "#123456", "").await.unwrap();
     let renamed = both(&app, &mut c, &views).await;

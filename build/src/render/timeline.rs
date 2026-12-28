@@ -81,17 +81,17 @@ pub(super) fn slots<'a>(evs: &[&'a Instance], d: NaiveDate) -> Vec<Slot<'a>> {
 }
 
 /// The axis of one day. `fold`: hours without an entry shrink to an unlabelled seam (the week view);
-/// otherwise every hour keeps its height and one free hour pads either end (the day view). `times`: a block also
+/// otherwise the whole day, every hour of its height (the day view: scrolls in its box, a new entry starts from it). `times`: a block also
 /// names its time. `keys`: the blocks are the entries themselves (the week view: `data-key`, focusable through calendar.js
 /// `wireItems`); otherwise the axis only mirrors a list beside it (the day view): hidden from assistive technology, a
-/// block's `data-k` sends its click to the list's entry (js/timelines.js). Empty when the day has no timed entry.
+/// block's `data-k` sends its click to the list's entry (js/timelines.js). `fold` alone: empty when the day has no timed entry.
 pub(super) fn day_axis(sl: &[Slot], d: NaiveDate, fold: bool, times: bool, keys: bool, cls: &str) -> String {
-    if sl.is_empty() {
+    if fold && sl.is_empty() {
         return String::new();
     }
     let lo = sl.iter().map(|x| x.s).fold(f64::MAX, f64::min).floor() as usize;
     let hi = sl.iter().map(|x| x.ve()).fold(0.0, f64::max).ceil() as usize;
-    let (a, b) = if fold { (lo, hi.max(lo + 1)) } else { (lo.saturating_sub(1), (hi + 1).min(24)) };
+    let (a, b) = if fold { (lo, hi.max(lo + 1)) } else { (0, 24) };
     // used[x]: hour x (a ≤ x < b) holds an entry; y / z: hours / seams above hour x
     let used: Vec<bool> = (a..b).map(|x| !fold || sl.iter().any(|s| s.s < (x + 1) as f64 && s.ve() > x as f64)).collect();
     let (mut y, mut z) = (vec![0usize; b - a + 1], vec![0usize; b - a + 1]);

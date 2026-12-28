@@ -149,18 +149,19 @@ pub fn day_view(view_date: NaiveDate, today: NaiveDate, instances: &[Instance], 
     let evs = idx.get(&view_date).cloned().unwrap_or_default();
     // the notes up to `NOTES_PER_RESPONSE` (`events::limit_notes`); the entries all stay
     let mut notes_left = crate::domain::events::NOTES_PER_RESPONSE;
-    let add = add_btn(l);
-    let mut doc = format!("<section class=\"doc\" data-date=\"{view_date}\"><h2>{} {add}</h2><div class=\"sub\">{} · {}</div>{}", e(&l.long_date(view_date)), l.tn("v-n-events", evs.len()), e(cal_names), { let m = hol_labels(hol, view_date, "span", true); if m.is_empty() { m } else { format!("<div class=\"hols\">{m}</div>") } });
-    if evs.is_empty() {
-        let _ = write!(doc, "<p class=\"muted\">{}</p>", l.t("v-no-events-on-this-day"));
-    }
+    // a new entry: before the first and after the last one, once on an empty day (calendar.js)
+    let new = format!("<button class=\"newrow\" type=\"button\">{}{}</button>", ico("plus"), l.t("v-new-event"));
+    let mut doc = format!("<section class=\"doc\" data-date=\"{view_date}\"><h2>{}</h2><div class=\"sub\">{} · {}</div>{}", e(&l.long_date(view_date)), l.tn("v-n-events", evs.len()), e(cal_names), { let m = hol_labels(hol, view_date, "span", true); if m.is_empty() { m } else { format!("<div class=\"hols\">{m}</div>") } });
     // timed entries (a night shift's part of this day included) carry their place on the axis for the metro lines
     // beside the list (js/timelines.js): data-m = start, end (hours on this day), column, cancelled
     let sl = timeline::slots(&evs, view_date);
     let axis = timeline::day_axis(&sl, view_date, false, false, false, " day");
     let cols = sl.iter().map(|x| x.cols).max().unwrap_or(0);
-    if !axis.is_empty() {
-        let _ = write!(doc, "<div class=\"dbody\"><div class=\"mbox\" style=\"--mc:{cols}\"><svg class=\"metro\" aria-hidden=\"true\"></svg>");
+    let _ = write!(doc, "<div class=\"dbody{}\"><div class=\"mbox\" style=\"--mc:{cols}\"><svg class=\"metro\" aria-hidden=\"true\"></svg>", if sl.is_empty() { " none" } else { "" });
+    if evs.is_empty() {
+        let _ = write!(doc, "<p class=\"muted\">{}</p>", l.t("v-no-events-on-this-day"));
+    } else {
+        doc.push_str(&new);
     }
     for i in &evs {
         let d = i.recurring.then(|| details.get(&occurrence_key(&i.key(), i.start))).flatten().or_else(|| details.get(&i.key()));
@@ -173,10 +174,9 @@ pub fn day_view(view_date: NaiveDate, today: NaiveDate, instances: &[Instance], 
             day_note(i, d, &mut notes_left),
             day_facts(i, d, l));
     }
-    if !axis.is_empty() {
-        // the axis can be folded away like the editor's day line (js/timelines.js, localStorage `daytl`)
-        let _ = write!(doc, "</div><button class=\"dl-bar\" type=\"button\" title=\"{0}\" aria-label=\"{0}\" aria-expanded=\"true\"><svg class=\"ico\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m13 17 5-5-5-5M6 17l5-5-5-5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button>{axis}</div>", l.t("ed-dayline"));
-    }
+    doc.push_str(&new);
+    // the axis can be folded away like the editor's day line (js/timelines.js, localStorage `daytl`)
+    let _ = write!(doc, "</div><button class=\"dl-bar\" type=\"button\" title=\"{0}\" aria-label=\"{0}\" aria-expanded=\"true\"><svg class=\"ico\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m13 17 5-5-5-5M6 17l5-5-5-5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button><div class=\"axbox\" tabindex=\"-1\" aria-hidden=\"true\">{axis}</div></div>", l.t("ed-dayline"));
     doc.push_str("</section>");
     // the ledger's head names the month of its topmost row — an endless day list needs it (app.js `mountLedger`)
     format!("<div class=\"cal v-day on\"><div class=\"ledger\"><div class=\"lhd\">{} {}</div><div class=\"lrows\">{led}</div></div>{doc}{}</div>", l.mon(view_date.month()), view_date.year(), tl_weeks(view_date, today))

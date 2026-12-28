@@ -57,6 +57,10 @@ whole year. Public and school holidays appear in every view.
 
 The day view shows today's agenda, a timeline of the day and the month at a glance.
 
+There are three ways to create an event here. **New event** stands before the first and after the last event of the day.
+A double click on a free spot between or below the events does the same. The timeline on the right holds the whole day
+and scrolls: click a free time for an event of one hour, or drag over the hours it should last.
+
 <img src="images/02-week.webp" alt="A week with work, personal, sports and family events side by side." width="100%">
 
 The week view puts repeating events and the calendars of the whole family side by side.
@@ -83,7 +87,11 @@ still easy to pick. Bars of events that last several days open wherever you clic
 <img src="images/04-year-planner.webp" alt="The whole year on one page: public and school holidays, vacations and the first event of every day." width="100%">
 
 The year planner fits the whole year on one page. It shows public and school holidays, the events your view rules
-mark (each rule with its colour and icon, see [Views](#views)) and the first event of every day.
+mark (each rule with its colour and icon, see [Views](#views)) and the first event of every day. When several rules mark
+a day, they share its width in the order of the rules, as icons alone.
+
+Point at a day to see everything on it: a small window beside the day names the public holiday, every event with its
+whole title and its time, and the school holidays. On a touch screen, tap the day.
 
 ### Move an event to another day
 
@@ -524,8 +532,9 @@ Cancelled events never count.
 | Vacation planner | counts as vacation | your vacation days per year |
 | Countdown wall | appears with the rule's icon | — |
 
-When an event matches several rules, the topmost rule applies. Use the arrow to move a rule up. The year view's
-legend lists the rules that mark at least one day of the year.
+The year view shows every rule that marks a day. On the countdown wall an event that matches several rules has the icon
+of the topmost one. Use the arrow to move a rule up. The year view's legend lists the rules that mark at least one day of
+the year.
 
 **Sharing.** If you switch it on per view, people who see your calendars can adopt your year and countdown rules, and
 see your vacation days and rules. A shared rule only ever applies to your calendars that the person already sees. In turn,

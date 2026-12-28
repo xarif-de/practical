@@ -16,7 +16,7 @@ async fn own_rules_drive_year_view_countdown_and_vacation_planner() {
     let d = c.get_json("/api/views").await.ok().json();
     assert_eq!((d["config"]["year"]["rules"][0]["categories"][0].as_str(), d["config"]["countdown"]["rules"][0]["icon"].as_str(), d["config"]["vacation"]["share"].as_bool()), (Some("Urlaub"), Some("luggage"), Some(false)));
     assert!(d["calendars"].as_array().unwrap().iter().any(|x| x["key"] == format!("alice/{}", s.privat) && x["name"] == "Privat"), "{d}");
-    c.get(PLANNER).await.ok().has("data-date=\"2026-10-27\" title=\"Urlaub Ostsee\"><b>27</b><s>D</s><span class=\"u\" style=\"--u:#32ade6\">");
+    c.get(PLANNER).await.ok().has("<b>27</b><s>D</s><span class=\"u\" style=\"--u:#32ade6\">");
 
     let mut cfg = d["config"].clone();
     cfg["year"]["rules"] = json!([{ "name": "Ferien", "categories": ["urlaub", "Reise"], "color": "#FF9F0A", "icon": "plane" }]);
@@ -73,10 +73,10 @@ async fn offered_rules_reach_only_the_sharers_calendars_and_only_when_adopted() 
     let r = dave.json(Method::PUT, "/api/views", cfg).await.ok().json();
     assert!(r["config"]["year"]["adopt"].get("carol").is_none(), "a choice about someone who shares nothing with dave goes");
     let p = dave.get(PLANNER).await.ok().body.clone();
-    assert!(p.contains("title=\"Urlaub Ostsee\"><b>27</b><s>D</s><span class=\"u\" style=\"--u:#123456\">"), "{p}");
+    assert!(p.contains("<b>27</b><s>D</s><span class=\"u\" style=\"--u:#123456\">"), "{p}");
     assert!(p.contains("Urlaub <small>(Alice Beispiel)</small></span>"), "{p}");
     let nov = dave.get("/calendar?view=planner&date=2026-11-10").await.ok().body.clone();
-    assert!(nov.contains("title=\"Daves Urlaub\"><b>10</b><s>D</s><span>Daves Urlaub</span>"), "alice's rule leaves dave's own calendar alone: {nov}");
+    assert!(nov.contains("<b>10</b><s>D</s><span>Daves Urlaub</span>"), "alice's rule leaves dave's own calendar alone: {nov}");
 
     // vacation: offered once alice shares it, shown once dave picks her
     let mut a = alice_c.get_json("/api/views").await.ok().json()["config"].clone();

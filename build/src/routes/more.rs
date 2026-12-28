@@ -32,10 +32,9 @@ pub struct YearData {
     pub school: Vec<Holiday>,
     /// public holidays of the user's own region: what makes a day off (vacation days, bridge days)
     pub own: Vec<Holiday>,
-    /// the year view's active rules (own, then adopted) and the instances they mark with the first rule's index
+    /// the year view's active rules (own, then adopted) and, by instance, the indexes of all that mark it (ascending)
     pub marks: Vec<MarkInfo>,
-    pub marked: Vec<Instance>,
-    pub mark_of: HashMap<(String, NaiveDateTime), usize>,
+    pub mark_of: HashMap<(String, NaiveDateTime), Vec<usize>>,
     /// the user's vacations, entitlement and rules (their labels, for the planner's foot)
     pub vacations: Vec<Instance>,
     pub vacation_days: Option<i64>,
@@ -252,7 +251,7 @@ pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, yea
     // the view configurations, only for the view that shows them: the planner's marks, the vacation planner's own and
     // shared vacations, the countdown's events; rules over all calendars the user has (`cals` may be the filter's subset)
     let (planner, vac, cd) = (view == "planner", view == "vacation", view == "countdown");
-    let (mut marks, mut marked, mut mark_of, mut vacations, mut others, mut countdown) = (vec![], vec![], HashMap::new(), vec![], vec![], vec![]);
+    let (mut marks, mut mark_of, mut vacations, mut others, mut countdown) = (vec![], HashMap::new(), vec![], vec![], vec![]);
     let mut cfg = views::ViewConfig::default();
     let mut names: HashMap<String, String> = HashMap::new();
     if planner || vac || cd {
@@ -266,9 +265,9 @@ pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, yea
             let rules = views::active(&cfg.year, &people.iter().map(|s| (s, s.offer.year.as_slice())).collect::<Vec<_>>(), &names);
             marks = rules.iter().map(|a| MarkInfo { label: a.label.clone(), color: a.color.clone().unwrap_or_else(|| "#32ade6".into()), icon: a.icon.clone(), by: a.by.as_ref().map(|b| b.1.clone()) }).collect();
             for i in &instances {
-                if let Some(n) = rules.iter().position(|a| a.matches(i, &keys)) {
-                    mark_of.insert((i.key(), i.start), n);
-                    marked.push(i.clone());
+                let by: Vec<usize> = rules.iter().enumerate().filter(|(_, a)| a.matches(i, &keys)).map(|(n, _)| n).collect();
+                if !by.is_empty() {
+                    mark_of.insert((i.key(), i.start), by);
                 }
             }
         }
@@ -317,7 +316,6 @@ pub async fn year_data(state: &SharedState, user: &Principal, ctx: &PageCtx, yea
         school,
         own,
         marks,
-        marked,
         mark_of,
         vacations,
         vacation_days: cfg.vacation.days,
@@ -352,10 +350,54 @@ fn used_days(vacs: &[(String, NaiveDate, NaiveDate)], year: i32, public: &[Holid
     days.len() as i64
 }
 
+/// One line of the day's pop-up: the sign (a rule's icon or a swatch) in `color`, the whole title, and what is below it.
+fn pop_line(color: &str, icon: Option<&str>, title: &str, small: &str, cancelled: bool) -> String {
+    let small = if small.is_empty() { String::new() } else { format!("<small>{}</small>", e(small)) };
+    format!("<li{} style=\"--c:{}\">{}<span>{}{small}</span></li>", if cancelled { " class=\"x\"" } else { "" }, e(color), icon.map(render::ico).unwrap_or_else(|| "<i></i>".into()), e(title))
+}
+
+/// When an entry is: its times, all day, or from when to when (with the year over New Year).
+fn pop_when(i: &Instance, l: &L) -> String {
+    let (a, b) = (i.start_date(), i.last_date());
+    let dm = |d: NaiveDate| if a.year() == b.year() { l.dm(d) } else { l.date(d) };
+    match (i.all_day, a == b) {
+        (true, true) => l.t("v-all-day").to_string(),
+        (true, false) => format!("{} – {}", dm(a), dm(b)),
+        (false, true) if i.end > i.start => format!("{}–{}", i.time_label(), i.end_label()),
+        (false, true) => i.time_label(),
+        (false, false) => format!("{} {} – {} {}", dm(a), i.time_label(), dm(i.end.date()), i.end_label()),
+    }
+}
+
+/// The year on one page. A day names its holiday, else its first marked entry, else its first entry; the rules that mark
+/// it share its width in their order, two and more as icons alone (their entries named for assistive technology). What does not fit is in the day's pop-up
+/// (js/year-pop.js): `data-e` lists its lines in `.yl`.
 pub fn planner(y: &YearData, l: &L) -> String {
     let (jan1, next) = (NaiveDate::from_ymd_opt(y.year, 1, 1).unwrap_or_default(), NaiveDate::from_ymd_opt(y.year + 1, 1, 1).unwrap_or_default());
-    let idx = render::by_day(&y.instances, jan1, next);
-    let marked = render::by_day(&y.marked, jan1, next);
+    let none: Vec<usize> = vec![];
+    let entries: Vec<(&Instance, &Vec<usize>)> = y.instances.iter().filter(|i| i.start_date() < next && i.last_date() >= jan1).map(|i| (i, y.mark_of.get(&(i.key(), i.start)).unwrap_or(&none))).collect();
+    // a line that reads the same for many entries (a series at its time of day) stands once: `line_of`, by entry
+    let (mut lines, mut seen): (Vec<String>, HashMap<String, usize>) = (vec![], HashMap::new());
+    let line_of: Vec<usize> = entries.iter().map(|(i, by)| {
+        let first = by.first().and_then(|n| y.marks.get(*n));
+        let named = by.iter().filter_map(|n| y.marks.get(*n)).map(|m| m.label.clone()).filter(|x| **x != *i.summary);
+        let line = pop_line(first.map_or(&*i.color, |m| &m.color), first.and_then(|m| m.icon.as_deref()), &i.summary, &named.chain([pop_when(i, l)]).collect::<Vec<_>>().join(" · "), i.cancelled);
+        *seen.entry(line).or_insert_with_key(|line| {
+            lines.push(line.clone());
+            lines.len() - 1
+        })
+    }).collect();
+    let mut idx: HashMap<NaiveDate, Vec<usize>> = HashMap::new();
+    for (n, (i, _)) in entries.iter().enumerate() {
+        for d in i.start_date().max(jan1).iter_days().take_while(|d| *d < next && *d <= i.last_date()) {
+            idx.entry(d).or_default().push(n);
+        }
+    }
+    let first_hol = lines.len();
+    lines.extend(y.public.iter().map(|h| pop_line("var(--hol)", None, &h.label(), &l.t("v-public-holiday"), false)));
+    let first_school = lines.len();
+    lines.extend(y.school.iter().map(|h| pop_line("var(--fer)", None, &h.label(), &l.t("v-school-holidays"), false)));
+    let on = |h: &[Holiday], d: NaiveDate| h.iter().enumerate().filter(|(_, x)| x.start <= d && d <= x.end).map(|(n, _)| n).collect::<Vec<_>>();
     let mut cols = String::new();
     for mi in 1..=12u32 {
         let mut rows = String::new();
@@ -366,10 +408,12 @@ pub fn planner(y: &YearData, l: &L) -> String {
             };
             let hol = in_hol(&y.public, d);
             let fer = in_hol(&y.school, d);
-            // the day's mark: the first rule that marks one of its events (lowest index), with that event's title
-            let u = marked.get(&d).and_then(|v| v.iter().filter_map(|i| y.mark_of.get(&(i.key(), i.start)).map(|n| (*n, i))).min_by_key(|(n, _)| *n)).map(|(n, i)| (n, i.summary.to_string()));
-            let ev = idx.get(&d).and_then(|v| v.iter().find(|i| !y.mark_of.contains_key(&(i.key(), i.start))).map(|i| i.summary.to_string()));
-            let txt = hol.map(Holiday::label).or(u.as_ref().map(|u| u.1.clone())).or(ev).unwrap_or_default();
+            // the marked entries first, by their topmost rule
+            let mut es = idx.remove(&d).unwrap_or_default();
+            es.sort_by_key(|n| entries[*n].1.first().copied().unwrap_or(usize::MAX));
+            let by: std::collections::BTreeSet<usize> = es.iter().flat_map(|n| entries[*n].1.iter().copied()).collect();
+            let txt = hol.map(Holiday::label).or(es.first().map(|n| entries[*n].0.summary.to_string())).unwrap_or_default();
+            let pop: Vec<String> = on(&y.public, d).iter().map(|n| first_hol + n).chain(es.iter().map(|n| line_of[*n])).chain(on(&y.school, d).iter().map(|n| first_school + n)).map(|n| n.to_string()).collect();
             let mut cls = String::from("c");
             if d.weekday().num_days_from_monday() >= 5 {
                 cls.push_str(" we");
@@ -384,19 +428,27 @@ pub fn planner(y: &YearData, l: &L) -> String {
                 cls.push_str(" t");
             }
             let kw = if d.weekday() == Weekday::Mon { format!("<i>{}</i>", d.iso_week().week()) } else { String::new() };
-            let span = match u.and_then(|(n, _)| y.marks.get(n)) {
-                Some(m) => format!("<span class=\"u\" style=\"--u:{}\">{}{}</span>", m.color, m.icon.as_deref().map(render::ico).unwrap_or_default(), e(&txt)),
-                None => format!("<span>{}</span>", e(&txt)),
+            let us: Vec<&MarkInfo> = by.iter().filter_map(|n| y.marks.get(*n)).collect();
+            let sign = |m: &MarkInfo| m.icon.as_deref().map(render::ico).unwrap_or_default();
+            let span = match us.as_slice() {
+                [] => format!("<span>{}</span>", e(&txt)),
+                [m] => format!("<span class=\"u\" style=\"--u:{}\">{}{}</span>", m.color, sign(m), e(&txt)),
+                all => {
+                    let named = hol.map(Holiday::label).into_iter().chain(es.iter().filter(|n| !entries[**n].1.is_empty()).map(|n| entries[*n].0.summary.to_string())).collect::<Vec<_>>().join(", ");
+                    format!("<div class=\"us\" role=\"img\" aria-label=\"{}\">{}</div>", e(&named), all.iter().map(|m| format!("<span class=\"u\" style=\"--u:{}\">{}</span>", m.color, sign(m))).collect::<String>())
+                }
             };
-            let _ = write!(rows, "<div class=\"{cls}\" data-date=\"{d}\" title=\"{}\"><b>{day}</b><s>{}</s>{kw}{span}</div>", e(&txt), l.dow(d).chars().next().unwrap_or(' '));
+            let data = if pop.is_empty() { String::new() } else { format!(" data-e=\"{}\"", pop.join(" ")) };
+            let _ = write!(rows, "<div class=\"{cls}\" data-date=\"{d}\"{data}><b>{day}</b><s>{}</s>{kw}{span}</div>", l.dow(d).chars().next().unwrap_or(' '));
         }
         let _ = write!(cols, "<div class=\"mcol\"><h3>{}</h3>{rows}</div>", l.mon(mi));
     }
     // one legend entry per rule that marks a day this year: its tint, icon, label and, for an adopted one, whose it is
-    let used: std::collections::HashSet<usize> = y.mark_of.values().copied().collect();
+    let used: std::collections::HashSet<usize> = y.mark_of.values().flatten().copied().collect();
     let marks: String = y.marks.iter().enumerate().filter(|(n, _)| used.contains(n)).map(|(_, m)| format!("<span><i style=\"background:color-mix(in srgb,{} 35%,var(--bg))\"></i>{}{}{}</span>", m.color, m.icon.as_deref().map(render::ico).unwrap_or_default(), e(&m.label), m.by.as_deref().map(|b| format!(" <small>({})</small>", e(b))).unwrap_or_default())).collect();
     format!(
-        "<div class=\"planner\">{cols}</div><div class=\"leg\"><span><i style=\"background:color-mix(in srgb,var(--fer) 18%,var(--bg))\"></i>{} {}</span><span><i style=\"background:color-mix(in srgb,var(--hol) 22%,var(--bg))\"></i>{}</span>{marks}<span><i style=\"background:var(--tile-weekend)\"></i>{}</span> <span class=\"sub\">· {} {} · {}</span></div>",
+        "<div class=\"planner\">{cols}</div><ul class=\"yl\" hidden>{}</ul><div class=\"leg\"><span><i style=\"background:color-mix(in srgb,var(--fer) 18%,var(--bg))\"></i>{} {}</span><span><i style=\"background:color-mix(in srgb,var(--hol) 22%,var(--bg))\"></i>{}</span>{marks}<span><i style=\"background:var(--tile-weekend)\"></i>{}</span> <span class=\"sub\">· {} {} · {}</span></div>",
+        lines.concat(),
         l.t("v-school-holidays"),
         e(&y.school_regions),
         l.t("v-public-holiday"),
