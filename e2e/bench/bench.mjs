@@ -212,6 +212,7 @@ function serverEnv(port, db, extra = {}) {
     PRACTICAL__PUBLIC_DAV_URL: 'https://dav.example.org', PRACTICAL__DEFAULT_TIMEZONE: 'Europe/Berlin', PRACTICAL__DEFAULT_LANG: 'de',
     // the real clock (development mode would serve other assets and poll them): no purge may change the DB as dates pass
     PRACTICAL__HISTORY_RETENTION_DAYS: '36500', PRACTICAL__TRASH_RETENTION_DAYS: '36500',
+    MIMALLOC_PURGE_DELAY: '0', MIMALLOC_ARENA_EAGER_COMMIT: '0', MIMALLOC_ALLOW_THP: '0', // the allocator as the image runs it (build/Dockerfile)
     HTTP_PROXY: BLOCK, HTTPS_PROXY: BLOCK, http_proxy: BLOCK, https_proxy: BLOCK, ALL_PROXY: BLOCK, NO_PROXY: '', no_proxy: '', ...extra,
   };
 }

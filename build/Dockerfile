@@ -91,8 +91,11 @@ COPY --from=registry.gitlab.com/xarif/docker/rustical:v0.20.3-xarif.2@sha256:f8a
 ENV RUSTICAL_DATA_STORE__SQLITE__DB_URL=/var/lib/rustical/db.sqlite3
 # PractiCal's allocator (mimalloc, Cargo.toml): return freed memory at once and commit arena memory
 # on use — with mimalloc's defaults the process held 66-103 MB instead of ~37 MB (measured 2026-10-06).
+# ALLOW_THP=0: since 3.7 mimalloc asks for transparent huge pages and then keeps freed ranges below 2 MiB (default 2).
+# Measured 2026-12-28 (arm64 musl, 1 CPU, THP `madvise` like prod, 1,500 mixed requests at 4 at a time, 3 rounds):
+# RSS median 99 → 92 MB, peak 123-147 → 115-127 MB, CPU the same; mimalloc 3.3 before: 98 / 115-124 MB.
 # RustiCal's binary does not contain mimalloc: these do nothing for it.
-ENV MIMALLOC_PURGE_DELAY=0 MIMALLOC_ARENA_EAGER_COMMIT=0
+ENV MIMALLOC_PURGE_DELAY=0 MIMALLOC_ARENA_EAGER_COMMIT=0 MIMALLOC_ALLOW_THP=0
 # AGPL-3.0 §4: the license travels with the programs (one text covers both)
 COPY LICENSE /usr/share/licenses/practical/LICENSE
 USER 1000:1000
