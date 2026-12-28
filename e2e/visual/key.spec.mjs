@@ -1,7 +1,7 @@
-// The visual check: the key screens of every page against reference screenshots kept in the repo
-// (visual/__screenshots__/<project>/<state>.png). It answers "does anything look different that should not?" in
-// seconds; an intended change re-blesses the references (`mise run visual -- --update-snapshots`) and the PNG diff
-// is reviewed with the commit. Few states on purpose: the surfaces change often, a state nobody reviews only costs.
+// The visual check: the look of every page's key screens (lib/look.mjs) against references kept in the repo
+// (visual/__looks__/<project>/<state>.json). It answers "does anything look different that should not?" in
+// seconds; an intended change re-blesses the references (`mise run visual -- --update-snapshots`) after a
+// review of the differences the run before named. Few states on purpose: the surfaces change often, a state nobody reviews only costs.
 // Read-only (lib/visual.mjs aborts writes).
 import { expect } from '../lib/test.mjs';
 import { LOGIN_BASE } from '../lib/env.mjs';
@@ -54,5 +54,5 @@ shot('tasks, settings, history, login', async (page, snap) => {
   await snap('history');
   await page.goto(`${LOGIN_BASE}/login`);
   await page.locator('form.pwform').waitFor();
-  await snap('login', { mask: [page.locator('p.muted.small', { hasText: 'PractiCal' })] }); // the footer names the version: every release would differ
+  await snap('login', { skip: [page.locator('p.muted.small', { hasText: 'PractiCal' })] }); // the footer names the version: every release would differ
 });

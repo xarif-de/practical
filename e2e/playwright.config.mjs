@@ -1,7 +1,7 @@
 // PractiCal e2e. Projects:
 //   functional            — e2e/functional, desktop, de; spec files in parallel (E2E_WORKERS, default 4), the tests of
 //                           a file in order on one worker, each file on fresh servers + DB copies (lib/test.mjs)
-//   visual-desktop, visual-phone — e2e/visual: the key screens against reference screenshots in the repo; de, light
+//   visual-desktop, visual-phone — e2e/visual: the look of the key screens against references in the repo; de, light
 //   chaos                 — e2e/chaos, the seeded UI monkey with network chaos (Tier 1), one worker, desktop, de
 //   a11y-<vp>-<scheme>    — e2e/a11y: axe over fixed states (desktop light + dark, phone light) and the keyboard
 //                           flows (desktop light); each file on fresh servers like the functional suite
@@ -22,8 +22,7 @@ const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
 const launchOptions = { args: ['--disable-gpu', '--disable-partial-raster', ...(process.platform === 'linux' ? ['--disable-font-subpixel-positioning'] : [])] };
 const common = { baseURL: BASE, timezoneId: TZ, reducedMotion: 'reduce', serviceWorkers: 'block', browserName: 'chromium', permissions: ['clipboard-read', 'clipboard-write'], launchOptions };
 
-// pixel-exact: two runs in the VM container gave identical screenshots (with the raster flags above); a reference
-// taken elsewhere (macOS fonts) differs everywhere — bless in the container only
+// a reference taken elsewhere (macOS fonts: other text widths) differs everywhere — bless in the container only
 const visual = [['desktop', desktop], ['phone', phone]].map(([vp, dev]) =>
   ({ name: `visual-${vp}`, testDir: './visual', use: { ...common, ...dev, colorScheme: 'light', locale: 'de-DE' } }));
 
@@ -36,8 +35,7 @@ export default defineConfig({
   globalSetup: './global-setup.mjs',
   globalTeardown: './global-teardown.mjs',
   timeout: 60_000,
-  expect: { timeout: 10_000, toHaveScreenshot: { maxDiffPixels: 0, animations: 'disabled', caret: 'hide', scale: 'device' } },
-  snapshotPathTemplate: '{testDir}/__screenshots__/{projectName}/{arg}{ext}',
+  expect: { timeout: 10_000 },
   retries: 0, // a flaky test is fixed, never retried away
   forbidOnly: true,
   reporter: [['list'], ['json', { outputFile: `.work/last-run-${FIRST_PORT}.json` }]],

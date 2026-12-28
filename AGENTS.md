@@ -42,7 +42,7 @@ Where code lives: the Rust API doc (`mise run doc`, starts at `build/src/main.rs
 |---|---|---|
 | `mise run gate-quick` | cargo test → API doc (`mise run doc`: rustdoc, `-D warnings`) → docs-nav + site link check (`node site/build.mjs --check`) → server build (`e2e` profile) → functional suite | every commit (VM, 2026-11-03: 86 s warm, 117 s after an image rebuild; native was ~80-120 s) |
 | `mise run a11y` | axe over 77 fixed states (desktop light/dark, phone light) vs `e2e/a11y-allow.txt` + 9 keyboard flows → a11y-check.mjs (~35 s) | part of `gate`; alone after UI/ARIA/focus edits |
-| `mise run visual` | 11 key screens × desktop/phone (light, de) vs `e2e/visual/__screenshots__` (~4 s) | part of `gate`; an intended look change: `mise run visual -- --update-snapshots`, review the PNG diff, commit it |
+| `mise run visual` | 12 key screens × desktop/phone (light, de) vs `e2e/visual/__looks__` (boxes, texts, styles, drawings as data; ~5 s) | part of `gate`; an intended look change: `mise run visual -- --update-snapshots`, review what the run before said, commit the references |
 | `mise run gate` | quick → chaos → a11y → visual | before most commits (VM: 163-175 s, 7× green in a row 2026-11-03, before visual). A chaos failure keeps its trace: `.work/test-results-<port>/…/trace.zip` |
 | `mise run bench-compare -- <bench-dir>` | A/B perf bench vs the ref binary, interleaved | changes that can cost time, memory or bytes; exit 0 ok, 1 regression (names metrics), 4 power state changed → rerun |
 | `E2E_PROFILE=release <any of the above>` | the shipped profile | release candidates, Cargo profile changes, binary size |
@@ -56,11 +56,11 @@ Where code lives: the Rust API doc (`mise run doc`, starts at `build/src/main.rs
   wakeups = voluntary context switches, instructions null (Colima VM has no PMU: no srv.inst.*/idle.inst), no power
   state (exit 4 never fires). A/A 2026-11-03 (2 runs, host load 4-7): 0 alarms, worst ratios srv.lat 1.052, srv.cpu
   1.032, ui.busy 1.137, ui.cpu4 1.118, idle.cpu 0.70-0.90; thresholds kept. A rise from a reference of 0 counts.
-- Visual: pixel-exact (`maxDiffPixels: 0`); repeatable only in the VM with Chromium's `--disable-font-subpixel-positioning`
-  (playwright.config.mjs; 0 of 1135 states differed between two runs 2026-11-03, 2× identical 2026-11-27) — bless in the
-  VM only. Rule: every screen it reports must be an intended change of yours, re-blessed in the same commit; else a
-  regression. Replaced the 1135-state baseline/compare/theme-cover suite 2026-11-27 (user: UI changes are frequent and
-  intended; only unintended ones matter; must run in seconds).
+- Visual: the look as data (`e2e/lib/look.mjs`, header: why, trial numbers, what it cannot see; tolerance 0.5 px), its
+  own test `e2e/visual/look.spec.mjs`. Text widths depend on the fonts — bless in the VM only. Rule:
+  every screen it reports must be an intended change of yours, re-blessed in the same commit; else a regression.
+  Few states on purpose (user 2026-11-27: UI changes are frequent and intended; only unintended ones matter; must run
+  in seconds). Replaced the pixel-exact screenshots 2026-12-28.
 - a11y rule: a new axe finding fails (fix it, or add `<rule>⇥<key>⇥<reason>` to e2e/a11y-allow.txt); a line no state
   shows any more is STALE and fails — delete it: the list only shrinks. Icon-only controls need aria-label/title.
 - CI (dagger) runs cargo-deny, the tests (`rust.tests`: cargo nextest, one retry, 2 jobs, no `-D warnings`), the image

@@ -136,17 +136,18 @@ These suites drive a real browser with Playwright against a build of your checko
 
 ### Visual check
 
-The visual check compares the key screens of every page with reference screenshots kept in the repository
-(`e2e/visual/__screenshots__`), on a desktop and on a phone. It takes a few seconds and shows whether anything looks
-different that should not.
+The visual check compares the look of every page's key screens with references kept in the repository
+(`e2e/visual/__looks__`), on a desktop and on a phone. A look is data, not a picture: the place, size, text, style and
+drawing of every visible element. The check takes a few seconds and says in words what looks different, for example
+`button#ed-save "Speichern": 8 px down`.
 
 | Command | What it does |
 | --- | --- |
-| `mise run visual` | Compares the key screens with their references. Fails on any pixel that differs. |
-| `mise run visual -- --update-snapshots` | Takes new references, after a change that is meant to look different. Review the changed PNGs and commit them with the change. |
+| `mise run visual` | Compares the key screens with their references. Fails on any difference above half a pixel and leaves a screenshot of the screen in the test's output. |
+| `mise run visual -- --update-snapshots` | Takes new references, after a change that is meant to look different. Review the differences the check named before, and commit the references with the change. |
 
 > [!note]
-> Screenshots depend on the fonts and the browser build. Take references only in the container (`mise run visual`
+> Text widths depend on the fonts. Take references only in the container (`mise run visual`
 > does), never directly on macOS.
 
 ### Gates: the checks before a commit

@@ -123,7 +123,7 @@ exec npx playwright test "$@"' sh
 '''
 
 [tasks.visual]
-description = "The visual check alone: the key screens (desktop + phone, light, de) against the reference screenshots in e2e/visual/__screenshots__ (seconds), in the VM container (e2e/vm.sh); part of `gate`. An intended look change: mise run visual -- --update-snapshots, then review the PNG diff"
+description = "The visual check alone: the key screens (desktop + phone, light, de) against the reference looks in e2e/visual/__looks__ (seconds), in the VM container (e2e/vm.sh); part of `gate`. An intended look change: mise run visual -- --update-snapshots, after a review of what the run before said"
 run = '''
 exec e2e/vm.sh sh -ec '
 cd e2e
@@ -166,6 +166,6 @@ description = "The cheapest gate, in the VM container (e2e/vm.sh, heavy lock): c
 run = "e2e/gate.sh quick"
 
 [tasks.gate]
-description = "Gate of an ordinary change: gate-quick + chaos + a11y + visual (the key screens against their reference screenshots)"
+description = "Gate of an ordinary change: gate-quick + chaos + a11y + visual (the key screens against their reference looks)"
 run = "e2e/gate.sh full"
 

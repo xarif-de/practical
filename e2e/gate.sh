@@ -4,7 +4,7 @@
 #                            docs-nav --check → site link check (site/build.mjs --check) → server build (E2E_PROFILE, default e2e) → functional suite
 #   gate.sh full             quick → chaos (the seeded UI monkey, e2e/chaos, ~60 s) → a11y (axe over fixed states against
 #                            a11y-allow.txt + keyboard flows, e2e/a11y, ~30 s; a11y-check.mjs) → visual (the key screens
-#                            against the references in e2e/visual/__screenshots__, seconds). The gate of an ordinary
+#                            against the references in e2e/visual/__looks__, seconds). The gate of an ordinary
 #                            change; an intended look change re-blesses the references (mise run visual -- --update-snapshots).
 # Env as for the suites: E2E_PORT (functional: E2E_PORT … +2×E2E_WORKERS−1), E2E_FIXTURE, E2E_WORKERS (default 4). Runs in
 # the VM container (vm.sh): ports are the container's own.
@@ -51,7 +51,7 @@ if [ "$MODE" != quick ]; then
   E2E_SUITE=a11y npx playwright test
   node a11y-check.mjs
   step "a11y"
-  echo "== visual (the key screens against e2e/visual/__screenshots__; an intended change: mise run visual -- --update-snapshots)"
+  echo "== visual (the key screens against e2e/visual/__looks__; an intended change: mise run visual -- --update-snapshots)"
   E2E_SUITE=visual npx playwright test
   step "visual"
 fi

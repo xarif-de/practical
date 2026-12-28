@@ -70,7 +70,7 @@
       "separateMultipleMinor": false
     },
     {
-      "description": "@playwright/test brings its own Chromium, and a new Chromium can rasterise glyphs differently (1.65.2 → 1.66.0 changed every key screen, 2026-12-14). The pixel-exact visual check (mise run visual, maxDiffPixels 0) runs only locally, not in CI, so CI stays green on such a bump. No automerge: the PR waits until someone runs mise run visual in the VM and, for an intended rendering change, re-blesses the screenshots in the same PR.",
+      "description": "@playwright/test brings its own Chromium, and a new Chromium can lay a page out differently (1.65.2 → 1.66.0 moved the rows of the contact list by 1 px each, 2026-12-28). The visual check (mise run visual, e2e/lib/look.mjs) runs only locally, not in CI, so CI stays green on such a bump. No automerge: the PR waits until someone runs mise run visual in the VM and, for a rendering change that is fine, re-blesses the references in the same PR.",
       "matchDepNames": [
         "@playwright/test"
       ],
