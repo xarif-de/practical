@@ -121,6 +121,7 @@ test('save after a change elsewhere (409): Escape keeps editing, "mine" overwrit
 test('a session that ended on save (401): to the login and back to the same view, the typed work restored', async ({ page, context }) => {
   await openNew(page, '2026-11-13');
   await fillWhen(page, { title: 'F9 Sitzung', from: '10:00', to: '11:00', cal: CAL.privat });
+  await settle(page); // the title's suggestions are asked for after a pause: that 401 would leave for the login before the click
   await context.clearCookies(); // the server forgot the session (a restart): the save answers 401
   const toLogin = page.waitForRequest(r => r.isNavigationRequest() && r.url().includes('/login?redirect_uri=%2Fcalendar%3Fview%3Dmonth%26date%3D2026-11-13'));
   await page.locator('#ed-save').click();
@@ -139,6 +140,7 @@ test('a session that ended while one occurrence of a series was edited: the rest
     await openEdit(page, key, '2026-11-18', { scope: 'one' });
     await fillWhen(page, { title: 'F9 Serie einzeln' });
     const restored = await tr(page, 'js-req-restored'); // read before the page leaves (a navigation ends any evaluate)
+    await settle(page); // the title's suggestions, as above
     await context.clearCookies(); // the save answers 401: to the login and back, the work restored
     const toLogin = page.waitForRequest(r => r.isNavigationRequest() && r.url().includes('/login?redirect_uri='));
     await page.locator('#ed-save').click();
@@ -174,6 +176,7 @@ test('a real session loss (login server): navigation and save go to the login pa
   const day = page.locator('.v-month .day[data-date="2026-11-16"]');
   await day.hover(); await day.locator('.add').click();
   await page.locator('#edh').fill('F9 Echt');
+  await settle(page); // the title's suggestions, as above
   await streamOpen(page);
   await context.clearCookies();
   await page.locator('#ed-save').click();
@@ -292,6 +295,7 @@ test('work kept over a new login stays open in a tasks view that does not dock t
   await page.goto('/tasks?view=table');
   await page.click('#fab');
   await page.locator('#edh').fill('F9 Behalten');
+  await settle(page); // the title's suggestions, as above
   await context.clearCookies(); // the save answers 401
   const toLogin = page.waitForRequest(r => r.isNavigationRequest() && r.url().includes('/login?redirect_uri=%2Ftasks%3Fview%3Dtable'));
   await page.locator('#ed-save').click();
