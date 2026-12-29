@@ -24,7 +24,7 @@ jobs:
     # Short-job lane when CI_SHORT_JOBS lists this job, else docker (base/dagger-modules docs/ci.md).
     runs-on: "${{ fromJSON(vars.CI_SHORT_JOBS || '{}')[format('{0}|{1}|{2}', github.repository, github.workflow, github.ref_type == 'tag' && 'tag' || github.event_name)] && 'docker-short' || 'docker' }}"
     container:
-      image: ghcr.io/catthehacker/ubuntu:act-22.04@sha256:0e32bd8aad68cf9eb9685d7ee2827e593c1e484290d3fa78b4fdf1909083698c
+      image: ghcr.io/catthehacker/ubuntu:act-22.04@sha256:154f933a635b2d6dbda63ebb87e211671e2569d1157e1f807133ec884c846cdc
     env:
       DAGGER_NO_NAG: '1'
       RELEASE_BOT_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
