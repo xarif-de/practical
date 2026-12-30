@@ -107,7 +107,8 @@ test('search from the keyboard: "/", a hit, Enter, the entry opens', async ({ pa
   await page.keyboard.press('/');
   await expect.poll(() => active(page)).toBe('#q');
   await page.keyboard.type('Zahnarzt');
-  await page.locator('#sres .r').first().waitFor();
+  // the hit, not a row of the search history: that one is there at once when the server has seen a search before
+  await page.locator('#sres .r[href*="date=2026-10-14"]').first().waitFor();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(page.locator('#viewroot')).toHaveAttribute('data-date', '2026-10-14');
@@ -225,7 +226,7 @@ test('search: the field is a combobox, the pick its active descendant, the rows 
   const q = page.locator('#q');
   await q.focus();
   await page.keyboard.type('anna');
-  await page.locator('#sres .r').first().waitFor();
+  await page.locator('#sres .r.more').waitFor();
   await expect(q).toHaveAttribute('aria-expanded', 'true');
   await page.keyboard.press('ArrowDown');
   const on = page.locator('#sres .r.on');

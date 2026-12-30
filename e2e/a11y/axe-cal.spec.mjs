@@ -40,7 +40,7 @@ a11y('editor: view, edit, new, the delete question, the colour popover', async (
 a11y('search: drop-down and all results', async (page, check) => {
   await go(page, '/calendar?view=month&date=2026-10-14', '#viewroot');
   await page.locator('#q').fill('anna');
-  await page.locator('#sres .r').first().waitFor();
+  await page.locator('#sres .r.more').waitFor();
   await check('search-drop');
   await page.locator('#sres .r.more').click();
   await page.locator('.sdlg .sd-list .r').first().waitFor();
