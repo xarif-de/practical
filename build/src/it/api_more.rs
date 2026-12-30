@@ -403,7 +403,7 @@ async fn a_card_with_bare_parameters_shows_everywhere() {
     assert_eq!((d["phones"].clone(), d["emails"][0]["value"].clone()), (json!([{ "kind": "cell", "value": "0151 222", "pref": false }]), json!("otto@example.org")));
     assert_eq!(c.get_json(&format!("{path}/vcf")).await.ok().body, v21, "the stored card, as stored");
     // reading never rewrites it; a save from here does (as vCard 3.0, which caldata reads; the unchanged phone as read,
-    // its bare parameters as TYPE: `ical::stabilize` on `bare_params_as_type`)
+    // its bare parameters as TYPE: `ical::stabilize` on `readable_card`)
     let stored = || async { sqlx::Row::get::<String, _>(&sqlx::query("SELECT vcf FROM addressobjects WHERE id = 'otto'").fetch_one(&s.app.state.db).await.unwrap(), "vcf") };
     assert_eq!(stored().await, v21);
     let mut upd = d.clone();

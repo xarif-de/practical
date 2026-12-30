@@ -102,9 +102,9 @@ async fn oidc_only_login_page_submits_itself_unless_asked_not_to() {
     assert_eq!((r.status, r.body.as_str()), (StatusCode::FORBIDDEN, "forbidden"), "password login is off");
 }
 
-/// The single sign-on form posts `redirect_uri` to rustical_oidc, whose callback redirects to `base.join(r).path()`
-/// (fork crates/oidc/src/routes.rs, `route_get_oidc_callback`): a target whose RESOLVED path starts with `//` is a
-/// scheme-relative `Location` to another host. The page gives the forms only a resolved local path (`auth::local_path`),
+/// The single sign-on form posts `redirect_uri` to rustical_oidc, whose callback redirects to `base.join(r)`, a full
+/// https URL of the same origin (fork crates/oidc/src/routes.rs, `route_get_oidc_callback`; up to RustiCal 0.20 its
+/// `.path()` alone, where a RESOLVED path starting with `//` led to another host). The page gives the forms only a resolved local path (`auth::local_path`),
 /// auto-submitted or not.
 #[tokio::test]
 async fn login_target_reaches_the_sso_form_only_as_a_resolved_local_path() {
@@ -127,9 +127,8 @@ async fn login_target_reaches_the_sso_form_only_as_a_resolved_local_path() {
         page.ok().has("id=\"oidc-form\" data-auto>").has(&format!("name=\"redirect_uri\" value=\"{field}\""));
         let page = both.anonymous().get(&format!("/login?redirect_uri={}", crate::auth::urlenc(target))).await;
         assert_eq!(page.body.matches(&format!("name=\"redirect_uri\" value=\"{field}\"")).count(), 2, "SSO and password form: {target:?}");
-        // what the callback makes of it (join, same origin, `.path()`) stays on the site
-        let resolved = crate::auth::local_path(target).unwrap();
-        let landed = site.join(site.join(&resolved).unwrap().path()).unwrap();
+        // what the callback makes of it stays on the site
+        let landed = site.join(&crate::auth::local_path(target).unwrap()).unwrap();
         assert_eq!(landed.host_str(), Some("plan.example.org"), "{target:?}");
     }
 }

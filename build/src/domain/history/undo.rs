@@ -253,7 +253,8 @@ async fn put_text(state: &AppState, (store, p, c, id): &ObjKey, text: &str, over
             state.collections().put_object(&a, id, obj, overwrite, None).await?;
         }
         Store::Ab => {
-            let obj = AddressObject::from_vcf(text.to_string())?;
+            // a card stored by an older version may hold a line caldata rejects today
+            let obj = AddressObject::from_vcf(crate::domain::contacts::readable_card(text).into_owned())?;
             let (a, _) = state.collections().own_addressbook(p, c, false).await?;
             state.collections().put_address_object(&a, id, obj, overwrite, None).await?;
         }

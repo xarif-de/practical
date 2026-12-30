@@ -54,8 +54,8 @@ pub const PRODID: &str = "-//xarif.de//PractiCal//DE";
 /// timezone`). RustiCal's own CalDAV endpoint accepts it too
 /// (`rustical/crates/caldav/src/lib.rs`, `rfc7809: true`), so an import that refused it would be
 /// stricter than the server a phone writes to.
-pub fn options() -> ParserOptions {
-    ParserOptions { rfc7809: true }
+pub fn options() -> ParserOptions<caldata::property::IcalVersion> {
+    ParserOptions { rfc7809: true, version: None }
 }
 
 /// The required properties a sloppy .ics leaves out (RFC 5545 §3.6, §3.8.4.7, §3.8.7.2), supplied before it is
@@ -419,7 +419,7 @@ fn file_cards(vcf: &[u8]) -> AppResult<Vec<(String, AddressObject)>> {
     let mut objects: Vec<(String, AddressObject)> = vec![];
     let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let text = String::from_utf8_lossy(vcf);
-    for card in VcardParser::from_slice(crate::domain::contacts::bare_params_as_type(without_bom(&text)).as_bytes()) {
+    for card in VcardParser::from_slice(crate::domain::contacts::readable_card(without_bom(&text)).as_bytes()) {
         let mut card = card.map_err(|e| AppError::bad1("err-vcf", "detail", e))?;
         if card.get_uid().is_none() {
             card.set_uid(Some(uuid::Uuid::new_v4().to_string()));
@@ -427,10 +427,10 @@ fn file_cards(vcf: &[u8]) -> AppResult<Vec<(String, AddressObject)>> {
         // a UID with a `/` too: the importers give it an id of its own (`import_ids`)
         let id = card.get_uid().unwrap_or_default().to_string();
         match at.get(&id) {
-            Some(&i) => objects[i].1 = AddressObject::from(card),
+            Some(&i) => objects[i].1 = card_object(card)?,
             None => {
                 at.insert(id.clone(), objects.len());
-                objects.push((id, AddressObject::from(card)));
+                objects.push((id, card_object(card)?));
             }
         }
         if objects.len() > IMPORT_MAX_OBJECTS {
@@ -438,6 +438,15 @@ fn file_cards(vcf: &[u8]) -> AppResult<Vec<(String, AddressObject)>> {
         }
     }
     Ok(objects)
+}
+
+/// The object an imported card is stored as (`contacts::with_apple_years`).
+fn card_object(card: caldata::component::vcard::VcardContact) -> AppResult<AddressObject> {
+    let o = AddressObject::from(card);
+    Ok(match crate::domain::contacts::with_apple_years(o.get_vcf()) {
+        std::borrow::Cow::Borrowed(_) => o,
+        std::borrow::Cow::Owned(text) => AddressObject::from_vcf(text)?,
+    })
 }
 
 /// Creates an address book from a .vcf file in one transaction (RustiCal's `import_addressbook`); a card

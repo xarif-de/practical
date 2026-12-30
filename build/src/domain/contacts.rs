@@ -8,7 +8,7 @@
 //!   name or its prefix; rooms and resources never).
 //! - [`yearly_in`]: a yearly date in a given year (29 February → 28 February in a common year).
 //! - Reading (vcard.rs): [`raw_lines`] (parameters from the raw text: caldata keeps only the first),
-//!   [`preserved_lines`] (copied verbatim on a save), [`bare_params_as_type`] (vCard 2.1 bare parameters).
+//!   [`preserved_lines`] (copied verbatim on a save), [`readable_card`] (lines caldata rejects).
 //! - Writing (write.rs): vCard 3.0 (4.0 for a 4.0 card). A `.vcf` import without UID gets one ([`crate::domain::transfer`]).
 
 use crate::domain::collections::{self, AbInfo};

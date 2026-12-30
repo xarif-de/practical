@@ -378,6 +378,25 @@ async fn a_bom_is_ignored_on_import() {
     assert_eq!(c.post_raw("/settings/import/addressbooks?owner=alice&name=Bom&color=%23202020", vcf).await.ok().json()["imported"], 1);
 }
 
+/// A contact file as Google and Apple write them: a photo as a web address, a value type in capitals, a birthday
+/// without a year. One such card failed the whole file with caldata 0.20 (`PHOTO;VALUE=URI`), and the birthday was
+/// stored as `--0203`, which a vCard 3.0 client does not know.
+#[tokio::test]
+async fn a_contact_file_with_web_photos_and_yearless_birthdays_is_kept_as_written() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let card = |uid: &str, lines: &str| format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:{uid}\r\n{lines}\r\nEND:VCARD\r\n");
+    let vcf = [card("g1", "PHOTO:https://example.org/a.jpg"), card("g2", "PHOTO;VALUE=URI:https://example.org/b.jpg"), card("a1", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-02-03")].concat();
+    let new = c.post_raw("/settings/import/addressbooks?owner=alice&name=Datei&color=%23202020", &vcf).await.ok().json();
+    assert_eq!(new["imported"], 3);
+    assert_eq!(c.post_raw(&format!("/settings/import/addressbooks/alice/{}", s.freunde), &vcf).await.ok().json(), json!({ "imported": 3 }));
+    let stored: Vec<String> = sqlx::query_scalar("SELECT vcf FROM addressobjects WHERE vcf LIKE '%UID:g1%' OR vcf LIKE '%UID:g2%' OR vcf LIKE '%UID:a1%'").fetch_all(&s.app.state.db).await.unwrap();
+    for want in ["PHOTO;VALUE=uri:https://example.org/a.jpg\r\n", "PHOTO;VALUE=uri:https://example.org/b.jpg\r\n", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-02-03\r\n"] {
+        assert_eq!(stored.iter().filter(|v| v.contains(want)).count(), 2, "{want}: {stored:?}");
+    }
+    c.get("/contacts").await.ok().has("03.02.");
+}
+
 /// Into an existing calendar or address book a file takes the same request limit as into a new one (it had axum's
 /// 2 MB); a body over it is answered in the session's language.
 #[tokio::test]

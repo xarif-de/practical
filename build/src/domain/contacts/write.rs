@@ -146,7 +146,7 @@ impl Kept {
         let omit_year = raw.iter().any(|l| l.param("X-APPLE-OMIT-YEAR").is_some());
         // a bare parameter among the kept lines as TYPE, or caldata rejects the saved card
         let v4 = raw.iter().any(|l| l.name == "VERSION" && l.value.trim() == "4.0");
-        Kept { lines: preserved_lines(&bare_params_as_type(vcf)), org_rest, omit_year, v4, stored: card_lines(vcf) }
+        Kept { lines: preserved_lines(&readable_card(vcf)), org_rest, omit_year, v4, stored: card_lines(vcf) }
     }
     /// Only these lines (a card without ORG units or Apple dates).
     #[cfg(test)]

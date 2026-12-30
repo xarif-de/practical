@@ -639,7 +639,7 @@ pub async fn map_del(state: &AppState, link_id: &str, object_id: &str) -> AppRes
 /// How a remote body is parsed: the same options the file import uses
 /// ([`crate::domain::transfer::options`]), so a calendar taken from a server and the same calendar
 /// exported to a file are read by one rule.
-pub fn parser_options() -> caldata::parser::ParserOptions {
+pub fn parser_options() -> caldata::parser::ParserOptions<caldata::property::IcalVersion> {
     crate::domain::transfer::options()
 }
 
@@ -648,7 +648,7 @@ pub fn parser_options() -> caldata::parser::ParserOptions {
 /// The two kinds differ and must not be unified: `CalendarObject::import` re-serialises from the
 /// parse tree (so `get_etag` hashes UID + regenerated text), while `AddressObject` has NO `import`
 /// and `from_vcf` caches its input. Both are applied to the text AFTER our own write-path
-/// normalisation (`complete_ics` / `bare_params_as_type`), because that is what reaches the store.
+/// normalisation (`complete_ics` / `readable_card`), because that is what reaches the store.
 pub fn fingerprint(kind: Kind, text: &str) -> AppResult<String> {
     Ok(match kind {
         Kind::Cal => {
@@ -656,7 +656,7 @@ pub fn fingerprint(kind: Kind, text: &str) -> AppResult<String> {
             rustical_ical::CalendarObject::import(&normalised, Some(parser_options()))?.get_etag()
         }
         Kind::Ab => {
-            let normalised = crate::domain::contacts::bare_params_as_type(text);
+            let normalised = crate::domain::contacts::readable_card(text);
             rustical_ical::AddressObject::from_vcf(normalised.into_owned())?.get_etag()
         }
     })

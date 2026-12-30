@@ -126,6 +126,33 @@ async fn uploads_create_calendars_that_keep_their_practical_name() {
     assert!(h["changes"].as_array().unwrap().iter().all(|x| x["src"] == "uploader"), "{h}");
 }
 
+/// An event stored by a version that broke its lines elsewhere is not written again (else every phone fetched every
+/// event with a long line anew after the update): only line breaks differ, so it counts as unchanged.
+#[tokio::test]
+async fn an_event_that_differs_only_in_its_line_breaks_is_left_alone() {
+    let app = app(true).await;
+    let mut c = app.login("alice").await;
+    let token = device(&mut c, "alice").await;
+    let long = "Übergabe für größere Änderungen ".repeat(6);
+    let up = || vec![cal("k", "Kalender", vec![ev("a@x", long.trim(), "20261020T090000Z")])];
+    put(&app, "alice", &token, up()).await.ok();
+    let text = || async { sqlx::query_as::<_, (String, String)>("SELECT id, ics FROM calendarobjects WHERE uid = 'a@x'").fetch_one(&app.state.db).await.unwrap() };
+    let (id, new) = text().await;
+    let old: String = new.replace("\r\n ", "").split("\r\n").filter(|l| !l.is_empty()).map(crate::domain::ical::fold).map(|l| format!("{}\r\n", l.trim_end())).collect();
+    assert_ne!(old, new, "folded by octets as before");
+    sqlx::query("UPDATE calendarobjects SET ics = ? WHERE id = ?").bind(&old).bind(&id).execute(&app.state.db).await.unwrap();
+    assert_eq!(put(&app, "alice", &token, up()).await.ok().json()["calendars"][0]["unchanged"], 1);
+    assert_eq!(text().await.1, old);
+    // a line broken between CR and LF (caldata 0.19.1) is repaired, though it unfolds to the good text
+    let broken = new.replace("\r\n ", "").replacen("Änderungen\r\n", "Änderungen\r\r\n \n", 1);
+    assert!(broken.contains("\r\r\n \n"));
+    sqlx::query("UPDATE calendarobjects SET ics = ? WHERE id = ?").bind(&broken).bind(&id).execute(&app.state.db).await.unwrap();
+    assert_eq!(put(&app, "alice", &token, up()).await.ok().json()["calendars"][0]["updated"], 1);
+    assert_eq!(text().await.1, new);
+    let changed = vec![cal("k", "Kalender", vec![ev("a@x", &format!("{long}neu"), "20261020T090000Z")])];
+    assert_eq!(put(&app, "alice", &token, changed).await.ok().json()["calendars"][0]["updated"], 1);
+}
+
 #[tokio::test]
 async fn a_bad_upload_writes_nothing() {
     let app = app(true).await;

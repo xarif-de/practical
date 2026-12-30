@@ -66,20 +66,20 @@ fn multi_byte_input_is_never_cut_inside_a_character() {
     assert!(!write_date_ok(NaiveDate::from_ymd_opt(9999, 12, 31).unwrap()) && write_date_ok(NaiveDate::from_ymd_opt(9999, 12, 30).unwrap()));
 }
 
-/// caldata's generator (what RustiCal stores, `CalendarObject::get_ics`) folds by octets and never inside the CRLF
-/// that ends a line. Fails with crates.io caldata 0.19.1: the 74-octet RRULE was folded between CR and LF
-/// ("…FR\r\r\n \n", read back as BYDAY …,"FR\r": InvalidWeekday), the 88-octet SUMMARY of two-octet "ä" was folded
-/// after 75 characters (142 octets) instead of 75 octets (RFC 5545 §3.1). Fixed by the fork's `caldata-fold-fix`.
+/// caldata's generator (what RustiCal stores, `CalendarObject::get_ics`) never folds inside the CRLF that ends a line.
+/// Fails with caldata 0.19.1: the 74-octet RRULE was folded between CR and LF ("…FR\r\r\n \n", read back as BYDAY
+/// …,"FR\r": InvalidWeekday). Fixed in 0.20 (caldata-rs #22). It folds after 75 characters, not octets, on purpose
+/// (caldata-rs #17: RFC 5545 §3.1 only recommends the limit); PractiCal's own lines fold by octets (`ical::fold`).
 #[test]
-fn caldata_folds_by_octets_and_never_inside_the_line_break() {
+fn caldata_never_folds_inside_the_line_break() {
     use caldata::generator::Emitter;
     let rrule = "RRULE:FREQ=MONTHLY;UNTIL=20261230T225959Z;BYSETPOS=-1;BYDAY=MO,TU,WE,TH,FR";
-    let summary = format!("SUMMARY:{}", "ä".repeat(40));
-    assert_eq!((rrule.len(), summary.len()), (74, 88));
+    let summary = format!("SUMMARY:{}", "ä".repeat(80));
+    assert_eq!((rrule.len(), summary.chars().count()), (74, 88));
     let src = crate::testkit::vevent("u", "x", &format!("DTSTART;TZID=Europe/Berlin:20260930T090000\n{rrule}")).replace("SUMMARY:x", &summary);
     let out = rustical_ical::CalendarObject::from_ics(src).unwrap().get_inner().generate_string();
     for l in out.split("\r\n") {
-        assert!(l.len() <= 75 && !l.contains(['\r', '\n']), "{} octets: {l:?}", l.len());
+        assert!(l.chars().count() <= 75 && !l.contains(['\r', '\n']), "{l:?}");
     }
     assert!(!out.contains("\r\r"), "a CR inside a line: {out:?}");
     let unfolded = out.replace("\r\n ", "");

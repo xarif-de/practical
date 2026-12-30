@@ -162,10 +162,10 @@ pub(super) fn vcard_name(l: &str) -> String {
     head.rsplit('.').next().unwrap_or(head).to_ascii_uppercase()
 }
 
-/// Every unfolded line of a card between BEGIN and END, as a save compares them (`bare_params_as_type`: what caldata
+/// Every unfolded line of a card between BEGIN and END, as a save compares them (`readable_card`: what caldata
 /// reads).
 pub(super) fn card_lines(vcf: &str) -> Vec<String> {
-    unfold(&bare_params_as_type(vcf)).into_iter().filter(|l| !matches!(vcard_name(l).as_str(), "BEGIN" | "END")).collect()
+    unfold(&readable_card(vcf)).into_iter().filter(|l| !matches!(vcard_name(l).as_str(), "BEGIN" | "END")).collect()
 }
 
 /// Unfolded raw lines of `vcf` whose property is not managed by the editor.
@@ -180,40 +180,90 @@ pub fn preserved_lines(vcf: &str) -> Vec<String> {
         .collect()
 }
 
-/// Parses one vCard; vCard 2.1 bare parameters are read as TYPE (`bare_params_as_type`).
+/// Parses one vCard, its lines as caldata takes them (`readable_card`).
 pub fn parse_vcf(vcf: &str) -> AppResult<VcardContact> {
-    Ok(VcardParser::from_slice(bare_params_as_type(vcf).as_bytes()).expect_one()?)
+    Ok(VcardParser::from_slice(readable_card(vcf).as_bytes()).expect_one()?)
 }
 
-/// vCard 2.1 parameters without a name (`TEL;CELL;VOICE:…`, `EMAIL;INTERNET:…`; RFC 2426 §5: "The "TYPE="
-/// prefix to parameter values is required. In \[VCARD\] this was optional.") written as `TYPE=` parameters. caldata's
-/// content-line parser takes every parameter as `name=value` and rejects the whole card otherwise (caldata
-/// 0.17.3 src/parser/content_line/mod.rs:62 `split_once('=')` → `MissingDelimiter`; `TEL;CELL;TYPE=HOME`
-/// even parses, as one parameter named `CELL;TYPE`) — and RustiCal's store then hides the card. A card without such a parameter comes back unchanged (borrowed); one with it unfolded.
-/// For reading and importing only: a stored card stays as it is until the user saves it here. Reported
-/// upstream: <https://github.com/lennart-k/caldata-rs/issues/12> — drop this once caldata reads such cards.
-pub fn bare_params_as_type(vcf: &str) -> std::borrow::Cow<'_, str> {
-    let bare = |l: &str| split_unquoted(&l[..head_len(l)], ';').iter().skip(1).any(|p| !p.contains('='));
-    let lines = unfold(vcf);
-    if !lines.iter().any(|l| bare(l)) {
+/// A card with the lines caldata rejects written as it takes them — it rejects the WHOLE card otherwise, and RustiCal's
+/// store then hides it. A card without such a line comes back unchanged (borrowed); one with it unfolded.
+/// - vCard 2.1 parameters without a name (`TEL;CELL;VOICE:…`, `EMAIL;INTERNET:…`; RFC 2426 §5: "The "TYPE="
+///   prefix to parameter values is required. In \[VCARD\] this was optional.") become `TYPE=` parameters: caldata's
+///   content-line parser takes every parameter as `name=value`. Reported upstream:
+///   <https://github.com/lennart-k/caldata-rs/issues/12> — drop this once caldata reads such cards.
+/// - the VALUE of a typed media property ([`media_value`]).
+///
+/// For reading and importing only: a stored card stays as it is until the user saves it here.
+pub fn readable_card(vcf: &str) -> std::borrow::Cow<'_, str> {
+    let lines: Vec<(String, Option<String>)> = unfold(vcf).into_iter().map(|l| { let r = readable_line(&l); (l, r) }).collect();
+    if lines.iter().all(|(_, r)| r.is_none()) {
         return std::borrow::Cow::Borrowed(vcf);
     }
     let mut out = String::with_capacity(vcf.len() + 32);
-    for l in lines {
-        let (head, value) = l.split_at(head_len(&l));
-        let mut parts = split_unquoted(head, ';').into_iter();
-        out.push_str(&parts.next().unwrap_or_default());
-        for p in parts.filter(|p| !p.is_empty()) {
-            out.push(';');
-            if !p.contains('=') {
-                out.push_str("TYPE=");
-            }
-            out.push_str(&p);
-        }
-        out.push_str(value);
+    for (l, r) in lines {
+        out.push_str(&r.unwrap_or(l));
         out.push_str("\r\n");
     }
     std::borrow::Cow::Owned(out)
+}
+
+/// One unfolded line for `readable_card`; None when caldata takes it as it is.
+fn readable_line(l: &str) -> Option<String> {
+    let (head, value) = l.split_at(head_len(l));
+    let mut parts = split_unquoted(head, ';');
+    let bare = parts.iter().skip(1).any(|p| !p.contains('='));
+    if bare {
+        let name = parts.remove(0);
+        parts = std::iter::once(name).chain(parts.into_iter().filter(|p| !p.is_empty()).map(|p| if p.contains('=') { p } else { format!("TYPE={p}") })).collect();
+    }
+    let media = matches!(vcard_name(l).as_str(), "PHOTO" | "LOGO" | "SOUND" | "KEY") && media_value(&mut parts, value);
+    (bare || media).then(|| format!("{}{value}", parts.join(";")))
+}
+
+/// caldata (0.20) types PHOTO, LOGO, SOUND and KEY as binary or URI: it takes the value type only in lower case
+/// (`VALUE=URI` is legal, RFC 2426 §4 and RFC 6350 §5: parameter values are case-insensitive) and no other one
+/// (`KEY;VALUE=text`, RFC 6350 §6.8.1): written in lower case, any other left out (the value stays as it is). And a
+/// web address without VALUE (`PHOTO:https://…`, as Google exports) is "binary" to a vCard 3.0: converted to 4.0 for a
+/// client that asks for it, it would come out as base64 data — it gets the `VALUE=uri` it lacks. Returns whether
+/// `parts` (name, parameters) changed.
+fn media_value(parts: &mut Vec<String>, value: &str) -> bool {
+    let before = parts.clone();
+    let has = |parts: &[String], n: &str| parts.iter().skip(1).any(|p| p.split('=').next().unwrap_or("").eq_ignore_ascii_case(n));
+    if has(parts, "VALUE") {
+        let name = parts.remove(0);
+        parts.retain_mut(|p| match p.split_once('=') {
+            Some((n, v)) if n.eq_ignore_ascii_case("VALUE") => {
+                let v = v.trim_matches('"').to_ascii_lowercase();
+                *p = format!("{n}={v}");
+                matches!(v.as_str(), "uri" | "binary")
+            }
+            _ => true,
+        });
+        parts.insert(0, name);
+    }
+    let web = value.get(1..9).is_some_and(|v| v.to_ascii_lowercase().starts_with("http://") || v.eq_ignore_ascii_case("https://"));
+    if web && !has(parts, "VALUE") && !has(parts, "ENCODING") {
+        parts.push("VALUE=uri".into());
+    }
+    *parts != before
+}
+
+/// A card caldata generated anew, its birthdays without a year as Apple writes them. Apple stores year 1604 and
+/// `X-APPLE-OMIT-YEAR=1604`; caldata (0.20) reads that as "no year" and generates `--0203`, which vCard 3.0 does not
+/// know: an iPhone would lose the birthday.
+pub fn with_apple_years(vcf: &str) -> std::borrow::Cow<'_, str> {
+    const PARAM: &str = ";X-APPLE-OMIT-YEAR=";
+    let year_of = |l: &str| -> Option<String> {
+        let (head, value) = l.split_at(head_len(l));
+        let year = &head[head.to_ascii_uppercase().find(PARAM)? + PARAM.len()..];
+        let year = year.split(';').next().filter(|y| y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit()))?;
+        let md: String = value.strip_prefix(":--")?.replace('-', "");
+        (md.len() == 4 && md.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{head}:{year}-{}-{}", &md[..2], &md[2..]))
+    };
+    if !vcf.contains(PARAM) {
+        return std::borrow::Cow::Borrowed(vcf);
+    }
+    std::borrow::Cow::Owned(vcf.split("\r\n").map(|l| year_of(l).unwrap_or_else(|| l.to_string())).collect::<Vec<_>>().join("\r\n"))
 }
 
 /// RustiCal's ETag of a stored text (rustical_ical address_object.rs `get_etag`: the quoted hex SHA-256 of
@@ -224,7 +274,7 @@ pub(super) fn etag_of(vcf: &str) -> String {
     format!("\"{}\"", h.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// The stored text and ETag of one card. A card caldata rejects (`bare_params_as_type`) has no
+/// The stored text and ETag of one card. A card caldata rejects (`readable_card`) has no
 /// `AddressObject` — the store answers its parse error — and is read from the table as RustiCal stored it.
 pub async fn stored_card(state: &AppState, ab: &Authorized, object_id: &str) -> AppResult<(String, String)> {
     match state.collections().address_object(ab, object_id).await {

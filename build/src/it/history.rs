@@ -65,6 +65,34 @@ async fn ui_writes_are_recorded_and_undone() {
     assert_eq!(h["changes"].as_array().unwrap().last().unwrap()["items"][0]["act"], "restore");
 }
 
+/// A card an older version stored with a line caldata 0.20 rejects (`PHOTO;VALUE=URI`): editing and deleting it can
+/// be undone (`contacts::readable_card`).
+#[tokio::test]
+async fn changes_to_a_card_the_parser_rejects_today_can_be_undone() {
+    let s = seed().await;
+    let mut c = s.app.login("alice").await;
+    let old = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:pia\r\nFN:Pia Foto\r\nN:Foto;Pia;;;\r\nPHOTO;VALUE=URI:https://example.org/p.jpg\r\nEND:VCARD\r\n";
+    s.app.put_vcf("alice", &s.freunde, "pia", "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:pia\r\nFN:Pia\r\nEND:VCARD\r\n").await;
+    sqlx::query("UPDATE addressobjects SET vcf = ? WHERE id = 'pia'").bind(old).execute(&s.app.state.db).await.unwrap();
+    let stored = || async { sqlx::query_scalar::<_, String>("SELECT vcf FROM addressobjects WHERE id = 'pia' AND deleted_at IS NULL").fetch_optional(&s.app.state.db).await.unwrap().unwrap_or_default() };
+    let path = format!("/api/contacts/alice/{}/pia", s.freunde);
+    let mut upd = c.get_json(&path).await.ok().json();
+    upd["nickname"] = json!("Pi");
+    c.json(Method::PUT, &path, upd).await.ok();
+    assert!(stored().await.contains("NICKNAME:Pi"));
+    let n = |h: serde_json::Value| h["changes"].as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).max().unwrap();
+    let edit = n(c.get_json("/api/history").await.json());
+    c.json(Method::POST, &format!("/api/history/{edit}/undo"), json!({ "confirm": true })).await.ok();
+    let back = stored().await;
+    assert!(!back.contains("NICKNAME") && back.contains("https://example.org/p.jpg"), "{back}");
+    sqlx::query("UPDATE addressobjects SET vcf = ? WHERE id = 'pia'").bind(old).execute(&s.app.state.db).await.unwrap();
+    c.json(Method::DELETE, &path, json!({})).await.ok();
+    assert_eq!(stored().await, "");
+    let del = n(c.get_json("/api/history").await.json());
+    c.json(Method::POST, &format!("/api/history/{del}/undo"), json!({ "confirm": true })).await.ok();
+    assert!(stored().await.contains("PHOTO;VALUE=uri:https://example.org/p.jpg"));
+}
+
 #[tokio::test]
 async fn a_later_change_makes_the_undo_warn() {
     let s = seed().await;

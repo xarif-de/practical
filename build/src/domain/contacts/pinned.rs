@@ -53,9 +53,30 @@ fn other_dialects() {
     assert_eq!(c.phones.iter().map(|t| (t.kind.as_str(), t.value.as_str())).collect::<Vec<_>>(), [("cell", "0151"), ("home", "030 1")]);
     assert_eq!((c.emails[0].value.as_str(), c.emails[0].pref, c.urls[0].kind.as_str(), c.urls[0].value.as_str()), ("olga@example.org", true, "work", "https://example.org/?a=b"));
     assert_eq!((c.addresses[0].kind.as_str(), c.addresses[0].street.as_str(), c.birthday.as_str()), ("home", "Weg 1", "1990-02-28"));
-    assert!(bare_params_as_type(v21).contains("\r\nTEL;TYPE=HOME;TYPE=VOICE:030 1\r\n"));
+    assert!(readable_card(v21).contains("\r\nTEL;TYPE=HOME;TYPE=VOICE:030 1\r\n"));
     // a card without one is handed on as it is
-    assert!(matches!(bare_params_as_type(v4), std::borrow::Cow::Borrowed(_)));
+    assert!(matches!(readable_card(v4), std::borrow::Cow::Borrowed(_)));
+    // the typed media properties: caldata takes VALUE in lower case only, and only uri/binary; a web address without
+    // one gets it (else a "binary" one, converted to base64 data for a client that asks for vCard 4.0)
+    for (line, want) in [
+        ("PHOTO;VALUE=URI:https://e.org/a.jpg", "PHOTO;VALUE=uri:https://e.org/a.jpg"),
+        ("item1.LOGO;TYPE=PNG;VALUE=Uri:https://e.org/a.png", "item1.LOGO;TYPE=PNG;VALUE=uri:https://e.org/a.png"),
+        ("PHOTO;VALUE=URL:https://e.org/a.jpg", "PHOTO;VALUE=uri:https://e.org/a.jpg"),
+        ("PHOTO:https://e.org/a.jpg", "PHOTO;VALUE=uri:https://e.org/a.jpg"),
+        ("PHOTO;TYPE=JPEG;VALUE=BINARY;ENCODING=B:/9j/4AAQ", "PHOTO;TYPE=JPEG;VALUE=binary;ENCODING=B:/9j/4AAQ"),
+        ("KEY;VALUE=text:abc", "KEY:abc"),
+    ] {
+        let card = format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:m\r\nFN:M\r\n{line}\r\nEND:VCARD\r\n");
+        assert_eq!(readable_card(&card), card.replace(line, want), "{line}");
+        assert!(parse_vcf(&card).is_ok(), "{line}");
+    }
+    for line in ["PHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQ", "PHOTO;VALUE=uri:https://e.org/a.jpg", "PHOTO:data:image/jpeg;base64,/9j/4AAQ", "URL;VALUE=URI:https://e.org", "PHOTO:"] {
+        let card = format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:m\r\nFN:M\r\n{line}\r\nEND:VCARD\r\n");
+        assert!(matches!(readable_card(&card), std::borrow::Cow::Borrowed(_)), "{line}");
+    }
+    // Apple's birthday without a year, as caldata generates it and as Apple writes it
+    let generated = "FN:M\r\nBDAY;VALUE=date;X-APPLE-OMIT-YEAR=1604:--0203\r\nBDAY:--0203\r\nBDAY;X-APPLE-OMIT-YEAR=1604:1604-02-03\r\n";
+    assert_eq!(with_apple_years(generated), "FN:M\r\nBDAY;VALUE=date;X-APPLE-OMIT-YEAR=1604:1604-02-03\r\nBDAY:--0203\r\nBDAY;X-APPLE-OMIT-YEAR=1604:1604-02-03\r\n");
     // an empty FN: the name comes from N
     let c = read("BEGIN:VCARD\r\nVERSION:3.0\r\nN:Öztürk;Ayşe;;;\r\nFN:\r\nTEL;TYPE=cell:0151\r\nEND:VCARD\r\n");
     assert_eq!((c.full_name.as_str(), c.phones[0].kind.as_str(), c.uid.as_str(), c.initials().as_str()), ("Ayşe Öztürk", "cell", "obj", "AÖ"));

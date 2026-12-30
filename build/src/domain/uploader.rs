@@ -569,7 +569,16 @@ async fn create(state: &AppState, user: &Principal, owner: &str, device: &Device
     Ok(cal)
 }
 
-/// One calendar's snapshot: put what is new or changed (by bytes), leave identical objects alone, delete what
+/// Whether a stored text `a` and a new one say the same: line breaks aside, which caldata has placed differently from version to version (0.20
+/// folds by characters, the one before by octets). By bytes alone, the first upload after such an update wrote every
+/// event with a long line anew, and every phone fetched it again.
+fn same_text(a: &str, b: &str) -> bool {
+    let bare = |s: &str| s.replace("\r\n ", "");
+    // a CR inside a line: broken by caldata 0.19.1's folding, the good text must replace it
+    a == b || (!a.contains("\r\r") && bare(a) == bare(b))
+}
+
+/// One calendar's snapshot: put what is new or changed (`same_text`), leave identical objects alone, delete what
 /// is no longer there unless it ends before the window.
 async fn apply(state: &AppState, owner: &str, cal: &str, window: &Window, want: HashMap<String, CalendarObject>, g: &mut history::Guard<'_>) -> AppResult<Counts> {
     // the device's own calendar of its owner (`upload` checked the owner)
@@ -585,7 +594,7 @@ async fn apply(state: &AppState, owner: &str, cal: &str, window: &Window, want: 
     let mut puts = vec![];
     for obj in want.values() {
         match have.get(obj.get_uid()) {
-            Some((_, old)) if old.get_ics() == obj.get_ics() => n.unchanged += 1,
+            Some((_, old)) if same_text(&old.get_ics(), &obj.get_ics()) => n.unchanged += 1,
             Some((held, _)) => {
                 n.updated += 1;
                 puts.push((held.clone(), obj.clone()));

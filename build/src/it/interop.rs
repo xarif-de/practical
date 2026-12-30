@@ -537,10 +537,10 @@ async fn an_outlook_series_takes_one_occurrence_and_a_split() {
     assert_eq!(got, ["2026-10-22T10:00:00 Allein", "2026-10-29T14:00:00 Sonder", "2026-11-12T10:00:00 Teil"]);
 }
 
-/// Fails with crates.io caldata 0.19.1: "this and all following" from 31 Dec of the last weekday of each month stored
+/// Fails with caldata 0.19.1: "this and all following" from 31 Dec of the last weekday of each month stored
 /// the old series' rule as exactly 74 octets, which caldata's generator folded between CR and LF; RustiCal then read
 /// BYDAY …,"FR\r" (InvalidWeekday), the event could not be opened and vanished from every view while still stored.
-/// Fixed by the fork's `caldata-fold-fix` (caldata folds by octets, never inside the line break).
+/// Fixed in caldata 0.20.
 #[tokio::test]
 async fn a_split_whose_rule_ends_74_octets_into_a_line_stays_readable() {
     let s = seed().await;

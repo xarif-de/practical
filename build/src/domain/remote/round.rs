@@ -112,7 +112,7 @@ async fn put_local(state: &AppState, link: &Link, object_id: &str, text: &str) -
             fp
         }
         Kind::Ab => {
-            let normalised = crate::domain::contacts::bare_params_as_type(text);
+            let normalised = crate::domain::contacts::readable_card(text);
             let o = rustical_ical::AddressObject::from_vcf(normalised.into_owned())?;
             let fp = o.get_etag();
             state.collections().put_address_object(&a, object_id, o, true, None).await?;

@@ -195,7 +195,7 @@ fn an_address_book_fingerprint_follows_the_other_rule() {
     // AddressObject has no `import`: `from_vcf` caches its input, so the rule is not the same one
     let vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:c1\r\nFN:Carla\r\nEND:VCARD\r\n";
     let fp = super::fingerprint(Kind::Ab, vcf).expect("it parses");
-    let stored = rustical_ical::AddressObject::from_vcf(crate::domain::contacts::bare_params_as_type(vcf).into_owned()).unwrap();
+    let stored = rustical_ical::AddressObject::from_vcf(crate::domain::contacts::readable_card(vcf).into_owned()).unwrap();
     assert_eq!(fp, stored.get_etag());
     assert_eq!(super::fingerprint(Kind::Ab, stored.get_vcf()).unwrap(), fp);
 }
