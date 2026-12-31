@@ -56,9 +56,9 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
 name = "ammonia"
-version = "4.2.7"
+version = "4.2.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46e8e86c5554732f3adf61fa85d9e5acd628c3399fce7211147b32a724532156"
+checksum = "8cc199e74ff2ca0d905e34b3d5bf0e552352bbf3e122fd99de82b2326eb1d2aa"
 dependencies = [
  "cssparser",
  "html5ever",
