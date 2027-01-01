@@ -4,7 +4,7 @@
 # 1000 — both processes open the SAME WAL-mode SQLite file and its -wal/-shm siblings.
 
 # renovate: datasource=docker packageName=rust
-FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
+FROM rust:1.101-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS builder
 # Debian, not rust:alpine: Alpine ships the musl-HOSTED rustc, built without jemalloc, ThinLTO and PGO
 # (base/dagger-modules docs/rust-functions.md "Static musl binaries"): the e2e build of this crate took
 # 1003-1216 s there vs 382-392 s here (runner, cold, 2026-11-27). The binary is still static musl for the
